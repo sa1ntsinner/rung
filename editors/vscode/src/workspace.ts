@@ -127,7 +127,7 @@ export class RungWorkspace implements vscode.Disposable {
     }
     this.state = root ? parseState(await readFile(join(root, ".rung", "state.json"), "utf8").catch(() => "")) : undefined;
     this.lastBackup = root ? lastBackupOf(await readFile(join(root, ".rung", "backups.json"), "utf8").catch(() => "")) : undefined;
-    this.writes = plcReadOnly(this.config) ? "off" : writesState(this.config, root ? await readFile(join(root, ".rung", "writes.json"), "utf8").catch(() => "") : "");
+    this.writes = plcReadOnly(this.config) ? "off" : writesState(this.config, root ? await readFile(join(root, ".rung", "writes.json"), "utf8").catch(() => "") : "", root ?? "");
     this.objects = objectsOf(this.state);
     this.readOwner();
     this.out.debug(`workspace: ${root ?? "(none)"}, rung.toml ${this.hasConfig ? "found" : "missing"}, ${this.objects.length} objects, watch ${this.owner ? `pid ${this.owner.pid}` : "not running"}`);

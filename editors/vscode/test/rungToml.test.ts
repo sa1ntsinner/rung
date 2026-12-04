@@ -118,16 +118,23 @@ describe("upsertPlcSection", () => {
 
 describe("writesState", () => {
   const ws = (extra = "") => parseRungToml(`format = 1\n[project]\npath = "D:/TIA/Line3.ap20"\ntiaVersion = "V20"\n${extra}`);
+  const root = "C:\\work\\line3";
+  const grant = (g: object) => JSON.stringify({ root, since: "x", ...g });
   it("is on only with a grant for this project and host, like the CLI decides it", () => {
-    expect(writesState(ws(), "")).toBe("off");
-    expect(writesState(ws(), "{")).toBe("off");
-    expect(writesState(ws(), JSON.stringify({ project: "D:/TIA/Line3.ap20", since: "x" }))).toBe("on");
-    expect(writesState(ws(), JSON.stringify({ project: "d:/tia/line3.ap20", since: "x" }))).toBe("on");
-    expect(writesState(ws(), JSON.stringify({ project: "D:/TIA/Other.ap20", since: "x" }))).toBe("off");
-    expect(writesState(ws('[bridge]\nhost = "elmir@tia-pc"\n'), JSON.stringify({ project: "D:/TIA/Line3.ap20", since: "x" }))).toBe("off");
-    expect(writesState(ws('[bridge]\nhost = "elmir@tia-pc"\n'), JSON.stringify({ project: "D:/TIA/Line3.ap20", host: "elmir@tia-pc", since: "x" }))).toBe("on");
-    expect(writesState(ws('[sync]\nimport = "manual"\n'), JSON.stringify({ project: "D:/TIA/Line3.ap20", since: "x" }))).toBe("manual");
-    expect(writesState(undefined, "")).toBe("manual");
+    expect(writesState(ws(), "", root)).toBe("off");
+    expect(writesState(ws(), "{", root)).toBe("off");
+    expect(writesState(ws(), grant({ project: "D:/TIA/Line3.ap20" }), root)).toBe("on");
+    expect(writesState(ws(), grant({ project: "d:/tia/line3.ap20" }), root)).toBe("on");
+    expect(writesState(ws(), grant({ project: "D:/TIA/Other.ap20" }), root)).toBe("off");
+    expect(writesState(ws('[bridge]\nhost = "elmir@tia-pc"\n'), grant({ project: "D:/TIA/Line3.ap20" }), root)).toBe("off");
+    expect(writesState(ws('[bridge]\nhost = "elmir@tia-pc"\n'), grant({ project: "D:/TIA/Line3.ap20", host: "elmir@tia-pc" }), root)).toBe("on");
+    expect(writesState(ws('[sync]\nimport = "manual"\n'), grant({ project: "D:/TIA/Line3.ap20" }), root)).toBe("manual");
+    expect(writesState(undefined, "", root)).toBe("manual");
+  });
+  it("is off for a grant written in another folder, or one without its folder (it came with the repository)", () => {
+    expect(writesState(ws(), JSON.stringify({ project: "D:/TIA/Line3.ap20", since: "x" }), root)).toBe("off");
+    expect(writesState(ws(), grant({ project: "D:/TIA/Line3.ap20", root: "C:\\Users\\someone\\line3" }), root)).toBe("off");
+    expect(writesState(ws(), grant({ project: "D:/TIA/Line3.ap20", root: "c:\\WORK\\Line3" }), root)).toBe("on");
   });
 });
 

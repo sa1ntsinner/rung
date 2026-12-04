@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 // The right of one copy of a workspace to write into its project. rung init leaves it off: rung pull mirrors the
 // project and edits stay in the files until the person turns writes on. It lives in .rung/ (never in git) and names
-// the project it was given for, so a clone, a rebind to another project or another host starts without it.
+// the project it was given for, so a clone, a rebind to another project or another host starts without it. It also
+// names the folder it was given in: .rung/ can still come with a repository (committed by force, copied, unzipped),
+// and a grant written anywhere else is not this person's.
 import { mkdir, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic.js";
 import type { RungConfig } from "./config.js";
 
@@ -11,6 +13,8 @@ export const WRITES_FILE = join(".rung", "writes.json");
 
 export interface WritesGrant {
   project: string;
+  /** the workspace folder `rung writes on` ran in */
+  root: string;
   host?: string;
   since: string;
 }
@@ -18,7 +22,8 @@ export interface WritesGrant {
 export async function readWrites(root: string): Promise<WritesGrant | undefined> {
   try {
     const g = JSON.parse(await readFile(join(root, WRITES_FILE), "utf8")) as Partial<WritesGrant>;
-    return typeof g.project === "string" && typeof g.since === "string" ? { project: g.project, since: g.since, ...(typeof g.host === "string" ? { host: g.host } : {}) } : undefined;
+    if (typeof g.project !== "string" || typeof g.since !== "string" || typeof g.root !== "string" || !samePath(g.root, resolve(root))) return undefined;
+    return { project: g.project, root: g.root, since: g.since, ...(typeof g.host === "string" ? { host: g.host } : {}) };
   } catch {
     return undefined;
   }
@@ -33,7 +38,7 @@ export function writesGranted(grant: WritesGrant | undefined, config: Pick<RungC
 
 export async function grantWrites(root: string, config: Pick<RungConfig, "project" | "bridge">, now = new Date()): Promise<void> {
   await mkdir(join(root, ".rung"), { recursive: true });
-  const grant: WritesGrant = { project: config.project.path, ...(config.bridge.host ? { host: config.bridge.host } : {}), since: now.toISOString() };
+  const grant: WritesGrant = { project: config.project.path, root: resolve(root), ...(config.bridge.host ? { host: config.bridge.host } : {}), since: now.toISOString() };
   await writeFileAtomic(join(root, WRITES_FILE), JSON.stringify(grant, null, 2) + "\n");
 }
 

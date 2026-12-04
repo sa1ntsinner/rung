@@ -97,6 +97,21 @@ describe("config", () => {
     writeFileSync(join(d, ".rung", "writes.json"), "{");
     expect((await loadConfig(d)).writesOff).toBe(true);
   });
+
+  it("never takes a grant that came with the folder (committed, copied or unzipped)", async () => {
+    const d = mkdtempSync(join(tmpdir(), "rung-cfg-"));
+    const c = defaultConfig("C:\\p\\X.ap20", "V20");
+    await saveConfig(d, c);
+    mkdirSync(join(d, ".rung"));
+    // what a repository can carry: a grant for the project its own rung.toml names, written somewhere else
+    writeFileSync(join(d, ".rung", "writes.json"), JSON.stringify({ project: c.project.path, since: "2026-01-01T00:00:00.000Z" }));
+    expect((await loadConfig(d)).writesOff).toBe(true);
+    writeFileSync(join(d, ".rung", "writes.json"), JSON.stringify({ project: c.project.path, root: "C:\\Users\\someone\\line3", since: "2026-01-01T00:00:00.000Z" }));
+    expect((await loadConfig(d)).writesOff).toBe(true);
+    // rung writes on, here
+    await grantWrites(d, c);
+    expect((await loadConfig(d)).writesOff).toBeUndefined();
+  });
 });
 
 describe("preflight", () => {

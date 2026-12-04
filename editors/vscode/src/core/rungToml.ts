@@ -116,19 +116,19 @@ export function lastBackupOf(text: string): { at: number; path: string } | undef
 
 /**
  * Whether rung writes into the project from this copy of the workspace, as the CLI decides it: sync.import = "auto"
- * in rung.toml and `rung writes on` given for this project and host (.rung/writes.json, text "" when missing).
+ * in rung.toml and `rung writes on` given for this project and host in this folder (.rung/writes.json, text "" when
+ * missing). A grant written in another folder came with the repository and counts as none (core writes.ts).
  */
-export function writesState(toml: RungToml | undefined, grantText: string): "on" | "off" | "manual" {
+export function writesState(toml: RungToml | undefined, grantText: string, root: string): "on" | "off" | "manual" {
   if (!toml || (toml.syncImport ?? "auto") !== "auto") return "manual";
-  let grant: { project?: unknown; host?: unknown } = {};
+  let grant: { project?: unknown; host?: unknown; root?: unknown } = {};
   try {
     grant = JSON.parse(grantText) as typeof grant;
   } catch {
     return "off";
   }
-  const path = toml.projectPath ?? "";
-  const windows = /^([a-z]:|\\\\)/i.test(path);
-  const same = typeof grant.project === "string" && (windows ? grant.project.toLowerCase() === path.toLowerCase() : grant.project === path);
+  const samePath = (a: unknown, b: string) => typeof a === "string" && (/^([a-z]:|\\\\)/i.test(b) ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const same = samePath(grant.project, toml.projectPath ?? "") && samePath(grant.root, root);
   return same && (typeof grant.host === "string" ? grant.host : "") === (toml.bridgeHost ?? "") ? "on" : "off";
 }
 
