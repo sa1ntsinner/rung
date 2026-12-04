@@ -255,8 +255,12 @@ export class OwnerClient {
     }
     if (info.protocol !== OWNER_PROTOCOL || !alive(info.pid)) return null;
     try {
+      // owner.json travels with the folder (a clone, a zip): its pipe could name another program's pipe or one on
+      // another computer (\\host\pipe\…, which logs in with the person's Windows account). Only rung's own name counts.
+      const pipe = await pipeName(root, options.service);
+      if (info.pipe !== pipe) return null;
       const sock = await new Promise<Socket>((resolve, reject) => {
-        const s = createConnection(info.pipe, () => resolve(s));
+        const s = createConnection(pipe, () => resolve(s));
         s.once("error", reject);
       });
       sock.on("error", () => {});

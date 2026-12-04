@@ -3,11 +3,19 @@
 // report, errors. Connects when a watch appears and again after it restarts, retrying while the watch's pipe is not
 // up yet. On connecting it fires "connected", then the owner's own status (what it did before we listened).
 // Read-only: subscribe and status are the only requests.
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import * as vscode from "vscode";
 import type { RungWorkspace } from "./workspace";
+
+/** The pipe rung watch serves for `root` (packages/sync owner.ts pipeName): the only one the extension connects to. */
+export function ownerPipe(root: string): string {
+  const id = createHash("sha256").update(realpathSync(root).toLowerCase()).digest("hex").slice(0, 16);
+  return process.platform === "win32" ? `\\\\.\\pipe\\rung-${id}` : join(tmpdir(), `rung-${userInfo().uid}-${id}.sock`);
+}
 
 export class OwnerEvents implements vscode.Disposable {
   private sock: Socket | undefined;
@@ -43,8 +51,17 @@ export class OwnerEvents implements vscode.Disposable {
       return this.again();
     }
     if (!info.pipe || !info.token) return this.again();
+    // owner.json travels with the folder: a pipe it names could be another program's, or \\host\pipe\… on the network
+    // (which logs in with the person's Windows account). Only the pipe rung derives from the folder counts.
+    let pipe: string;
+    try {
+      pipe = ownerPipe(this.ws.root);
+    } catch {
+      return this.again();
+    }
+    if (info.pipe !== pipe) return;
     this.connectedTo = key;
-    const sock = createConnection(info.pipe);
+    const sock = createConnection(pipe);
     this.sock = sock;
     sock.setEncoding("utf8");
     sock.on("error", () => undefined);
