@@ -114,7 +114,8 @@ export class WorkspaceIndex {
         if (e.name.startsWith(".")) continue;
         const p = join(dir, e.name);
         if (e.isDirectory()) await walk(p);
-        else if (SOURCE.test(e.name) || OTHER.test(e.name) || IEC_SOURCE.test(e.name) || e.name.endsWith(".tags.xml")) this.set(uriOf(p), await readFile(p, "utf8"), 0);
+        // isFile: a link (to a file outside the workspace, perhaps) is never read; a link to a folder is not followed either
+        else if (e.isFile() && (SOURCE.test(e.name) || OTHER.test(e.name) || IEC_SOURCE.test(e.name) || e.name.endsWith(".tags.xml"))) this.set(uriOf(p), await readFile(p, "utf8"), 0);
       }
     };
     await walk(join(root, "plc"));
@@ -140,7 +141,7 @@ export class WorkspaceIndex {
         if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
         const p = join(dir, e.name);
         if (e.isDirectory()) await walk(p, inTechnology || e.name.toLowerCase() === "technology objects");
-        else if (TWINCAT_FILE.test(e.name) || IEC_SOURCE.test(e.name) || SOURCE.test(e.name) || XML.test(e.name)) {
+        else if (e.isFile() && (TWINCAT_FILE.test(e.name) || IEC_SOURCE.test(e.name) || SOURCE.test(e.name) || XML.test(e.name))) {
           const text = await readFile(p, "utf8");
           if (text.includes("\u0000")) continue; // binary files (a TIA project's SQLite *.db) are not sources
           // XML: SimaticML exports only (other XML, e.g. TwinCAT project files, is not PLC code); technology
@@ -357,7 +358,7 @@ export async function sourceStamp(root: string): Promise<string> {
       if (e.name.startsWith(".") || (!rung && SKIP_DIRS.has(e.name))) continue;
       const p = join(dir, e.name);
       if (e.isDirectory()) await walk(p);
-      else if (rung || TWINCAT_FILE.test(e.name) || IEC_SOURCE.test(e.name) || SOURCE.test(e.name) || XML.test(e.name)) {
+      else if (e.isFile() && (rung || TWINCAT_FILE.test(e.name) || IEC_SOURCE.test(e.name) || SOURCE.test(e.name) || XML.test(e.name))) {
         const s = await stat(p).catch(() => undefined);
         if (s) out.push(`${p}\t${s.size}\t${s.mtimeMs}\t${s.ctimeMs}`);
       }
