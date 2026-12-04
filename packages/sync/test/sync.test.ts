@@ -1286,6 +1286,22 @@ describe("syncOnce", () => {
     expect(existsSync(fresh)).toBe(true);
   });
 
+  it("sends nothing to TIA Portal through a file link (it may lead out of the workspace)", async () => {
+    const t = setup();
+    await t.sync();
+    const outside = join(mkdtempSync(join(tmpdir(), "rung-outside-")), "Fx_A.scl");
+    writeFileSync(outside, srcA.replace("#x := 1;", "#x := 1; // from outside"));
+    unlinkSync(t.f(pA));
+    try {
+      symlinkSync(outside, t.f(pA), "file");
+    } catch {
+      return; // no right to make links here (Windows without developer mode)
+    }
+    // the pass may stop at writing TIA Portal's version back over the link (PATH_ESCAPE): either way nothing was read through it
+    await t.sync(2000).catch((e: { code?: string }) => expect(e.code).toBe("PATH_ESCAPE"));
+    expect(t.bridge.imports.some((i) => i.text.includes("from outside"))).toBe(false);
+  });
+
   it("never clears a .rung/tmp that leads out of the workspace (a link or junction the repository brought)", async () => {
     const t = setup();
     await t.sync();

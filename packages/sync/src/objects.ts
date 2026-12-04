@@ -169,7 +169,10 @@ export async function readBundle(root: string, stem: string, files: readonly Sta
   const out: Record<string, string> = {};
   for (const f of files) {
     try {
-      out[f.path.slice(stem.length)] = normalizeText(await readFile(rel2abs(root, f.path), "utf8"));
+      const abs = rel2abs(root, f.path);
+      // a file that is a link out of the workspace counts as missing: its text never goes to TIA Portal
+      if (!(await isContained(root, abs))) throw Object.assign(new Error(`${f.path} leads out of the workspace`), { code: "ENOENT" });
+      out[f.path.slice(stem.length)] = normalizeText(await readFile(abs, "utf8"));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       if (f.role === "primary") return null;

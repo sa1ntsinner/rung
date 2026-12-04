@@ -255,6 +255,11 @@ async function scanWorkspace(root: string): Promise<{ files: Map<string, LocalFi
       }
       if (CONFLICT_SUFFIXES.some((s) => e.name.endsWith(s))) continue;
       const rel = relative(root, abs).split(sep).join("/");
+      // a link (perhaps to a file outside the workspace) is never read, so never sent to TIA Portal
+      if (!e.isFile()) {
+        if (pathToAddress(rel)) ignored.push({ path: rel, reason: "a link, not a file: rung syncs only files that are in the workspace" });
+        continue;
+      }
       const hit = pathToAddress(rel);
       if (!hit) {
         const reason = ignoredSourceReason(rel);
@@ -303,8 +308,10 @@ async function localBundle(root: string, stem: string, primaryPath: string): Pro
   const leaf = stem.split("/").pop()!;
   const bundle: Record<string, string> = {};
   const captured: StateFile[] = [];
-  for (const name of await readdir(dir)) {
-    if (!pathKey(name).startsWith(pathKey(leaf + ".")) || CONFLICT_SUFFIXES.some((s) => name.endsWith(s))) continue;
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const name = entry.name;
+    // a link (perhaps to a file outside the workspace) is never read: only real files go to TIA Portal
+    if (!entry.isFile() || !pathKey(name).startsWith(pathKey(leaf + ".")) || CONFLICT_SUFFIXES.some((s) => name.endsWith(s))) continue;
     // the suffix is plain ASCII: as long in the name as in its folded form; the primary keeps its own (.scl for .SCL)
     const found = name.slice(name.length - (pathKey(name).length - pathKey(leaf).length));
     const primary = pathKey(stem + found) === pathKey(primaryPath);
