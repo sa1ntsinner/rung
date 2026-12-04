@@ -5,6 +5,8 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
+    <!-- the binaries name their .pdb: as /_/…, never as the builder's own folder (C:\Users\<name>\…) -->
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))=/_/</PathMap>
     <Authors>Elmir Mirzayev</Authors>
     <Company>rung</Company>
     <Copyright>(c) 2026 Elmir Mirzayev</Copyright>

@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <!-- the binaries name their .pdb: as /_/…, never as the builder's own folder (C:\Users\<name>\…) -->
+    <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))=/_/</PathMap>
+  </PropertyGroup>
+</Project>

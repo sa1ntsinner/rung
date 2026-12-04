@@ -2,13 +2,15 @@
 // Builds rung's webviews into out/webview: one browser bundle per view, the shared styles and VS Code's codicons
 // (copied, never loaded from the network). Prints the sizes so the budget stays visible.
 import { build } from "esbuild";
-import { cpSync, mkdirSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(root, "out", "webview");
 const minify = process.argv.includes("--minify");
+// a fresh folder: files of an older build (a view since renamed, a source map) never reach the package
+rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 const views = ["declarations", "tests", "trace", "ladder"];

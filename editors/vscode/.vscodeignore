@@ -11,4 +11,6 @@ test-e2e/**
 DEVELOPMENT.md
 out/**
 !out/extension.js
-!out/webview/**
+!out/webview/**/*.js
+!out/webview/**/*.css
+!out/webview/**/*.ttf
