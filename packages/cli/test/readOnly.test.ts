@@ -175,10 +175,10 @@ it.each(["env", "config"])("watch exports and previews under the %s lock without
 });
 
 it("forwards a PLC config lock to local and SSH bridges without granting download rights", async () => {
-  const config = defaultConfig("fixture.ap20", "V20", "fake", ["PLC_1"]);
+  const config = defaultConfig("fixture.ap20", "V20", "", ["PLC_1"]);
   config.plc.PLC_1 = { mode: "PN/IE", pcInterface: "Ethernet", pcInterfaceNumber: 1, readOnly: true };
   const spawn = vi.spyOn(BridgeClient, "spawn").mockResolvedValue({ onEvent() {} } as never);
-  const io = { cwd: ".", env: {}, stdout: vi.fn(), stderr: vi.fn() };
+  const io = { cwd: ".", env: { RUNG_BRIDGE: "fake" }, stdout: vi.fn(), stderr: vi.fn() };
   await bridgeFor(config, io);
   expect(spawn.mock.calls[0]?.[0].env?.RUNG_READ_ONLY).toBe("1");
   expect(spawn.mock.calls[0]?.[0].env?.RUNG_CODESYS_ALLOW_DOWNLOAD).toBe("");

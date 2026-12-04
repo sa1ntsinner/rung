@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { access, open } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, win32 } from "node:path";
 import { bridgeExecutable, tiaOf, type TiaVersion } from "./paths.js";
 import { codesysBridgeCommand } from "./codesys.js";
 import { CONFIG_FILE, StateStore, WorkspaceError, plcReadOnly, type RungConfig } from "@rung/core";
@@ -80,7 +80,34 @@ export function bridgeEnv(env: Io["env"], extra: Record<string, string> = {}, al
   return { ...cleanEnv(env), ...extra, ...(locked ? { RUNG_READ_ONLY: "1" } : {}), RUNG_CODESYS_ALLOW_DOWNLOAD: allowDownload && !locked ? "1" : "" };
 }
 
+/** Bridge flags rung.toml may add: none of them gives the bridge a right (imports, downloads, new projects). */
+const CONFIG_BRIDGE_ARGS = new Set(["--read-only", "--open-headless", "--keep", "--transient", "--open-window"]);
+/** rung's own bridge on the TIA PC behind ssh: `rung bridge`, rung by its path (quoted if it has spaces), nothing more. */
+const REMOTE_BRIDGE = /^"(?:[^"%&|<>^!]*\\)?rung(?:\.exe)?" bridge$|^(?:[^\s"%&|<>^!]*\\)?rung(?:\.exe)? bridge$/i;
+
+/**
+ * rung.toml travels with the repository, so its [bridge] may only name rung's own bridge: by full path on this PC
+ * (rung-bridge-vNN.exe, never a relative path into the folder or a network share), `rung bridge` on the TIA PC, and
+ * flags that grant nothing. RUNG_BRIDGE, set by the person, is not limited.
+ */
+export function checkConfigBridge(bridge: RungConfig["bridge"]): void {
+  const bad = (what: string) => {
+    throw new WorkspaceError("CONFIG_INVALID", `rung.toml: ${what}. A folder's rung.toml may only name rung's own bridge; to start another program as the bridge, set RUNG_BRIDGE yourself.`);
+  };
+  const arg = bridge.args.find((a) => !CONFIG_BRIDGE_ARGS.has(a));
+  if (arg !== undefined) bad(`bridge.args may hold only ${[...CONFIG_BRIDGE_ARGS].join(", ")}, not ${JSON.stringify(arg)}`);
+  const command = bridge.command;
+  if (!command) return;
+  if (bridge.host) {
+    if (!REMOTE_BRIDGE.test(command)) bad(`bridge.command ${JSON.stringify(command)} is not rung's bridge on ${bridge.host} (rung bridge, or "C:\\...\\rung.exe" bridge)`);
+    return;
+  }
+  if (!win32.isAbsolute(command) || /^[\\/]{2}/.test(command) || !/^rung-bridge-v\d\d\.exe$/i.test(win32.basename(command)))
+    bad(`bridge.command ${JSON.stringify(command)} is not rung's bridge by its full path on this PC (C:\\...\\bridge\\rung-bridge-v20.exe)`);
+}
+
 export async function bridgeFor(config: RungConfig, io: Io, extra: string[] = []) {
+  if (config.bridge.host || !io.env.RUNG_BRIDGE) checkConfigBridge(config.bridge);
   if (plcReadOnly(config, undefined, io.env)) extra = extra.filter(flag => !["--allow-import", "--allow-download", "--allow-fixture-import", "--save-after-import"].includes(flag));
   if (config.project.tiaVersion === "CODESYS" && !io.env.RUNG_BRIDGE && !config.bridge.command) {
     // CODESYS: rung itself relays to its bridge script inside CODESYS (codesys.ts); imports are always allowed
