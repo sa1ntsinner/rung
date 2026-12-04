@@ -182,8 +182,9 @@ export class CliLog implements vscode.Disposable {
     this.sub = api.cli.onDidFinish((f) => this.runs.push(f));
   }
 
+  /** What the test ran; the agent-mode poll can land in any test, so it is left out. */
   lines(): string[] {
-    return this.runs.map((r) => r.args.join(" "));
+    return this.runs.map((r) => r.args.join(" ")).filter((l) => l !== "agent-mode --json");
   }
 
   find(cmd: string): Finished | undefined {
