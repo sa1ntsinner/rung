@@ -127,3 +127,15 @@ describe("StateStore", () => {
     await expect(StateStore.open(r, binding)).rejects.toMatchObject({ code: "STATE_FORMAT" });
   });
 });
+
+it("refuses a .rung that leads out of the workspace (a link or junction the repository brought)", async () => {
+  const { mkdtempSync, mkdirSync, symlinkSync, readdirSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "rung-state-link-"));
+  const outside = mkdtempSync(join(tmpdir(), "rung-state-outside-"));
+  mkdirSync(join(root, "ws"));
+  symlinkSync(outside, join(root, "ws", ".rung"), "junction");
+  await expect(StateStore.open(join(root, "ws"), binding)).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+  expect(readdirSync(outside)).toEqual([]);
+});

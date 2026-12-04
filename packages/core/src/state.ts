@@ -6,6 +6,7 @@ import { link, mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.js";
 import { WorkspaceError } from "./errors.js";
+import { isContained } from "./layout.js";
 
 export type ObjectStatus =
   | "synced"
@@ -155,6 +156,9 @@ export class StateStore {
   static async open(root: string, binding: Binding | null, opts: { rebind?: boolean } = {}): Promise<StateStore> {
     const dir = StateStore.rungDir(root);
     await mkdir(dir, { recursive: true });
+    // .rung/ can come with the repository: one that is a link or junction out of the workspace would have rung write
+    // its state, blobs and recovery copies (and sweep its staging folders) somewhere else
+    if (!(await isContained(root, dir))) throw new WorkspaceError("PATH_ESCAPE", `${dir} leads out of the workspace (a link or junction). Remove it; rung makes its own .rung folder.`);
     const nonce = await StateStore.acquireLock(dir);
     try {
       let doc: StateDoc | undefined;

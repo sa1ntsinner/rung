@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect } from "vitest";
-import { chmodSync, mkdtempSync, readFileSync, renameSync, writeFileSync, existsSync, unlinkSync, mkdirSync, readdirSync, statSync, utimesSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, readFileSync, renameSync, writeFileSync, existsSync, unlinkSync, mkdirSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BlobStore, Journal, StateStore, defaultConfig, sha256, type RungConfig } from "@rung/core";
@@ -1284,6 +1284,21 @@ describe("syncOnce", () => {
     await t.sync();
     expect(existsSync(old)).toBe(false);
     expect(existsSync(fresh)).toBe(true);
+  });
+
+  it("never clears a .rung/tmp that leads out of the workspace (a link or junction the repository brought)", async () => {
+    const t = setup();
+    await t.sync();
+    const outside = mkdtempSync(join(tmpdir(), "rung-outside-"));
+    const precious = join(outside, "precious");
+    mkdirSync(precious);
+    writeFileSync(join(precious, "work.txt"), "mine");
+    const hourAgo = new Date(Date.now() - 3_600_000);
+    utimesSync(precious, hourAgo, hourAgo);
+    rmSync(t.f(".rung/tmp"), { recursive: true, force: true });
+    symlinkSync(outside, t.f(".rung/tmp"), "junction");
+    await t.sync().catch(() => undefined);
+    expect(existsSync(join(precious, "work.txt"))).toBe(true);
   });
 
   it("a read-only object whose edit was refused is synced again once the file is restored", async () => {

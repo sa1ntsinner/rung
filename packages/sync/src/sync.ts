@@ -15,6 +15,7 @@ import {
   escapeSegment,
   formatAddress,
   ignoredSourceReason,
+  isContained,
   parseAddress,
   pathKey,
   pathToAddress,
@@ -275,6 +276,9 @@ async function sweepStaging(root: string, now: number): Promise<void> {
   const dir = join(root, ".rung", "tmp");
   let names: string[];
   try {
+    // .rung/ can come with the repository: a .rung or .rung/tmp that is a link out of it is never swept (whatever
+    // lies there would be deleted); a link inside tmp is removed as a link, never followed
+    if (!(await isContained(root, dir))) return;
     names = await readdir(dir);
   } catch {
     return;
