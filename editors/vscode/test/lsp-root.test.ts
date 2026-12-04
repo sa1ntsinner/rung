@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 
 const started: { cwd: string; root?: string }[] = [];
-vi.mock("vscode", () => ({ workspace: { createFileSystemWatcher: () => ({}) }, window: {}, commands: {} }));
+vi.mock("vscode", () => ({ workspace: { isTrusted: true, createFileSystemWatcher: () => ({}) }, window: {}, commands: {} }));
 vi.mock("vscode-languageclient/node", () => ({
   LanguageClient: class {
     constructor(_id: string, _name: string, server: { options: { cwd: string } }, client: { initializationOptions: { root?: string } }) {

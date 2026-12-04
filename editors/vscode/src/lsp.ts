@@ -11,6 +11,7 @@ export class Lsp implements vscode.Disposable {
   /** The workspace the running server indexes. */
   private root: string | undefined;
   private readonly sub: vscode.Disposable;
+  private trustWait: vscode.Disposable | undefined;
 
   constructor(
     private readonly ws: RungWorkspace,
@@ -24,6 +25,11 @@ export class Lsp implements vscode.Disposable {
   }
 
   async start(): Promise<void> {
+    // Restricted Mode: no server until the person trusts the folder; then it starts as it does on opening
+    if (!vscode.workspace.isTrusted) {
+      this.trustWait ??= vscode.workspace.onDidGrantWorkspaceTrust(() => void this.start());
+      return;
+    }
     this.root = this.ws.root;
     const inv = this.cli.invocation(["lsp", "--stdio"]);
     // No `transport`: stdio is the default, and TransportKind.stdio would append a second "--stdio"
@@ -79,6 +85,7 @@ export class Lsp implements vscode.Disposable {
 
   dispose(): void {
     this.sub.dispose();
+    this.trustWait?.dispose();
     void this.stop();
   }
 }

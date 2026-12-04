@@ -49,7 +49,13 @@ export class RungCli implements vscode.Disposable {
     private readonly terminals: TerminalPool,
   ) {}
 
+  /** Restricted Mode: the folder may be someone else's, so no rung process starts until the person trusts it. */
+  static get trusted(): boolean {
+    return vscode.workspace.isTrusted;
+  }
+
   invocation(args: readonly string[]): Invocation {
+    if (!RungCli.trusted) throw new Error(`rung ${args[0] ?? ""} runs once you trust this folder (Restricted Mode)`);
     const r = { platform: process.platform, env: process.env, isFile, ...(this.ws.root ? { cwd: this.ws.root } : {}) };
     const command = readSettings().command;
     const bundled = RungCli.bundled && command.length === 1 && command[0] === "rung" && !findExecutable("rung", r) ? [RungCli.bundled] : command;
@@ -58,6 +64,7 @@ export class RungCli implements vscode.Disposable {
 
   /** Runs in a terminal the user can see; resolves when the command exits. */
   async run(args: readonly string[], opts: RunOptions = {}): Promise<RunResult> {
+    if (!RungCli.trusted) return this.untrusted();
     const inv = this.invocation(args);
     const t = opts.terminal ? this.terminals.dedicated(opts.terminal, new vscode.ThemeIcon(opts.icon ?? "terminal")) : this.terminals.get(readSettings().reuseTerminal);
     this.out.info(`$ ${inv.display}`);
@@ -70,6 +77,7 @@ export class RungCli implements vscode.Disposable {
 
   /** Runs without a terminal and returns the output (also logged to the rung output channel). */
   async capture(args: readonly string[], opts: CaptureOptions = {}): Promise<RunResult> {
+    if (!RungCli.trusted) return this.untrusted();
     const inv = this.invocation(args);
     if (opts.quiet) this.out.debug(`$ ${inv.display}`);
     else this.out.info(`$ ${inv.display}`);
@@ -91,6 +99,13 @@ export class RungCli implements vscode.Disposable {
     if (!opts.quiet || result.code !== 0) this.out.block(result.output, result.code !== 0);
     this.finished.fire({ args, result });
     return result;
+  }
+
+  private untrusted(): RunResult {
+    void vscode.window.showInformationMessage("rung runs once you trust this folder. In Restricted Mode it only highlights the files.", "Manage Workspace Trust").then((pick) => {
+      if (pick) void vscode.commands.executeCommand("workbench.trust.manage");
+    });
+    return { code: null, output: "", error: new Error("Restricted Mode: rung runs once you trust this folder") };
   }
 
   private report(inv: Invocation, r: RunResult): void {
