@@ -58,4 +58,18 @@ describe("Why? from the values a PLC has now", () => {
     index.set(uri, 'ORGANIZATION_BLOCK "Main"\nBEGIN\n SET;\n = "Pump_1";\nEND_ORGANIZATION_BLOCK\n', 0);
     expect(() => explainStatic(index, uri, '"Pump_1"', () => undefined)).toThrow(/Why.*SCL\/ST/);
   });
+
+  it("explains each variable once, so a block where everything reads everything stays small", () => {
+    const n = 12;
+    const vars = Array.from({ length: n }, (_, i) => `  v${i} : Int;`);
+    const body = Array.from({ length: n }, (_, i) => `  #v${i} := ${Array.from({ length: n }, (_, j) => `#v${j}`).filter((_, j) => j !== i).join(" + ")};`);
+    const uri = "file:///w/plc/P/blocks/Dense.scl";
+    const index = new WorkspaceIndex();
+    index.set(uri, ['FUNCTION_BLOCK "Dense"', "VAR", ...vars, "END_VAR", "BEGIN", ...body, "END_FUNCTION_BLOCK", ""].join("\n"), 0);
+    const size = (w: WhyNode): number => 1 + w.children.reduce((sum, c) => sum + size(c), 0);
+    // every variable once: n writes with n-1 operands each, and the value nodes around them
+    expect(size(explainStatic(index, uri, "v0", () => undefined, 6))).toBeLessThan(n * n * 2);
+  });
+
 });
+

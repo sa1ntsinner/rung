@@ -73,7 +73,11 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
   const written = (s: Stmt): LRef[] =>
     s.k === "assign" ? [s.target] : s.k === "for" ? [s.v] : s.k === "call" ? s.call.args.filter((a) => a.out && a.value.k === "ref").map((a) => (a.value as Extract<Expr, { k: "ref" }>).ref) : [];
 
-  const explain = (name: string, levels: number, seen: Set<string>): WhyNode => {
+  // each variable is followed once in the whole tree (where it first comes up): following it again at every use
+  // grows the tree exponentially in a block where values feed each other
+  const followed = new Set<string>();
+  const explain = (name: string, levels: number): WhyNode => {
+    followed.add(norm(name));
     const node: WhyNode = { kind: "value", text: name, value: shown(value(name)), children: [] };
     const writers = stmts.filter((s) => written(s).some((r) => norm(refText(r)) === norm(name)));
     if (!writers.length) {
@@ -83,13 +87,12 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
       return node;
     }
     if (writers.length > 1) node.children.push({ kind: "note", text: `${writers.length} statements write it; of those that run in a cycle, the last one decides`, children: [] });
-    const next = new Set([...seen, norm(name)]);
     for (const w of writers) {
       const write: WhyNode = { kind: "write", text: lineText(w), at: { uri, line: lineOf(w) }, children: [] };
       const exprs: Expr[] = w.k === "assign" ? [w.value] : w.k === "for" ? [w.from, w.to] : w.k === "call" ? w.call.args.filter((a) => !a.out).map((a) => a.value) : [];
       const operands = new Map<string, LRef>();
       for (const e of exprs) for (const o of refsOf(e)) operands.set(refText(o), o);
-      for (const o of operands.keys()) write.children.push(levels > 1 && !next.has(norm(o)) ? explain(o, levels - 1, next) : { kind: "value", text: o, value: shown(value(o)), children: [] });
+      for (const o of operands.keys()) write.children.push(levels > 1 && !followed.has(norm(o)) ? explain(o, levels - 1) : { kind: "value", text: o, value: shown(value(o)), children: [] });
       // the branch it stands in, worked out from the values now
       for (let p = parents.get(w); p; p = parents.get(p.parent)) {
         const cond = p.parent.k === "if" && p.branch >= 0 ? p.parent.branches[p.branch]!.cond : p.parent.k === "while" ? p.parent.cond : p.parent.k === "case" ? p.parent.sel : undefined;
@@ -108,5 +111,5 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
     }
     return node;
   };
-  return explain(label(target), depth, new Set());
+  return explain(label(target), depth);
 }
