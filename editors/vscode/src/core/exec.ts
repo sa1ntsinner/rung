@@ -20,6 +20,20 @@ export function quoteWindows(arg: string): string {
   return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
 }
 
+const CMD_SPECIAL = /([()\][%!^"`<>&|;, *?])/g;
+
+/**
+ * One argument for a .cmd shim started as cmd /d /s /c "…". cmd.exe reads it twice: once for /c, once when the shim
+ * hands it on with %*. It is quoted for the program at the end (quoteWindows' rules, always quoted), then every
+ * character special to cmd.exe, the quotes included, is escaped with ^ for each of the two reads. A quote in a name
+ * ("a&b".x) then never ends a quoted part, and % or ! never expand. A line break would end the command: refused.
+ */
+export function shimArgument(arg: string): string {
+  if (/[\r\n]/.test(arg)) throw new Error(`an argument with a line break cannot pass a .cmd shim: ${JSON.stringify(arg)}`);
+  const quoted = `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  return quoted.replace(CMD_SPECIAL, "^$1").replace(CMD_SPECIAL, "^$1");
+}
+
 /** Display quoting for POSIX shells. */
 export function quotePosix(arg: string): string {
   return arg !== "" && /^[\w@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
@@ -67,7 +81,7 @@ export function buildInvocation(command: readonly string[], args: readonly strin
   const all = [...prefix, ...args];
   const display = displayCommand([head, ...all], r.platform);
   if (r.platform === "win32" && /\.(cmd|bat)$/i.test(resolved)) {
-    const line = [resolved, ...all].map(quoteWindows).join(" ");
+    const line = [quoteWindows(resolved), ...all.map(shimArgument)].join(" ");
     const comspec = envGet(r.env, "ComSpec") ?? "cmd.exe";
     return { file: comspec, args: ["/d", "/s", "/c", `"${line}"`], display, shell: true };
   }

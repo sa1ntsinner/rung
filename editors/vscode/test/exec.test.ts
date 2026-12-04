@@ -31,7 +31,8 @@ describe("buildInvocation", () => {
     const inv = buildInvocation(["rung"], ["compile", "--file", "plc/A B/x.scl"], { ...win, env: { ...win.env, ComSpec: "C:\\Windows\\cmd.exe" } });
     expect(inv.shell).toBe(true);
     expect(inv.file).toBe("C:\\Windows\\cmd.exe");
-    expect(inv.args).toEqual(["/d", "/s", "/c", '"C:\\bin\\rung.CMD compile --file "plc/A B/x.scl""']);
+    // every argument quoted and its cmd.exe specials escaped twice (exec-cmd.test.ts runs it through a real shim)
+    expect(inv.args).toEqual(["/d", "/s", "/c", '"C:\\bin\\rung.CMD ^^^"compile^^^" ^^^"--file^^^" ^^^"plc/A^^^ B/x.scl^^^""']);
     expect(inv.display).toBe('rung compile --file "plc/A B/x.scl"');
   });
   it("spawns exe and node scripts directly", () => {
