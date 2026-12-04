@@ -16,7 +16,8 @@ export function runningSimulator(root: string | undefined): string | undefined {
   if (!root) return undefined;
   try {
     const m = JSON.parse(readFileSync(join(root, ".rung", "simulate.json"), "utf8")) as { url?: unknown; pid?: unknown };
-    if (typeof m.url !== "string" || typeof m.pid !== "number") return undefined;
+    // the marker can come with the folder: only a simulator on this computer counts (core loopbackUrl)
+    if (typeof m.url !== "string" || typeof m.pid !== "number" || !/^(localhost|\[::1\]|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.test(new URL(m.url).hostname)) return undefined;
     process.kill(m.pid, 0);
     return m.url;
   } catch {

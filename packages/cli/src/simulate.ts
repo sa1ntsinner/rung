@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { WorkspaceIndex } from "@rung/lsp";
 import { Simulator, checkKind, checkType, parseBody, type Instance, type Value } from "@rung/sim";
-import { WorkspaceError } from "@rung/core";
+import { WorkspaceError, loopbackUrl } from "@rung/core";
 import { findWorkspace, type Io } from "./common.js";
 
 interface RpcRequest {
@@ -203,7 +203,7 @@ export async function cmdSimulate(dir: string, v: Record<string, unknown>, io: I
 export async function runningSimulator(root: string): Promise<{ url: string } | undefined> {
   try {
     const m = JSON.parse(await readFile(join(root, ".rung", "simulate.json"), "utf8")) as { url?: unknown; pid?: unknown };
-    if (typeof m.url !== "string" || typeof m.pid !== "number") return undefined;
+    if (!loopbackUrl(m.url) || typeof m.pid !== "number") return undefined;
     process.kill(m.pid, 0); // throws when the process is gone (a simulator killed without Ctrl+C)
     return { url: m.url };
   } catch {

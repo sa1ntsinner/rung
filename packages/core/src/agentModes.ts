@@ -69,6 +69,19 @@ export function effectiveAgentMode(store: AgentModeStore, root: string, plc: str
     actions: entry?.actions ?? [...DEFAULT_AGENT_ACTIONS], ...(entry?.expires ? { expires: entry.expires } : {}) };
 }
 
+/**
+ * A rung simulate marker (.rung/simulate.json) names a simulator on this computer. The marker can come with the
+ * folder, so one that points anywhere else is not taken: no login, monitoring or agent mode goes to an address it chose.
+ */
+export function loopbackUrl(url: unknown): url is string {
+  try {
+    const host = new URL(String(url)).hostname;
+    return typeof url === "string" && (host === "localhost" || host === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host));
+  } catch {
+    return false;
+  }
+}
+
 /** Offline target inspection only; never probes an address to guess whether it is simulated. */
 export async function workspaceAgentModes(root: string, config: RungConfig, env: NodeJS.ProcessEnv = process.env): Promise<EffectiveAgentMode[]> {
   const path = relative(resolve(root), resolve(agentModesPath(env)));
@@ -80,7 +93,7 @@ export async function workspaceAgentModes(root: string, config: RungConfig, env:
   if (!Object.keys(config.live?.plc ?? {}).length) {
     try {
       const marker = JSON.parse(await readFile(join(root, ".rung", "simulate.json"), "utf8")) as { pid?: unknown; url?: unknown };
-      if (typeof marker.pid === "number" && typeof marker.url === "string" && (!config.live?.webapi || config.live.webapi.url === marker.url)) {
+      if (typeof marker.pid === "number" && loopbackUrl(marker.url) && (!config.live?.webapi || config.live.webapi.url === marker.url)) {
         process.kill(marker.pid, 0);
         simulator = true;
       }
