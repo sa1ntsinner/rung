@@ -46,7 +46,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "In restricted mode rung.command from workspace settings is ignored.",
+      "description": "In Restricted Mode rung starts no process: files are highlighted, and the language server, watch and every rung command wait until you trust the folder.",
       "restrictedConfigurations": [
         "rung.command"
       ]

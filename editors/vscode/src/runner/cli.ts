@@ -101,10 +101,14 @@ export class RungCli implements vscode.Disposable {
     return result;
   }
 
+  private static askedTrust = false;
+
+  /** Says once per window why nothing runs; every later attempt fails quietly. */
   private untrusted(): RunResult {
-    void vscode.window.showInformationMessage("rung runs once you trust this folder. In Restricted Mode it only highlights the files.", "Manage Workspace Trust").then((pick) => {
+    if (!RungCli.askedTrust) void vscode.window.showInformationMessage("rung runs once you trust this folder. In Restricted Mode it only highlights the files.", "Manage Workspace Trust").then((pick) => {
       if (pick) void vscode.commands.executeCommand("workbench.trust.manage");
     });
+    RungCli.askedTrust = true;
     return { code: null, output: "", error: new Error("Restricted Mode: rung runs once you trust this folder") };
   }
 
