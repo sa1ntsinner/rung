@@ -14,7 +14,7 @@ async function sclFiles(path: string): Promise<string[]> {
     if (e.name.startsWith(".") || e.name === "node_modules") continue;
     const p = join(path, e.name);
     if (e.isDirectory()) out.push(...(await sclFiles(p)));
-    else if (/\.scl$/i.test(e.name)) out.push(p);
+    else if (e.isFile() && /\.scl$/i.test(e.name)) out.push(p); // a link is never read or rewritten
   }
   return out.sort();
 }

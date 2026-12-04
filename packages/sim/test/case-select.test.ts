@@ -75,3 +75,13 @@ describe("runTests with a case selector", () => {
     }
   });
 });
+
+// an agent's or a script's selector never reads a test file outside the workspace's tests/ (another drive too)
+it.each(["../x.test.yaml", "tests/../../x.test.yaml", "C:/x.test.yaml", "Z:/elsewhere/x.test.yaml", "//host/share/x.test.yaml"])("refuses --case %s outside tests/", async (file) => {
+  const root = await mkdtemp(join(tmpdir(), "rung-case-out-"));
+  try {
+    await expect(runTests(root, new WorkspaceIndex(), undefined, { file, index: 0 })).rejects.toThrow(/no test file under tests\//);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

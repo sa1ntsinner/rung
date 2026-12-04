@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // rung test: YAML unit tests for SCL blocks, run on the offline simulator.
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { LineCounter, isMap, isSeq, parseDocument } from "yaml";
 import { KEYWORDS, STANDARD, STANDARD_BY_NAME, SYSTEM_TYPES, deviceOfUri, nearest as nearestSpelling, scopedTo, unscoped, type GlobalSymbol, type Member, type WorkspaceIndex } from "@rung/lsp";
 import { SYSTEM_FUNCTIONS, Simulator, SimError, realText, splitArrayType, toMs, typedInstruction, type ArrayValue, type Instance, type Struct, type Value } from "./runtime.js";
@@ -905,7 +905,7 @@ export async function runTests(root: string, index: WorkspaceIndex, filter?: str
     for (const e of entries) {
       const p = join(dir, e.name);
       if (e.isDirectory()) await walk(p);
-      else if (/\.test\.ya?ml$/.test(e.name)) files.push(p);
+      else if (e.isFile() && /\.test\.ya?ml$/.test(e.name)) files.push(p); // a link is never read
     }
   };
   await walk(join(root, "tests"));
@@ -930,7 +930,9 @@ export async function runTests(root: string, index: WorkspaceIndex, filter?: str
 async function runOneCase(root: string, index: WorkspaceIndex, only: CaseSelector, hooks: TestHooks): Promise<FileResult> {
   const rel = only.file.replace(/\\/g, "/").replace(/^\.\//, "");
   const path = resolve(root, rel);
-  if (!/\.test\.ya?ml$/i.test(rel) || relative(resolve(root, "tests"), path).startsWith("..")) throw new Error(`--case ${only.file}: no test file under tests/`);
+  // another drive or a network path gives an absolute relative(): outside tests/ as much as ../ is
+  const under = relative(resolve(root, "tests"), path);
+  if (!/\.test\.ya?ml$/i.test(rel) || under.startsWith("..") || isAbsolute(under)) throw new Error(`--case ${only.file}: no test file under tests/`);
   const text = await readFile(path, "utf8").catch(() => undefined);
   if (text === undefined) throw new Error(`--case ${only.file}: no test file there`);
   const r = await runTestFile(index, rel, text, only.index, hooks);
