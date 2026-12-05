@@ -912,17 +912,30 @@ def handle(method, p):
     raise RpcError("BAD_REQUEST", "unknown method " + method)
 
 
+def accept(listener):
+    # the first client whose first line carries the token; any other local process that connects first is closed
+    # and the bridge keeps waiting for rung, instead of ending
+    while True:
+        client = listener.AcceptTcpClient()
+        stream = client.GetStream()
+        reader = StreamReader(stream, UTF8Encoding(False))
+        try:
+            first = json.loads(reader.ReadLine() or "{}")
+        except ValueError:
+            first = None
+        if isinstance(first, dict) and first.get("token") == TOKEN:
+            writer = StreamWriter(stream, UTF8Encoding(False))
+            writer.AutoFlush = True
+            return client, reader, writer
+        client.Close()
+
+
 def serve():
+    if not TOKEN:
+        return
     listener = TcpListener(IPAddress.Loopback, PORT)
     listener.Start()
-    client = listener.AcceptTcpClient()
-    stream = client.GetStream()
-    reader = StreamReader(stream, UTF8Encoding(False))
-    writer = StreamWriter(stream, UTF8Encoding(False))
-    writer.AutoFlush = True
-    first = json.loads(reader.ReadLine() or "{}")
-    if not TOKEN or first.get("token") != TOKEN:
-        return
+    client, reader, writer = accept(listener)
     while True:
         line = reader.ReadLine()
         if line is None:

@@ -19,4 +19,10 @@ describe.runIf(python)("CODESYS bridge script", () => {
     expect(r.stderr).toMatch(/\nOK\s*$/);
     expect(r.status).toBe(0);
   }, 60_000); // starts Python: slow on a busy Windows runner
+
+  it("closes a local client with a wrong token and still serves rung (python bridge/codesys/test_accept.py)", () => {
+    const r = spawnSync(python!, [script("test_accept.py")], { encoding: "utf8" });
+    expect(r.stderr).toMatch(/\nOK\s*$/);
+    expect(r.status).toBe(0);
+  }, 60_000); // starts Python: slow on a busy Windows runner
 });
