@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { afterEach, expect, it } from "vitest";
-import { mkdtempSync, existsSync } from "node:fs";
+import { mkdtempSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConnection, type Socket } from "node:net";
@@ -75,6 +75,17 @@ it("keeps live and sync owners independent and rejects a competing live owner", 
   expect(existsSync(join(path, ".rung", "live-owner.json"))).toBe(true);
   await expect(OwnerServer.start(path, {}, { service: "live" })).rejects.toBeDefined();
   expect(await (await connect(path, "live")).request("who")).toBe("live");
+});
+
+it("ignores a live-owner marker that names another workspace's pipe", async () => {
+  const actual = await OwnerServer.start(root(), {}, { service: "live" });
+  servers.push(actual);
+  const other = root();
+  mkdirSync(join(other, ".rung"));
+  writeFileSync(join(other, ".rung", "live-owner.json"), JSON.stringify(actual.info));
+  const client = await OwnerClient.connect(other, { service: "live" });
+  if (client) clients.push(client);
+  expect(client).toBeNull();
 });
 
 it("targets only the requesting client and releases a lease on socket close", async () => {
