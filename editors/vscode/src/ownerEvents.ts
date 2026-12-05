@@ -13,7 +13,7 @@ import type { RungWorkspace } from "./workspace";
 
 /** The pipe rung watch serves for `root` (packages/sync owner.ts pipeName): the only one the extension connects to. */
 export function ownerPipe(root: string): string {
-  const id = createHash("sha256").update(realpathSync(root).toLowerCase()).digest("hex").slice(0, 16);
+  const id = createHash("sha256").update(realpathSync.native(root).toLowerCase()).digest("hex").slice(0, 16);
   return process.platform === "win32" ? `\\\\.\\pipe\\rung-${id}` : join(tmpdir(), `rung-${userInfo().uid}-${id}.sock`);
 }
 

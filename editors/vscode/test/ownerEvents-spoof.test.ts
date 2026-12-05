@@ -34,6 +34,19 @@ it("never connects to a pipe that a planted owner.json names", async () => {
   }
 });
 
+it("derives the pipe from the long path, like rung watch, when the folder is given by its 8.3 short name", async () => {
+  if (process.platform !== "win32") return;
+  const { execFileSync } = await import("node:child_process");
+  const { realpath } = await import("node:fs/promises");
+  const long = mkdtempSync(join(tmpdir(), "rungownerlongname-"));
+  const short = execFileSync("cmd", ["/d", "/c", `for %I in (${long}) do @echo %~sI`], { encoding: "utf8" }).trim();
+  if (!short || short.toLowerCase() === long.toLowerCase()) return; // 8.3 names off on this volume
+  const { ownerPipe } = await import("../src/ownerEvents");
+  const { createHash } = await import("node:crypto");
+  const expected = "\\\\.\\pipe\\rung-" + createHash("sha256").update((await realpath(long)).toLowerCase()).digest("hex").slice(0, 16);
+  expect(ownerPipe(short)).toBe(expected);
+});
+
 it("derives the same pipe as rung watch, and still follows the real owner", async () => {
   const { OwnerServer } = await import("@rung/sync");
   const { ownerPipe } = await import("../src/ownerEvents");
