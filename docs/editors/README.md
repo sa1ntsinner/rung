@@ -76,9 +76,11 @@ The language server is `rung` from PATH; without one, the extension installs `@r
 ```json
 {
   "inlay_hints": { "enabled": true },
-  "lsp": { "rung": { "binary": { "env": { "RUNG_WEBAPI_PASSWORD": "…" } } } }
+  "lsp": { "rung": { "binary": { "env": { "RUNG_WEBAPI_PASSWORD": "…", "RUNG_WEBAPI_HOSTS": "https://192.168.250.1" } } } }
 }
 ```
+
+A Web API outside this computer also needs its address in `RUNG_WEBAPI_HOSTS`, as above; see [Web API approvals](../online.md).
 
 Suggested keys (`keymap.json`): `alt-q` and then a letter.
 
@@ -127,7 +129,7 @@ parsers.scl = {
 }
 ```
 
-**Live values**: `vim.lsp.inlay_hint.enable(true)`, then `vim.lsp.buf.code_action()` → **Monitor values** (or the action naming the FB's instance DB); **Stop monitoring**, an edit or closing the block ends it. As in Zed it needs `[live.webapi]` in `rung.toml` and `RUNG_WEBAPI_PASSWORD` for the language server, e.g. `cmd_env = { RUNG_WEBAPI_PASSWORD = vim.env.RUNG_WEBAPI_PASSWORD }` in `vim.lsp.config`.
+**Live values**: `vim.lsp.inlay_hint.enable(true)`, then `vim.lsp.buf.code_action()` → **Monitor values** (or the action naming the FB's instance DB); **Stop monitoring**, an edit or closing the block ends it. As in Zed it needs `[live.webapi]` in `rung.toml` and `RUNG_WEBAPI_PASSWORD` (and `RUNG_WEBAPI_HOSTS` for a PLC outside this computer) for the language server, e.g. `cmd_env = { RUNG_WEBAPI_PASSWORD = vim.env.RUNG_WEBAPI_PASSWORD, RUNG_WEBAPI_HOSTS = vim.env.RUNG_WEBAPI_HOSTS }` in `vim.lsp.config`.
 
 Copy `grammars/tree-sitter-scl/queries/*.scm` to `~/.config/nvim/queries/scl/`.
 

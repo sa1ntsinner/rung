@@ -190,6 +190,9 @@ Environment:
   RUNG_BRIDGE           path to rung-bridge-v20.exe (default: bundled/dev build)
   RUNG_WEBAPI_PASSWORD  password of the PLC web server user for rung live
   RUNG_PLC_PASSWORD     password of a protected CPU for rung download and rung upload
+  RUNG_WEBAPI_HOSTS     allowed Web API origins for scripts and MCP, separated by commas
+  RUNG_WEBAPI_INSECURE  1: skip Web API certificate verification
+  RUNG_WEBAPI_ALLOW_HTTP  1: allow approved Web API hosts over plain HTTP
 `;
 
 async function agentsTemplate(project: string): Promise<string> {

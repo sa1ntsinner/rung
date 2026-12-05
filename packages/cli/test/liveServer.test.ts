@@ -120,7 +120,7 @@ it("routes diagnostics to the explicitly selected PLC fallback in a multi-PLC wo
   vi.spyOn(WebApiClient.prototype, "logout").mockResolvedValue(undefined);
   const errors: string[] = [];
   expect(await main(["live", "diag", "--device", "A", "--transport", "webapi"], {
-    cwd: root, env: { RUNG_WEBAPI_PASSWORD: "secret" }, stdout: () => {}, stderr: s => errors.push(s),
+    cwd: root, env: { RUNG_WEBAPI_PASSWORD: "secret", RUNG_WEBAPI_HOSTS: "192.168.250.1" }, stdout: () => {}, stderr: s => errors.push(s),
   })).toBe(0);
   expect(errors).toEqual([]);
   expect(diag).toHaveBeenCalledOnce();
@@ -175,7 +175,7 @@ it("uses an explicit Web API fallback for the chosen PLC and refuses a conflicti
   await saveConfig(root, config);
   expect(await liveSelection(root, { device: "A", transport: "webapi" })).toMatchObject({ device: "A", transport: "webapi", target: { address: "192.168.250.1" } });
   await expect(liveSelection(root, { device: "A", file: "plc/B/blocks/X.scl" })).rejects.toThrow(/conflicts/);
-  await expect(webApiFor(root, { RUNG_WEBAPI_PASSWORD: "secret" }, { device: "A", transport: "webapi" })).resolves.toBeDefined();
+  await expect(webApiFor(root, { RUNG_WEBAPI_PASSWORD: "secret", RUNG_WEBAPI_HOSTS: "192.168.250.1" }, { device: "A", transport: "webapi" })).resolves.toBeDefined();
   await expect(webApiFor(root, { RUNG_WEBAPI_PASSWORD: "secret" }, { device: "A" })).rejects.toThrow(/transport webapi/);
 });
 

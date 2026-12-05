@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-export { WebApiClient, WebApiError, plainHttpRefusal, type WebApiOptions } from "./webapi.js";
+export { WebApiClient, WebApiError, isWebApiLoopback, plainHttpRefusal, webApiHostAllowed, webApiHostRefusal, webApiTransport, type WebApiOptions } from "./webapi.js";
 export * from "./types.js";
 export * from "./trace.js";
 export * from "./traceCsv.js";

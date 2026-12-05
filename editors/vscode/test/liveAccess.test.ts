@@ -21,3 +21,28 @@ it("shares credentials between views but isolates PLC, target and workspace chan
   ws.root = "C:/another";
   expect(await access.environment((await access.select("A"))!)).not.toHaveProperty("RUNG_PLC_PASSWORD");
 });
+
+it("asks before using a Web API password and saves approval for that exact origin", async () => {
+  const origin = "https://192.0.2.10:8443";
+  const values = new Map<string, string>();
+  const secrets = { get: vi.fn(async (key: string) => values.get(key)), store: async (key: string, value: string) => { values.set(key, value); } };
+  const ws = { root: "C:/plant", config: parseRungToml(`devices=["A"]\n[live.webapi]\nurl="${origin}"\nuser="reader"\ninsecure=true`), devices: () => ["A"], reload: async () => {} };
+  vi.stubEnv("RUNG_WEBAPI_PASSWORD", "fixture");
+  vi.stubEnv("RUNG_WEBAPI_HOSTS", undefined);
+  const confirm = vi.mocked(vscode.window.showWarningMessage).mockReset();
+  try {
+    const a = new LiveAccess(ws as never, secrets as never);
+    const connection = (await a.select())!;
+    expect(await a.environment(connection)).toBeUndefined();
+    expect(secrets.get).not.toHaveBeenCalledWith(connection.key);
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining(origin), expect.objectContaining({ modal: true }), "Allow");
+    confirm.mockResolvedValueOnce("Allow" as never);
+    const env = { RUNG_WEBAPI_PASSWORD: "fixture", RUNG_WEBAPI_HOSTS: origin, RUNG_WEBAPI_PASSWORD_ORIGIN: origin };
+    expect(await a.environment(connection)).toEqual(env);
+    const b = new LiveAccess(ws as never, secrets as never);
+    expect(await b.environment((await b.select())!)).toEqual(env);
+    ws.config.live!.webapi!.url = "https://192.0.2.10:8444";
+    expect(await b.environment((await b.select())!)).toBeUndefined();
+    expect(confirm).toHaveBeenCalledTimes(3);
+  } finally { vi.unstubAllEnvs(); confirm.mockReset(); }
+});

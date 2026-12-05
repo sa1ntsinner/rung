@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const broker of brokers.splice(0)) await broker.close();
   vi.restoreAllMocks();
 });
-const io: Io = { cwd: ".", env: { RUNG_WEBAPI_PASSWORD: "secret" }, stdout: () => {}, stderr: () => {} };
+const io: Io = { cwd: ".", env: { RUNG_WEBAPI_PASSWORD: "secret", RUNG_WEBAPI_HOSTS: "192.168.250.1,http://192.168.0.1" }, stdout: () => {}, stderr: () => {} };
 
 async function boot(options: { url?: string; password?: boolean; webapi?: boolean } = {}) {
   const server = await monitorServer(undefined, {

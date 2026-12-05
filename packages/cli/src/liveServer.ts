@@ -6,7 +6,7 @@ import { readdir } from "node:fs/promises";
 import { loadConfig, plcReadOnly, WorkspaceError } from "@rung/core";
 import { BridgeError, type OnlineAlarmResult, type OnlineNativeCapture, type LiveScope } from "@rung/bridge-client";
 import { OwnerClient, OwnerServer } from "@rung/sync";
-import { LiveHub, createS7Backend, createWebApiBackend, selectLiveTarget, validateLiveAddress, WebApiClient, plainHttpRefusal, type LiveBackend, type LiveFrame, type OnlineReadResult } from "@rung/live";
+import { LiveHub, createS7Backend, createWebApiBackend, selectLiveTarget, validateLiveAddress, WebApiClient, isWebApiLoopback, type LiveBackend, type LiveFrame, type OnlineReadResult } from "@rung/live";
 import { onlineHost } from "./liveTrust.js";
 import type { Io } from "./common.js";
 import type { LiveReader } from "./live.js";
@@ -16,6 +16,7 @@ import { runningSimulator } from "./simulate.js";
 import { agentMarker, agentPermission, assertHuman } from "./guard.js";
 import { commandAction } from "./guard.js";
 import { withAgentPreparation } from "./agentMode.js";
+import { authorizeWebApi } from "./webApiTrust.js";
 
 // rung simulate takes any password; this one only fills the field
 const SIMULATOR_LOGIN = "simulator";
@@ -33,8 +34,9 @@ export async function liveSelection(root: string, options: BackendOptions, env: 
     const device = devices[0] ?? options.device;
     if (!device || (options.device && device !== options.device)) throw new WorkspaceError("CONFIG_INVALID", "Choose --device <PLC>; the workspace has no unambiguous live target");
     if (options.transport && options.transport !== "webapi") throw new WorkspaceError("CONFIG_INVALID", "Legacy [live.webapi] only supports --transport webapi");
-    const readOnly = !!plcReadOnly(config, device, env), address = /^https?:\/\/([^/:?#]+)/i.exec(w.url)?.[1] ?? "";
-    validateLiveAddress(address, { readOnly });
+    const url = new URL(w.url);
+    const readOnly = !!plcReadOnly(config, device, env), address = url.hostname;
+    if (!isWebApiLoopback(url)) validateLiveAddress(/^https?:\/\/([^/:?#]+)/i.exec(w.url)?.[1] ?? "", { readOnly });
     return { device, transport: "webapi", target: { transport: "webapi" as const, address, allowWrites: false, ...(readOnly ? { readOnly: true } : {}), webapi: w } };
   }
   const selected = selectLiveTarget(config, { ...options, ...(options.file ? { file: relative(root, resolve(root, options.file)).split(sep).join("/") } : {}) }, env);
@@ -44,12 +46,25 @@ export async function liveSelection(root: string, options: BackendOptions, env: 
   return { ...selected, transport };
 }
 
+type WebApiTransport = Awaited<ReturnType<typeof authorizeWebApi>>;
+
+function boundWebApi(selected: Awaited<ReturnType<typeof liveSelection>>, transport?: WebApiTransport): WebApiTransport | undefined {
+  if (selected.transport !== "webapi") return undefined;
+  const url = new URL(selected.target.webapi!.url);
+  if (transport?.origin !== url.origin || typeof transport.insecure !== "boolean")
+    throw new BridgeError("CONFIG_INVALID", "Web API target changed. Start monitoring again.");
+  return transport;
+}
+
 export async function startLiveServer(root: string, env: Io["env"], options: { backendFactory?: (key: string) => Promise<LiveBackend>; idleMs?: number } = {}) {
   const credentials = new Map<string, { user?: string; password?: string }>();
   const mutations = liveMutations(root, env, options => liveSelection(root, options, env));
   const hub = new LiveHub(options.backendFactory ?? (async (key) => {
-    const selected = await liveSelection(root, JSON.parse(key) as BackendOptions, env);
+    const request = JSON.parse(key) as BackendOptions & { webApi?: WebApiTransport };
+    const selected = await liveSelection(root, request, env);
     const auth = credentials.get(key) ?? {};
+    const webApi = boundWebApi(selected, request.webApi);
+    if (key !== liveKey(selected, auth.user, webApi)) throw new BridgeError("CONFIG_INVALID", "Live target configuration changed. Start monitoring again.");
     if (selected.transport === "s7commplus") {
       const host = await onlineHost(selected.target.readOnly ? { ...env, RUNG_READ_ONLY: "1" } : env);
       const user = auth.user ?? selected.target.user;
@@ -57,12 +72,8 @@ export async function startLiveServer(root: string, env: Io["env"], options: { b
       catch (error) { await host.close(); throw error; }
     }
     const w = selected.target.webapi!;
-    // rung simulate takes any password: none is asked for it
-    if (!auth.password && (await runningSimulator(root))?.url === w.url) auth.password = SIMULATOR_LOGIN;
     if (!auth.password) throw new WorkspaceError("CONFIG_INVALID", "set RUNG_WEBAPI_PASSWORD for the PLC web server user");
-    const refused = plainHttpRefusal(w.url, selected.target.readOnly ? { ...env, RUNG_READ_ONLY: "1" } : env);
-    if (refused) throw new WorkspaceError("CONFIG_INVALID", refused);
-    return createWebApiBackend(new WebApiClient({ ...w, readOnly: selected.target.readOnly, password: auth.password }), { device: selected.device, address: selected.target.address, transport: "webapi", epoch: 1 });
+    return createWebApiBackend(new WebApiClient({ url: webApi!.origin, user: w.user, insecure: webApi!.insecure, readOnly: selected.target.readOnly, password: auth.password }), { device: selected.device, address: selected.target.address, transport: "webapi", epoch: 1 });
   }));
   const leases = new Map<string, { clientId: string; key?: string; close(): Promise<void> }>();
   const opening = new Set<string>();
@@ -73,10 +84,11 @@ export async function startLiveServer(root: string, env: Io["env"], options: { b
   const touch = (clientId: string) => { consumers.add(clientId); clearTimeout(timer); };
   const bind = async (p: Record<string, unknown>) => {
     if (typeof p.key !== "string") throw new BridgeError("BAD_REQUEST", "Missing live target");
-    const selected = await liveSelection(root, JSON.parse(p.key) as BackendOptions, env);
+    const request = JSON.parse(p.key) as BackendOptions & { webApi?: WebApiTransport };
+    const selected = await liveSelection(root, request, env);
     const auth = (p.credentials ?? {}) as { user?: string; password?: string };
     if ([auth.user, auth.password].some(value => value !== undefined && (typeof value !== "string" || value.length > 4096))) throw new BridgeError("BAD_REQUEST", "Invalid live credentials");
-    if (p.key !== liveKey(selected, auth.user)) throw new BridgeError("CONFIG_INVALID", "Live target configuration changed; start monitoring again");
+    if (p.key !== liveKey(selected, auth.user, boundWebApi(selected, request.webApi))) throw new BridgeError("CONFIG_INVALID", "Live target configuration changed; start monitoring again");
     if (!credentials.has(p.key) && credentials.size >= 256) throw new BridgeError("RESOURCE_LIMIT", "Too many live targets");
     credentials.set(p.key, auth);
     return p.key;
@@ -141,23 +153,19 @@ export async function startLiveServer(root: string, env: Io["env"], options: { b
   return { close };
 }
 
-function liveKey(selected: Awaited<ReturnType<typeof liveSelection>>, user?: string): string {
-  return JSON.stringify({ device: selected.device, transport: selected.transport, target: selected.target, user: user ?? selected.target.user ?? "" });
+function liveKey(selected: Awaited<ReturnType<typeof liveSelection>>, user?: string, webApi?: WebApiTransport): string {
+  return JSON.stringify({ device: selected.device, transport: selected.transport, target: selected.target, user: user ?? selected.target.user ?? "", webApi });
 }
 
-export async function brokerReader(root: string, env: Io["env"], options: BackendOptions): Promise<LiveReader> {
+export async function brokerReader(root: string, env: Io["env"], options: BackendOptions, prompt?: Io["prompt"]): Promise<LiveReader> {
   const selected = await liveSelection(root, options, env); // refuse ambiguous scope before starting a process
   if (selected.target.readOnly) env = { ...env, RUNG_READ_ONLY: "1" };
   // rung simulate takes any password: none is asked for it
   if (selected.transport === "webapi" && !env.RUNG_WEBAPI_PASSWORD && (await runningSimulator(root))?.url === selected.target.webapi?.url) env = { ...env, RUNG_WEBAPI_PASSWORD: SIMULATOR_LOGIN };
-  if (selected.transport === "webapi") {
-    if (!env.RUNG_WEBAPI_PASSWORD) throw new WorkspaceError("CONFIG_INVALID", "set RUNG_WEBAPI_PASSWORD for the PLC web server user");
-    new WebApiClient({ ...selected.target.webapi!, password: env.RUNG_WEBAPI_PASSWORD, readOnly: selected.target.readOnly });
-    const refused = plainHttpRefusal(selected.target.webapi!.url, env);
-    if (refused) throw new WorkspaceError("CONFIG_INVALID", refused);
-  }
+  if (selected.transport === "webapi" && !env.RUNG_WEBAPI_PASSWORD) throw new WorkspaceError("CONFIG_INVALID", "set RUNG_WEBAPI_PASSWORD for the PLC web server user");
+  const webApi = selected.transport === "webapi" ? await authorizeWebApi(root, selected.target.webapi!.url, env, selected.target.readOnly, prompt) : undefined;
   const credentials = selected.transport === "s7commplus" ? { user: env.RUNG_PLC_USER ?? selected.target.user, password: env.RUNG_PLC_PASSWORD } : { password: env.RUNG_WEBAPI_PASSWORD };
-  const key = liveKey(selected, credentials.user);
+  const key = liveKey(selected, credentials.user, webApi);
   let owner = await OwnerClient.connect(root, { service: "live" });
   if (!owner) {
     const inv = rungCommand(["live-server", root], env);

@@ -35,9 +35,9 @@ it.each(["192.168.001.001", "3232235777", "0xc0a80101"])("refuses legacy URL nor
 it("refuses per-PLC insecure TLS and HTTP before creating broker processes", async () => {
   const { root, config } = await fixture("https://192.168.250.1", true);
   config.live!.webapi!.insecure = true; await saveConfig(root, config);
-  await expect(broker.brokerReader(root, { RUNG_WEBAPI_PASSWORD: "fixture" }, {})).rejects.toMatchObject({ code: "PLC_READ_ONLY" });
+  await expect(broker.brokerReader(root, { RUNG_WEBAPI_PASSWORD: "fixture", RUNG_WEBAPI_HOSTS: "192.168.250.1", RUNG_WEBAPI_INSECURE: "1" }, {})).rejects.toMatchObject({ code: "PLC_READ_ONLY" });
   config.live!.webapi = { url: "http://192.168.250.1", user: "fixture" }; await saveConfig(root, config);
-  await expect(broker.brokerReader(root, { RUNG_WEBAPI_PASSWORD: "fixture", RUNG_WEBAPI_ALLOW_HTTP: "1" }, {})).rejects.toMatchObject({ code: "PLC_READ_ONLY" });
+  await expect(broker.brokerReader(root, { RUNG_WEBAPI_PASSWORD: "fixture", RUNG_WEBAPI_HOSTS: "http://192.168.250.1", RUNG_WEBAPI_ALLOW_HTTP: "1" }, {})).rejects.toMatchObject({ code: "PLC_READ_ONLY" });
 });
 it("refuses direct writer host startup before spawning", async () => {
   const spawn = vi.spyOn(BridgeClient, "spawn").mockRejectedValue(new Error("spawned"));

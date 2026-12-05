@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // rung live: read-only values of a running PLC: an S7-1500 through its Web API, CODESYS through rung's CODESYS bridge.
 import { assertPlcWritable, plcReadOnly, WorkspaceError, loadConfig, pathToAddress } from "@rung/core";
-import { WebApiClient, plainHttpRefusal, loadWatchTable, watchTableVariables, type LiveFrame, type OnlineReadResult, type OnlineStateResult } from "@rung/live";
+import { WebApiClient, loadWatchTable, watchTableVariables, type LiveFrame, type OnlineReadResult, type OnlineStateResult } from "@rung/live";
 import { watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -21,8 +21,9 @@ import { agentMarker, commandAction } from "./guard.js";
 import { withAgentPreparation } from "./agentMode.js";
 import { nativeGlobalReads, reconstructionRevision } from "@rung/sim";
 import { reconstructNativeSample, steadyReads } from "./liveReconstruction.js";
+import { authorizeWebApi, webApiPrompt } from "./webApiTrust.js";
 
-export async function webApiFor(dir: string, env: Io["env"], opts: BackendOptions = {}): Promise<WebApiClient> {
+export async function webApiFor(dir: string, env: Io["env"], opts: BackendOptions = {}, prompt?: Io["prompt"]): Promise<WebApiClient> {
   const ws = await findWorkspace(dir);
   const selected = await liveSelection(ws, opts, env);
   if (selected.transport !== "webapi") throw new WorkspaceError("CONFIG_INVALID", "Diagnostic buffer requires an explicit Web API fallback (--transport webapi)");
@@ -30,9 +31,8 @@ export async function webApiFor(dir: string, env: Io["env"], opts: BackendOption
   if (!w) throw new WorkspaceError("CONFIG_INVALID", 'no [live.webapi] in rung.toml (url = "https://<plc-ip>", user = "<web server user>")');
   const password = env.RUNG_WEBAPI_PASSWORD;
   if (!password) throw new WorkspaceError("CONFIG_INVALID", "set RUNG_WEBAPI_PASSWORD for the PLC web server user (it is never stored in rung.toml)");
-  const refused = plainHttpRefusal(w.url, selected.target.readOnly ? { ...env, RUNG_READ_ONLY: "1" } : env);
-  if (refused) throw new WorkspaceError("CONFIG_INVALID", refused);
-  return new WebApiClient({ url: w.url, user: w.user, password, readOnly: selected.target.readOnly, ...(w.insecure ? { insecure: true } : {}) });
+  const { origin, insecure } = await authorizeWebApi(ws, w.url, env, selected.target.readOnly, prompt);
+  return new WebApiClient({ url: origin, user: w.user, password, readOnly: selected.target.readOnly, insecure });
 }
 
 /** CPU state for a person: what it is, whether it runs, how long a cycle takes, how full its memories are. */
@@ -77,10 +77,11 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
     finally { input.off("end", stop); process.off("SIGINT", stop); input.pause(); }
   }
   try {
+  const prompt = webApiPrompt(io, opts.json || opts.confirmStdin);
   if (sub === "trust") return trustLiveCertificate(dir, io, opts.device, undefined, opts.expectSha256);
   if (sub === "state" || sub === "alarms") {
     if (args.length || opts.file || opts.table) throw new WorkspaceError("BAD_ARGUMENT", "State and alarms require a PLC device, not variable arguments");
-    const reader = await brokerReader(await findWorkspace(dir), io.env, opts);
+    const reader = await brokerReader(await findWorkspace(dir), io.env, opts, prompt);
     let lease: { close(): Promise<void> } | undefined;
     try {
       if (sub === "state") {
@@ -102,7 +103,7 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
     const ws = await findWorkspace(dir);
     assertPlcWritable(await loadConfig(ws), opts.device, io.env);
     const selected = await liveSelection(ws, opts, io.env);
-    const reader = await brokerReader(ws, io.env, opts);
+    const reader = await brokerReader(ws, io.env, opts, prompt);
     let operation: OnlinePreparedWrite | undefined;
     const rl = agentMarker(io.env) || io.prompt || opts.confirmStdin ? undefined : createInterface({ input: process.stdin, output: process.stdout });
     try {
@@ -127,7 +128,7 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
     throw new WorkspaceError("BAD_ARGUMENT", `--interval is a number of milliseconds (--interval 500); got ${opts.intervalText ?? opts.intervalMs}`);
   if (opts.table) {
     if (sub !== "watch" || opts.file || args.length) throw new WorkspaceError("BAD_ARGUMENT", "--table requires live watch without --file or variable arguments");
-    return watchTableFile(dir, io, opts);
+    return watchTableFile(dir, io, opts, prompt);
   }
   if (sub === "watch") {
     const ws = await findWorkspace(dir);
@@ -145,7 +146,7 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
     if (plcReadOnly(await loadConfig(ws), device, io.env)) opts = { ...opts, nativeCapture: opts.nativeCapture === true };
   }
   if (sub !== "diag") {
-    const reader = await brokerReader(ws, io.env, opts);
+    const reader = await brokerReader(ws, io.env, opts, prompt);
     try {
       if (plan) return await watchValues(reader.read, plan, io, opts, reader);
       if (!args.length) throw new WorkspaceError("BAD_ARGUMENT", "Name at least one variable");
@@ -158,12 +159,12 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
   }
   const selected = await liveSelection(ws, opts, io.env);
   if (selected.transport === "s7commplus") {
-    const reader = await brokerReader(ws, io.env, opts);
+    const reader = await brokerReader(ws, io.env, opts, prompt);
     try {
       const cpu = await reader.state!();
       let diagnosticBuffer: { provenance: string; available: boolean; entries?: unknown; reason?: string } = { provenance: "Web API diagnostic buffer", available: false, reason: "Configure the selected PLC's Web API fallback and credentials to read its diagnostic buffer" };
       if (selected.target.webapi && io.env.RUNG_WEBAPI_PASSWORD) {
-        const fallback = await webApiFor(ws, io.env, { device: selected.device, transport: "webapi" });
+        const fallback = await webApiFor(ws, io.env, { device: selected.device, transport: "webapi" }, prompt);
         try { diagnosticBuffer = { provenance: "Web API diagnostic buffer", available: true, entries: await fallback.diagnosticBuffer() }; }
         catch { diagnosticBuffer.reason = "The selected PLC's Web API diagnostic buffer is unavailable"; }
         finally { await fallback.logout().catch(() => {}); }
@@ -173,7 +174,7 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
     } finally { await reader.close(); }
   }
   await liveSelection(ws, { ...opts, transport: "webapi" }, io.env);
-  const client = await webApiFor(dir, io.env, opts);
+  const client = await webApiFor(dir, io.env, opts, prompt);
   try {
     if (plan) return await watchValues((names) => client.read(names), plan, io, opts);
     return await liveRun(client, sub, args, io, opts.json);
@@ -190,7 +191,7 @@ export async function cmdLive(dir: string, sub: string | undefined, args: string
   }
 }
 
-async function watchTableFile(dir: string, io: Io, opts: LiveOptions): Promise<number> {
+async function watchTableFile(dir: string, io: Io, opts: LiveOptions, prompt?: Io["prompt"]): Promise<number> {
   const ws = await findWorkspace(dir), file = resolve(io.cwd, opts.table!);
   const rel = relative(ws, file).split(sep).join("/");
   const device = /^plc\/([^/]+)\/watch\/[^/]+\.xml$/i.exec(rel)?.[1];
@@ -218,7 +219,7 @@ async function watchTableFile(dir: string, io: Io, opts: LiveOptions): Promise<n
         return native && address && ["I", "Q", "M"].includes(address.area) && !address.peripheral && address.bits <= 32 ? [[row.key, address.address]] : [];
       }));
       const plan: MonitorPlan = { block: table.name, kind: "watchtable", table, lines: {}, ...watchTableVariables(table, absoluteRows) };
-      reader ??= await brokerReader(ws, io.env, { ...opts, device, file: rel });
+      reader ??= await brokerReader(ws, io.env, { ...opts, device, file: rel }, prompt);
       await watchValues(reader.read, plan, { ...io, stopSignal: Promise.race([stop, edited]) }, opts, reader);
       if (!stopped) await Promise.race([stop, edited]);
     }
@@ -442,7 +443,7 @@ export function liveError(error: unknown): string {
     code === "ENOTFOUND" ? "the PLC address does not resolve" :
     code === "ECONNREFUSED" ? "the PLC refused the connection (web server off?)" :
     code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT" || err.name === "TimeoutError" || err.name === "AbortError" ? "the PLC did not answer in time" :
-    code === "DEPTH_ZERO_SELF_SIGNED_CERT" || code === "SELF_SIGNED_CERT_IN_CHAIN" || code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ? "the PLC certificate is not trusted (set insecure = true under [live.webapi] for a self-signed certificate)" :
+    code === "DEPTH_ZERO_SELF_SIGNED_CERT" || code === "SELF_SIGNED_CERT_IN_CHAIN" || code === "UNABLE_TO_VERIFY_LEAF_SIGNATURE" ? "The PLC certificate is untrusted. Trust the certificate or set RUNG_WEBAPI_INSECURE=1 in your environment to skip verification." :
     err.message;
   return why + (code && !why.includes(String(code)) && !(error instanceof WorkspaceError) ? " (" + code + ")" : "");
 }

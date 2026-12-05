@@ -115,7 +115,7 @@ it("routes selected native reads and preserves typed display in text and scoped 
   const out: string[] = [], errors: string[] = [];
   const io = { cwd: root, env: {}, stdout: (s: string) => out.push(s), stderr: (s: string) => errors.push(s) };
   expect(await main(["live", "read", "x", "--device", "PLC_1", "--transport", "s7commplus"], io)).toBe(0);
-  expect(open).toHaveBeenCalledWith(root, {}, expect.objectContaining({ device: "PLC_1", transport: "s7commplus" }));
+  expect(open).toHaveBeenCalledWith(root, {}, expect.objectContaining({ device: "PLC_1", transport: "s7commplus" }), undefined);
   expect(out.join("")).toBe("x  0.0\n");
   out.length = 0;
   expect(await main(["live", "read", "x", "--json"], io)).toBe(0);

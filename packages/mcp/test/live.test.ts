@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, it, expect, afterAll } from "vitest";
+import { describe, it, expect, afterAll, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { defaultConfig, saveConfig } from "@rung/core";
+import { WebApiClient } from "@rung/live";
 import { createMcpServer } from "../src/index.js";
 
 const plc = createServer((req, res) => {
@@ -21,11 +22,11 @@ const plc = createServer((req, res) => {
 });
 afterAll(() => plc.close());
 
-async function connect(env: Record<string, string>, withLive: boolean) {
+async function connect(env: Record<string, string>, withLive: boolean, url?: string) {
   const root = mkdtempSync(join(tmpdir(), "rung-mcp-live-"));
   await new Promise<void>((r) => (plc.listening ? r() : plc.listen(0, "127.0.0.1", () => r())));
   const cfg = defaultConfig("C:\\fx\\X.ap20", "V20", "none");
-  if (withLive) cfg.live = { webapi: { url: `http://127.0.0.1:${(plc.address() as { port: number }).port}`, user: "Administrator" } };
+  if (withLive) cfg.live = { webapi: { url: url ?? `http://127.0.0.1:${(plc.address() as { port: number }).port}`, user: "Administrator" } };
   await saveConfig(root, cfg);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await createMcpServer({ root, env }).connect(a);
@@ -35,6 +36,15 @@ async function connect(env: Record<string, string>, withLive: boolean) {
 }
 
 describe("rung_live_read", () => {
+  it("refuses an unlisted Web API host before login", async () => {
+    const login = vi.spyOn(WebApiClient.prototype, "login").mockRejectedValue(new Error("unexpected login"));
+    const c = await connect({ RUNG_WEBAPI_PASSWORD: "pw" }, true, "https://192.0.2.10");
+    try {
+      const r = await c.callTool({ name: "rung_live_read", arguments: { names: ["x"] } });
+      expect(r).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/RUNG_WEBAPI_HOSTS/) }] });
+      expect(login).not.toHaveBeenCalled();
+    } finally { await c.close(); login.mockRestore(); }
+  });
   it("uses the selected shared backend and reports PLC provenance", async () => {
     const root = mkdtempSync(join(tmpdir(), "rung-mcp-live-"));
     await saveConfig(root, defaultConfig("fixture.ap20", "V20", "", ["PLC_1"]));

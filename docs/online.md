@@ -192,6 +192,12 @@ rung live watch '"Fx_Global".Counter' --device PLC_1 --transport webapi --json
 Remove-Item Env:RUNG_WEBAPI_PASSWORD -ErrorAction SilentlyContinue
 ```
 
+On the first interactive read or watch, rung asks before sending the password to the Web API. Approval covers the scheme, host and port shown in the prompt. The terminal saves it under `rung/webapi-hosts` in your user config directory (`%APPDATA%` on Windows, `$XDG_CONFIG_HOME` or `~/.config` elsewhere). VS Code keeps its approvals in the extension's secret storage. Local simulators and other loopback endpoints need no approval.
+
+For CI, MCP, the language server and CLI runs with `--json`, set `RUNG_WEBAPI_HOSTS` in the process environment. Use a comma-separated list such as `https://192.168.250.1,https://192.168.250.2:8443`. A bare host or host and port means HTTPS. Set this in your own shell, editor profile or CI configuration.
+
+rung verifies HTTPS certificates by default. To accept an untrusted certificate on an approved host, set `RUNG_WEBAPI_INSECURE=1` in your environment. rung ignores `insecure = true` in `rung.toml`. Plain HTTP to a non-loopback host also requires `RUNG_WEBAPI_ALLOW_HTTP=1` and an approval for the HTTP origin.
+
 Web API reads and watches are supported, but `rung trace record` requires S7CommPlus. The address and URL must identify the same selected PLC. Passwords belong in environment variables, never in `rung.toml`.
 
 ### Building from a source checkout

@@ -10,10 +10,23 @@ export interface WebApiOptions {
   url: string;
   user: string;
   password: string;
-  /** Accept self-signed PLC certificates. Off by default; enable per workspace. */
+  /** Skip certificate verification. Off by default. */
   insecure?: boolean;
   readOnly?: boolean;
   timeoutMs?: number;
+}
+
+export function isWebApiLoopback(url: URL): boolean {
+  return url.hostname === "localhost" || url.hostname === "[::1]" || /^127\.(\d{1,3}\.){2}\d{1,3}$/.test(url.hostname);
+}
+
+export function webApiHostAllowed(url: URL, env: NodeJS.ProcessEnv): boolean {
+  const entries = env.RUNG_WEBAPI_HOSTS?.toLowerCase().split(/[\s,]+/) ?? [];
+  return isWebApiLoopback(url) || entries.includes(url.origin) || (url.protocol === "https:" && entries.includes(url.host));
+}
+
+export function webApiHostRefusal(url: URL): string {
+  return `Web API host ${url.origin} needs approval. Add ${url.origin} to RUNG_WEBAPI_HOSTS in your environment.`;
 }
 
 /**
@@ -21,10 +34,22 @@ export interface WebApiOptions {
  * on the network can read it. rung simulate on this PC (loopback) is fine; RUNG_WEBAPI_ALLOW_HTTP=1 allows the rest.
  */
 export function plainHttpRefusal(url: string, env: Record<string, string | undefined>): string | undefined {
-  const loopback = /^http:\/\/(localhost|127\.\d+\.\d+\.\d+|\[::1\])(:|\/|$)/i.test(url);
-  if (/^http:\/\//i.test(url) && !loopback && plcReadOnly(undefined, undefined, env)) return "Plain HTTP refused by the read-only lock (RUNG_READ_ONLY=1); use verified HTTPS";
-  if (!/^http:\/\//i.test(url) || loopback || env.RUNG_WEBAPI_ALLOW_HTTP === "1") return undefined;
-  return `${url} is plain http: the password would travel unencrypted. Use https:// (set insecure = true for the PLC's self-signed certificate), or set RUNG_WEBAPI_ALLOW_HTTP=1 if you really mean it`;
+  const target = new URL(url);
+  if (target.protocol !== "http:" || isWebApiLoopback(target)) return undefined;
+  if (plcReadOnly(undefined, undefined, env)) return "Plain HTTP refused by the read-only lock (RUNG_READ_ONLY=1); use verified HTTPS";
+  if (env.RUNG_WEBAPI_ALLOW_HTTP === "1") return undefined;
+  return `${target.origin} uses HTTP. Use HTTPS or set RUNG_WEBAPI_ALLOW_HTTP=1 to send the password unencrypted.`;
+}
+
+export function webApiTransport(url: URL, env: NodeJS.ProcessEnv, readOnly?: boolean): { origin: string; insecure: boolean } {
+  if (env.RUNG_WEBAPI_PASSWORD_ORIGIN !== undefined && env.RUNG_WEBAPI_PASSWORD_ORIGIN !== url.origin)
+    throw new WebApiError("CONFIG_INVALID", "Web API target changed. Start monitoring again.");
+  const insecure = url.protocol === "https:" && env.RUNG_WEBAPI_INSECURE === "1";
+  const locked = readOnly || plcReadOnly(undefined, undefined, env);
+  const refused = plainHttpRefusal(url.origin, locked ? { RUNG_READ_ONLY: "1" } : env);
+  if (locked && (insecure || refused)) throw new WebApiError("PLC_READ_ONLY", "Unsafe Web API transport refused by the read-only lock (RUNG_READ_ONLY=1 or PLC read_only = true); use verified HTTPS");
+  if (refused) throw new WebApiError("CONFIG_INVALID", refused);
+  return { origin: url.origin, insecure };
 }
 
 export class WebApiError extends Error {

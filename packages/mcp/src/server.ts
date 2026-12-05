@@ -13,7 +13,7 @@ import { AGENT_ACTIONS, BlobStore, isContained, loadConfig, normalizeText, parse
 import { OwnerClient, cachedXref, confirmDelete, placeCompileMessages, renameObject, resolveConflict, syncOnce, type Diagnostic, type RenameReport, type SyncBridge, type SyncReport } from "@rung/sync";
 import { WorkspaceIndex, sourceStamp, assignmentList, baseText, interfaceImpact, nearest, diagnostics as parseDiagnostics, uriOf, workspaceTests } from "@rung/lsp";
 import { CodeGraph } from "@rung/graph";
-import { WebApiClient, plainHttpRefusal, type OnlineReadResult, type OnlineStateResult, type OnlineAlarmResult } from "@rung/live";
+import { WebApiClient, webApiHostAllowed, webApiHostRefusal, webApiTransport, type OnlineReadResult, type OnlineStateResult, type OnlineAlarmResult } from "@rung/live";
 import { explainStatic, requireAssertions, runTests } from "@rung/sim";
 import type { CompareOutcome, ConnectionTarget, XRefEntry } from "@rung/bridge-client";
 import { handover } from "./handover.js";
@@ -668,16 +668,19 @@ export function createMcpServer(ctx: McpContext): McpServer {
       const env = ctx.env ?? process.env;
       const password = env.RUNG_WEBAPI_PASSWORD;
       if (!w || !password) return fail("Live reads are not configured: add [live.webapi] url/user to rung.toml and set RUNG_WEBAPI_PASSWORD.");
-      // as rung live: the login sends the password
-      const refused = plainHttpRefusal(w.url, env);
-      if (refused) return fail(refused);
-      const client = new WebApiClient({ url: w.url, user: w.user, password, ...(w.insecure ? { insecure: true } : {}) });
+      const url = new URL(w.url);
+      if (!webApiHostAllowed(url, env)) return fail(webApiHostRefusal(url));
+      let client: WebApiClient | undefined;
       try {
+        const [device] = new Set([...config.devices, ...Object.keys(config.plc)]);
+        const readOnly = !!plcReadOnly(config, device, env);
+        const { origin, insecure } = webApiTransport(url, env, readOnly);
+        client = new WebApiClient({ url: origin, user: w.user, password, insecure, readOnly });
         return json(await client.read(names));
       } catch (e) {
         return fail(`PLC read failed: ${(e as Error).message}`);
       } finally {
-        await client.logout().catch(() => undefined);
+        await client?.logout().catch(() => undefined);
       }
     },
   );

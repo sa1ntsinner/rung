@@ -176,10 +176,10 @@ describe("rung mcp tools", () => {
 
   it("live reads never send the password over plain http to a PLC on the network", async () => {
     const { root } = await workspace((c) => (c.live = { webapi: { url: "http://192.0.2.10", user: "Administrator" } }));
-    const call = await connect(root, { env: { RUNG_WEBAPI_PASSWORD: "pw" } });
+    const call = await connect(root, { env: { RUNG_WEBAPI_PASSWORD: "pw", RUNG_WEBAPI_HOSTS: "http://192.0.2.10" } });
     expect(await call("rung_live_read", { names: ['"Fx_Global".Counter'] })).toEqual({
       isError: true,
-      text: "http://192.0.2.10 is plain http: the password would travel unencrypted. Use https:// (set insecure = true for the PLC's self-signed certificate), or set RUNG_WEBAPI_ALLOW_HTTP=1 if you really mean it",
+      text: "PLC read failed: http://192.0.2.10 uses HTTP. Use HTTPS or set RUNG_WEBAPI_ALLOW_HTTP=1 to send the password unencrypted.",
     });
   });
 });

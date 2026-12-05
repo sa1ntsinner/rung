@@ -15,7 +15,7 @@ With lazy.nvim (the plugin lives in a folder of the rung repository):
     vim.opt.rtp:append(plugin.dir .. "/editors/neovim")
     require("rung").setup({
       -- cmd = { "rung" },
-      -- lsp_env = { RUNG_WEBAPI_PASSWORD = vim.env.RUNG_WEBAPI_PASSWORD },  -- live values
+      -- lsp_env = { RUNG_WEBAPI_PASSWORD = vim.env.RUNG_WEBAPI_PASSWORD, RUNG_WEBAPI_HOSTS = vim.env.RUNG_WEBAPI_HOSTS },  -- live values
       -- test_on_save = true,
     })
   end,
