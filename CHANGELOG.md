@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.6 — 2026-12-05
+
+A security release. Until now a repository you cloned or a folder you opened could make rung run programs, delete files outside the folder, or send your credentials somewhere else. Update to 0.3.6, and until you have, open only folders you trust.
+
+**What was wrong**
+- `.rung/owner.json` could name any pipe, including one on another computer. Opening the folder in VS Code (even in Restricted Mode), or running the language server, the CLI or MCP there, connected to it and could hand over your Windows credentials. rung now connects only to the pipe it works out itself.
+- `bridge.command` and `bridge.args` in `rung.toml` could start any program on sync, watch, compile or MCP's `rung_sync`.
+- VS Code ran rung in folders you had not trusted.
+- A committed `.rung/writes.json` turned writes into TIA Portal on.
+- A link (symlink or junction) in the folder let rung write or delete through it: `rung views` could delete `.yaml` files elsewhere, and sync could clear an outside folder through a linked `.rung/tmp`. Sync could also import files from outside the folder into TIA Portal, and the language server, `rung test` and `rung format` read through links. `rung test --case` could leave `tests/` through another drive or a network path.
+- In VS Code, a block or file name with `&`, `|` or similar characters could run a command through `cmd.exe`.
+- MCP's `rung_why`, `rung_impact`, `rung_diff` and `rung_diagnostics` read files outside the workspace, and `rung_why` added them to the workspace's index.
+- `rung why` and MCP's `rung_why` followed every variable again at each use. On a block where values feed each other the answer grew without limit and could stop the MCP server.
+- A `simulate.json` naming another computer counted as a local simulator.
+- A CODESYS client with a wrong token ended the bridge.
+- `rung.exe` and the bridge binaries named a folder on the build PC.
+- `[live.webapi]` in `rung.toml` decided where `RUNG_WEBAPI_PASSWORD` went, and `insecure = true` there turned certificate checks off. A repository could send your PLC web server password to a host it chose.
+
+**What you will notice**
+- **Writes are off after the update.** A grant from an older version reads as off. Run `rung writes on` again in each workspace that should write into TIA Portal.
+- **`rung.toml` can only name rung's own bridge**: `rung-bridge-vNN.exe` by its full path on this PC, or `rung bridge` on the TIA PC behind `bridge.host`, with no flags that grant anything. To start another program as the bridge, set `RUNG_BRIDGE` yourself.
+- **The Web API password goes only to a host you approved.** The first `rung live` read or watch in a terminal names the host and asks you to type it back; rung remembers that host in your user folder. VS Code asks the same once. Scripts, CI, MCP and the language server do not ask: put the host in `RUNG_WEBAPI_HOSTS` (for example `https://192.168.250.1`). `rung simulate` and other addresses on this computer work as before.
+- **`insecure = true` in `rung.toml` does nothing now.** For a PLC with a self-signed certificate, set `RUNG_WEBAPI_INSECURE=1` in your own environment.
+- **No language server until you trust the folder.** In Restricted Mode rung starts none of its processes. The status bar says "rung waits until you trust this folder"; click it, or the **Trust folder** button, and the language server starts.
+
 ## 0.3.5 — 2026-11-10
 
 **Free to use**
