@@ -213,3 +213,19 @@ it("handover keeps compile errors separate from import state and other PLCs", as
   expect(request).toContain("1 compile error(s): do not download");
   expect(request).toContain("broken in selected PLC");
 });
+
+describe("rung mcp at the workspace boundary", () => {
+  it("files outside the workspace are refused, never read, and never become part of it", async () => {
+    const { root } = await workspace();
+    const ghost = join(root, "..", `ghost-${Date.now()}.scl`);
+    writeFileSync(ghost, 'FUNCTION_BLOCK "Ghost"\nVAR_OUTPUT\n  Q : Bool;\nEND_VAR\nBEGIN\n  #Q := TRUE;\nEND_FUNCTION_BLOCK\n');
+    const call = await connect(root);
+    for (const [tool, args] of [["rung_why", { path: ghost, name: "Q" }], ["rung_impact", { path: "../" + ghost.split(/[\/]/).pop() }], ["rung_diff", { path: ghost }], ["rung_diagnostics", { path: ghost }]] as const) {
+      const r = await call(tool, args);
+      expect([tool, r.isError, r.text]).toEqual([tool, true, expect.stringContaining("is outside this workspace")]);
+    }
+    expect((await call("rung_explain", { name: "Ghost" })).isError).toBe(true);
+    // a file of the workspace that is not a source of it is named as such
+    expect((await call("rung_why", { path: "rung.toml", name: "x" })).text).toMatch(/^rung\.toml is not a source file of this workspace/);
+  });
+});

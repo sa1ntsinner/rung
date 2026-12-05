@@ -4,12 +4,12 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { diffIndices } from "node-diff3";
-import { AGENT_ACTIONS, BlobStore, loadConfig, normalizeText, parseAddress, plcReadOnly, realProbes, runChecks, StateStore, workspaceAgentModes, type ObjectState, type Probes } from "@rung/core";
+import { AGENT_ACTIONS, BlobStore, isContained, loadConfig, normalizeText, parseAddress, plcReadOnly, realProbes, runChecks, StateStore, workspaceAgentModes, type ObjectState, type Probes } from "@rung/core";
 import { OwnerClient, cachedXref, confirmDelete, placeCompileMessages, renameObject, resolveConflict, syncOnce, type Diagnostic, type RenameReport, type SyncBridge, type SyncReport } from "@rung/sync";
 import { WorkspaceIndex, sourceStamp, assignmentList, baseText, interfaceImpact, nearest, diagnostics as parseDiagnostics, uriOf, workspaceTests } from "@rung/lsp";
 import { CodeGraph } from "@rung/graph";
@@ -215,6 +215,20 @@ export function createMcpServer(ctx: McpContext): McpServer {
   };
   /** The workspace path of a file of the index (plc/PLC_1/tags/Default tag table.tags.st, not %20). */
   const pathOf = (uri: string) => relative(ctx.root, fileURLToPath(uri)).split(sep).join("/");
+  /** A file an agent names, as a workspace path; undefined when it lies outside the workspace (../, another drive, a link out). */
+  const inside = async (given: string) => {
+    const abs = resolve(ctx.root, given.replace(/\\/g, "/"));
+    return (await isContained(ctx.root, abs)) ? relative(ctx.root, abs).split(sep).join("/") : undefined;
+  };
+  const outside = (given: string) => fail(`${given} is outside this workspace (${ctx.root}); give a file under plc/, e.g. plc/PLC_1/blocks/FB_Motor.scl`);
+  /** The block file of the index an agent names: rung_why and rung_impact read nothing else. */
+  const sourceFile = async (index: WorkspaceIndex, given: string): Promise<{ uri: string; path: string } | Text> => {
+    const path = await inside(given);
+    if (path === undefined) return outside(given);
+    const uri = uriOf(join(ctx.root, ...path.split("/")));
+    if (!index.docs.has(uri)) return fail(`${path} is not a source file of this workspace${meant(nearestPath(path, [...index.docs.keys()].map(pathOf)))} (rung_list lists the mirrored objects)`);
+    return { uri, path };
+  };
   /** ": did you mean X?" for an address or path that names no mirrored object (of those `which` keeps). */
   const meantObject = async (given: string, which: (s: ObjectState) => boolean = () => true) => {
     const states = (await stateSnapshot(ctx.root)).filter(which);
@@ -341,7 +355,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
     { ...toolInfo("rung_diagnostics"), description: "Problems for one file or the whole workspace: SCL syntax/semantic checks plus TIA Portal compile errors and sync conflicts from the last sync.", inputSchema: { ...paging, path: z.string().optional().describe("workspace-relative file, e.g. plc/PLC_1/blocks/Fx_Motor.scl") } },
     async ({ path: given, offset, limit }) => {
       const { index, source } = await model();
-      const path = given === undefined ? undefined : workspacePath(ctx.root, given);
+      const path = given === undefined ? undefined : await inside(given);
+      if (given !== undefined && path === undefined) return outside(given);
       // a mistyped path would look like a file without problems
       if (path !== undefined && !index.docs.has(uriOf(join(ctx.root, ...path.split("/")))) && !existsSync(join(ctx.root, ...path.split("/"))))
         return fail(`${path} is not a file of this workspace${meant(nearestPath(path, [...index.docs.keys()].map(pathOf)))} (rung_list lists the mirrored objects)`);
@@ -453,10 +468,9 @@ export function createMcpServer(ctx: McpContext): McpServer {
       const none = noWorkspace();
       if (none) return none;
       const { index } = await model();
-      const uri = uriOf(isAbsolute(path) ? path : join(ctx.root, path));
-      const now = await readFile(fileURLToPath(uri), "utf8").catch(() => undefined);
-      if (now === undefined) return fail(`${path} does not exist`);
-      index.set(uri, now, 0);
+      const file = await sourceFile(index, path);
+      if ("content" in file) return file;
+      const { uri } = file;
       try {
         return json(details(explainStatic(index, uri, name, () => undefined, depth ?? 3), offset, limit ?? 10));
       } catch (e) {
@@ -472,13 +486,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
       const none = noWorkspace();
       if (none) return none;
       const { index, source } = await model();
-      const uri = uriOf(isAbsolute(path) ? path : join(ctx.root, path));
+      const file = await sourceFile(index, path);
+      if ("content" in file) return file;
+      const { uri } = file;
       const before = await baseText(ctx.root, uri);
-      if (before === undefined) return fail(`${path} is not in TIA Portal yet (never synced): nothing uses it there`);
-      // the file as the agent just wrote it
-      const now = await readFile(fileURLToPath(uri), "utf8").catch(() => undefined);
-      if (now === undefined) return fail(`${path} does not exist`);
-      index.set(uri, now, 0);
+      if (before === undefined) return fail(`${file.path} is not in TIA Portal yet (never synced): nothing uses it there`);
       const r = interfaceImpact(index, uri, before, await workspaceTests(ctx.root));
       return r ? json({ sourceHash: source, ...(details(r, offset, limit) as object) }) : fail(`${path} holds no FB, FC or PLC data type`);
     },
@@ -536,7 +548,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool("rung_diff", { ...toolInfo("rung_diff"), description: "Unified diff of a file against the version last synced with TIA Portal (what a sync would send).", inputSchema: { path: z.string(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(20000).optional() } }, async ({ path: given, offset, limit }) => {
     const none = noWorkspace();
     if (none) return none;
-    const path = workspacePath(ctx.root, given);
+    const path = await inside(given);
+    if (path === undefined) return outside(given);
     const st = (await stateSnapshot(ctx.root)).find((s) => s.path === path);
     const current = await readFile(join(ctx.root, ...path.split("/")), "utf8").catch(() => null);
     if (!st) return current === null ? fail(`${path} not found${await meantObject(path)}`) : text(`${path} is new (not in TIA Portal yet)`);
