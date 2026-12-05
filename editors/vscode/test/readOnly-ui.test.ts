@@ -16,7 +16,7 @@ vi.mock("vscode", () => {
   return { Disposable, EventEmitter, MarkdownString, TreeItem: class {}, ThemeIcon: class {}, ThemeColor: class {}, TreeItemCollapsibleState: { None: 0 }, StatusBarAlignment: { Left: 1 },
     window: { createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }) },
     commands: { executeCommand: vi.fn() },
-    workspace: { onDidChangeWorkspaceFolders: () => new Disposable(), onDidChangeConfiguration: () => new Disposable(), getConfiguration: () => ({ get: () => undefined }) },
+    workspace: { isTrusted: true, onDidGrantWorkspaceTrust: () => new Disposable(), onDidChangeWorkspaceFolders: () => new Disposable(), onDidChangeConfiguration: () => new Disposable(), getConfiguration: () => ({ get: () => undefined }) },
   };
 });
 

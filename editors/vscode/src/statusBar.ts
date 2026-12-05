@@ -29,6 +29,7 @@ export class StatusBar implements vscode.Disposable {
       watch.onDidChange(u),
       online.onDidChange(u),
       events.onEvent(u),
+      vscode.workspace.onDidGrantWorkspaceTrust(u),
       // a phase without news for a while turns into "waiting for TIA Portal": looked at again every few seconds
       new vscode.Disposable(((t) => () => clearInterval(t))(setInterval(() => this.activity.now && u(), 5000))),
       vscode.workspace.onDidChangeConfiguration((e) => {
@@ -56,6 +57,18 @@ export class StatusBar implements vscode.Disposable {
       this.visible = false;
       return;
     }
+    if (!vscode.workspace.isTrusted) {
+      // Restricted Mode: rung starts no process; one plain line says why, a click opens the trust dialog
+      this.item.text = "$(shield) rung waits until you trust this folder";
+      this.item.accessibilityInformation = { label: "rung waits until you trust this folder" };
+      this.item.tooltip = "Restricted Mode: rung starts nothing here (no language server, watch or commands). Click to trust the folder.";
+      this.item.command = { title: "Trust folder", command: "workbench.trust.manage" };
+      this.item.backgroundColor = undefined;
+      this.item.show();
+      this.visible = true;
+      return;
+    }
+    this.item.command = "rung.quickPick";
     const conflicts = this.ws.conflicts.length;
     const status = this.watch.status;
     const parts: string[] = [];

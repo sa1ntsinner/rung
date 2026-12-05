@@ -11,10 +11,15 @@ vi.mock("vscode", () => ({
     onDidGrantWorkspaceTrust: (f: () => void) => (trust.grant.push(f), { dispose() {} }),
     getConfiguration: () => ({ get: (_k: string, d: unknown) => d }),
     createFileSystemWatcher: () => ({}),
+    onDidChangeConfiguration: () => ({ dispose() {} }),
   },
-  window: { showInformationMessage: vi.fn(async () => undefined), showErrorMessage: vi.fn(async () => undefined), withProgress: vi.fn() },
+  window: { createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }), showInformationMessage: vi.fn(async () => undefined), showErrorMessage: vi.fn(async () => undefined), withProgress: vi.fn() },
   commands: { executeCommand: vi.fn() },
   ThemeIcon: class {},
+  ThemeColor: class {},
+  StatusBarAlignment: { Left: 1 },
+  Disposable: class { constructor(private readonly f = () => {}) {} dispose() { this.f(); } },
+  MarkdownString: class { value = ""; appendMarkdown(s: string) { this.value += s; } appendText(s: string) { this.value += s; } },
   EventEmitter: class { event = () => ({ dispose() {} }); fire() {} dispose() {} },
   ProgressLocation: { Notification: 15 },
 }));
@@ -34,6 +39,8 @@ vi.mock("../src/runner/terminal", () => ({
 }));
 import { RungCli } from "../src/runner/cli";
 import { Lsp } from "../src/lsp";
+import { StatusBar } from "../src/statusBar";
+import { Activity } from "../src/core/activity";
 
 const ws = { root: "C:\\work\\line", onDidChange: () => ({ dispose() {} }) };
 const out = { channel: {}, info() {}, debug() {}, error() {}, block() {}, show() {} };
@@ -69,4 +76,15 @@ it("starts the language server only once the folder is trusted", async () => {
   trust.trusted = true;
   for (const f of trust.grant) f();
   await vi.waitFor(() => expect(spawned).toEqual(["lsp"]));
+});
+
+it("says in the status bar why rung waits, and a click opens the trust dialog", () => {
+  const event = () => ({ dispose() {} });
+  const folder = { ...ws, hasConfig: true, conflicts: [], objects: [], devices: () => [], config: undefined, writes: "off" };
+  const status = new StatusBar(folder as never, { status: "stopped", onDidChange: event } as never, { online: () => [], get: () => ({}), onDidChange: event } as never, new Activity(), { onEvent: event } as never);
+  expect(status.text).toMatch(/trust this folder/);
+  expect((status as unknown as { item: { command: { command: string } } }).item.command.command).toBe("workbench.trust.manage");
+  trust.trusted = true;
+  for (const f of trust.grant) f();
+  expect(status.text).not.toMatch(/trust/);
 });
