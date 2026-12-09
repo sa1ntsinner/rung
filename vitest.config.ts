@@ -1,12 +1,12 @@
 import { defineConfig } from "vitest/config";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // every run in a temp folder of its own (tests/temp-isolation.test.ts says why); its workers and the programs
-// they start inherit it
-const runTemp = process.env.RUNG_TEST_TEMP ?? mkdtempSync(join(tmpdir(), "rung-tests-"));
+// they start inherit it. Under its long name: a CI runner hands out an 8.3 one (RUNNER~1), and tests compare paths
+const runTemp = realpathSync.native(process.env.RUNG_TEST_TEMP ?? mkdtempSync(join(tmpdir(), "rung-tests-")));
 Object.assign(process.env, { RUNG_TEST_TEMP: runTemp, TEMP: runTemp, TMP: runTemp, TMPDIR: runTemp });
 
 const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));

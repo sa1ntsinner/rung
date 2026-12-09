@@ -49,7 +49,8 @@ it.each(mutations)("refuses %j before connecting or spawning under the environme
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it("under the lock init --from-plc creates only a new project, through a bridge started for a scratch upload", async () => {
+// a local bridge starts on Windows only: elsewhere init stops at NOT_WINDOWS before it
+it.runIf(process.platform === "win32")("under the lock init --from-plc creates only a new project, through a bridge started for a scratch upload", async () => {
   const root = await mkdtemp(join(tmpdir(), "rung-readonly-"));
   await saveConfig(root, defaultConfig("fixture.ap20", "V20", "", ["PLC_1"]));
   const spawn = vi.spyOn(BridgeClient, "spawn").mockRejectedValue(new Error("spawned"));
