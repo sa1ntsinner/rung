@@ -1,0 +1,130 @@
+{
+ "test": "tests/simdiff/sd40.test.yaml",
+ "db": "Sd40_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 1.25,
+      "out1": 0,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 32654,
+      "mem": -32764
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 1.25,
+      "out1": -40000000000,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 65308,
+      "mem": -32764
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 1.25,
+      "out1": -40000000000,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 97962,
+      "mem": -32764
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 1.25,
+      "out1": 2,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 195924,
+      "mem": -32764
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 1.25,
+      "out1": -401,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 97962,
+      "mem": -32764
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 1.25,
+      "out1": -401,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 130616,
+      "mem": -32764
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 1.25,
+      "out1": -10,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 163270,
+      "mem": -32764
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 1.25,
+      "out1": -10,
+      "out2": false,
+      "out3": 9,
+      "out4": 4294967295,
+      "out5": 673,
+      "out6": 0,
+      "acc": 261232,
+      "mem": -32764
+     }
+    }
+   ]
+  }
+ ]
+}

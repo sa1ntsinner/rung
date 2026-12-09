@@ -1,0 +1,19 @@
+block: FB_Sd92
+cycle: 10ms
+cases:
+  - name: "a"
+    steps:
+      - set: { in3b: true, in0: 254, in1: 1.5, in2: 0, in3: false }
+        cycle: 3
+      - set: { in2b: 1, in3b: false, in0: 1, in1: 100.25, in2: 1, in3: true }
+        cycle: 1
+  - name: "b"
+    steps:
+      - set: { in3b: true, in0: 90, in1: 0.5, in2: 1 }
+        cycle: 1
+      - set: { in3b: false, in0: 81, in1: -2.5, in3: false }
+        cycle: 3
+      - set: { in3b: false, in0: 254, in2: 1 }
+        cycle: 1
+      - set: { in2b: 255, in3b: true, in0: 254 }
+        cycle: 1

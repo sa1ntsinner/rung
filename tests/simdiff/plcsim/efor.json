@@ -1,0 +1,135 @@
+{
+ "test": "tests/simdiff/efor.test.yaml",
+ "db": "SdEFor_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "counters and their value after the loop",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "count": 5,
+      "last": 5,
+      "after": 6,
+      "down": 9,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 1,
+      "repeats": 5
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "count": 0,
+      "last": -1,
+      "after": 1,
+      "down": 0,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 0,
+      "repeats": 1
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "count": 4,
+      "last": 10,
+      "after": 13,
+      "down": 30,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 2,
+      "repeats": 10
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "count": 0,
+      "last": -1,
+      "after": 1,
+      "down": 30,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 2,
+      "repeats": 10
+     }
+    },
+    {
+     "step": 5,
+     "values": {
+      "count": 1,
+      "last": 1,
+      "after": 2,
+      "down": 1,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 1,
+      "repeats": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "exit and continue",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "count": 3,
+      "last": 3,
+      "after": 4,
+      "down": 4,
+      "exited": 5,
+      "skipped": 4,
+      "whiles": 1,
+      "repeats": 3
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "count": 3,
+      "last": 3,
+      "after": 4,
+      "down": 4,
+      "exited": 0,
+      "skipped": 0,
+      "whiles": 1,
+      "repeats": 3
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "count": 49,
+      "last": 49,
+      "after": 50,
+      "down": 625,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 7,
+      "repeats": 49
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "count": 0,
+      "last": -1,
+      "after": 1,
+      "down": 0,
+      "exited": 20,
+      "skipped": 14,
+      "whiles": 0,
+      "repeats": 1
+     }
+    }
+   ]
+  }
+ ]
+}

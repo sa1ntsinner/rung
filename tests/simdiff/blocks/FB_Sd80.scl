@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "FB_Sd80"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in3b : Word;
+      in4b : Bool;
+      in0 : UDInt;
+      in1 : USInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : UDInt;
+      out2 : Word;
+      out3 : Int;
+      out4 : Real;
+      out5 : Real;
+      out6 : Word;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : Word;
+   END_VAR
+
+
+BEGIN
+   #out0 := (#in3 XOR WORD#16#6A5D);
+   #out1 := 1;
+   #out2 := ((WORD#16#1EAE XOR SHR(IN := WORD#16#83BD, N := 18)) XOR NOT #in3b);
+   #out3 := LIMIT(MN := (-32767), IN := (LIMIT(MN := (-32767), IN := 32767, MX := 32767) - MAX(IN1 := (-32767), IN2 := 32767)), MX := 32767);
+   #out4 := (((0.1 * 0.5) / (0.5 - 0.1)) + ABS(MIN(IN1 := 0.5, IN2 := 2.5)));
+   #out5 := (-1.5 * 1.0E3);
+   #out6 := SHR(IN := #in3b, N := 18);
+   #acc := #acc + (#in0 * 216);
+   #mem := ((WORD#16#8B7E AND #in3) AND (#in3 AND #in3b));
+END_FUNCTION_BLOCK

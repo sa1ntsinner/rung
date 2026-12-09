@@ -15,7 +15,7 @@ import { BridgeClient } from "../../packages/bridge-client/src/index.js";
 const enabled = process.env.RUNG_E2E === "1";
 const project = process.env.RUNG_PROJECT ?? join(homedir(), "rung-fixtures", "RungFixture", "RungFixture.ap20");
 const repo = fileURLToPath(new URL("../..", import.meta.url));
-const bridgeExe = join(repo, "bridge", "src", "Rung.Bridge.V20", "bin", "Release", "net48", "rung-bridge-v20.exe");
+const bridgeExe = process.env.RUNG_BRIDGE ?? join(repo, "bridge", "src", "Rung.Bridge.V20", "bin", "Release", "net48", "rung-bridge-v20.exe");
 const address = "plc:PLC_1/blocks/Fx_LadMerge";
 
 const text = (comp: string, id: string, s: string) =>

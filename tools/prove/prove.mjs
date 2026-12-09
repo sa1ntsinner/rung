@@ -3,7 +3,9 @@
 // run in `rung test --observe` and, cycle by cycle, on a PLCSIM Advanced instance that runs the block downloaded
 // from TIA Portal; every output after every step is compared. A disposable fixture only (never a machine's PLC).
 //
-//   node tools/prove/prove.mjs --workspace <rung workspace> --test tests/x.test.yaml --instance <PLCSIM instance> --db <instance DB>
+//   node tools/prove/prove.mjs --workspace <rung workspace> --test tests/x.test.yaml --instance <PLCSIM instance> --db <instance DB> [--record <file.json>] [--read a,b]
+//
+// --record keeps what PLCSIM read after every step, so a test can replay it without PLCSIM (tests/simdiff).
 //
 // The instance DB must be NON_RETAIN and called without arguments from OB1 ("X_DB"();): the steps write its inputs
 // directly and read its outputs. Steps with within/always/never are not compared (their length depends on the code).
@@ -77,6 +79,8 @@ const cases = (offline.files.find((f) => norm(f.file).endsWith(norm(test))) ?? o
 // the plan: per case the steps that ran cycles, each with what it sets and how many cycles it runs
 const plan = { instance, db, cycleNs: cycle * 1e6, cases: [] };
 const skipped = [];
+// what PLCSIM reads where rung observed nothing: every member rung observed elsewhere, and --read a,b for a case it refused
+const members = [...new Set([...cases.flatMap((c) => (c.observed ?? []).flatMap((o) => Object.keys(o.values))), ...(arg("read")?.split(",") ?? [])])];
 doc.cases.forEach((c, n) => {
   const steps = [];
   let temporal = false;
@@ -85,7 +89,8 @@ doc.cases.forEach((c, n) => {
     const cycles = (s.cycle !== undefined ? Number(s.cycle) : 0) + (s.advance !== undefined ? Math.max(1, Math.ceil(ms(s.advance) / cycle)) : 0);
     const observed = cases[n]?.observed?.find((o) => o.step === k + 1);
     if (!cycles && !s.set) return;
-    steps.push({ step: k + 1, set: Object.fromEntries(Object.entries(s.set ?? {}).map(([key, v]) => [key, value(v)])), cycles, read: observed ? Object.keys(observed.values) : [] });
+    // where rung's simulator stopped, PLCSIM still reads what the other steps observed: its answer is the finding
+    steps.push({ step: k + 1, set: Object.fromEntries(Object.entries(s.set ?? {}).map(([key, v]) => [key, value(v)])), cycles, read: observed ? Object.keys(observed.values) : members });
   });
   if (temporal) skipped.push(c.name);
   else plan.cases.push({ name: c.name, steps });
@@ -94,17 +99,19 @@ doc.cases.forEach((c, n) => {
 const dir = mkdtempSync(join(tmpdir(), "rung-prove-"));
 writeFileSync(join(dir, "plan.json"), JSON.stringify(plan));
 const real = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(here, "plcsim-run.ps1"), "-Plan", join(dir, "plan.json")], { encoding: "utf8", maxBuffer: 1 << 26 }).trim());
+const record = arg("record");
+if (record) writeFileSync(record, `${JSON.stringify({ test, db, cycle: doc.cycle ?? "10ms", source: "PLCSIM Advanced", cases: real.cases ?? [] }, null, 1)}\n`);
 
 // compare: booleans and integers exactly, reals to 1e-5 relative, times to one cycle
 let differ = 0;
+let refused = 0;
 let compared = 0;
 // a time as rung prints it (T#990ms) against the CPU's milliseconds: the same to one cycle (virtual cycles are a
 // few microseconds longer than the test's)
 const same = (a, b) => {
   if (typeof a === "string" && /^T#/i.test(a) && typeof b === "number") return Math.abs(ms(a) - b) <= cycle;
   if (typeof a === "string" && dateRaw(a) !== undefined && typeof b === "number") return dateRaw(a) === b;
-  // rung's JSON has no infinities either (null); the CPU's come as text
-  if (a === null && typeof b === "string" && /^-?(Infinity|∞)$|^NaN$/i.test(b)) return true;
+  if (b === "∞" || b === "-∞") b = b.replace("∞", "Infinity");
   return typeof a === "number" && typeof b === "number" ? Math.abs(a - b) <= 1e-5 * Math.abs(a) : a === b;
 };
 console.log(`rung's simulator against PLCSIM Advanced (${instance}, ${db}), ${test}, cycle ${cycle} ms`);
@@ -120,10 +127,16 @@ for (const c of plan.cases) {
       if (!same(want[k], v)) diffs.push(`step ${s.step}: ${k} rung ${JSON.stringify(want[k])}, PLCSIM ${JSON.stringify(v)}`);
     }
   }
+  // a case rung's simulator stopped compares nothing: say so instead of "same"
+  if (off?.error && !diffs.length) {
+    refused++;
+    console.log(`REFUSED  ${c.name}: ${off.error}`);
+    continue;
+  }
   differ += diffs.length ? 1 : 0;
-  console.log(`${diffs.length ? "DIFF" : "same"}  ${c.name}`);
+  console.log(`${diffs.length ? "DIFF" : "same"}  ${c.name}${off?.error ? ` (then rung stopped: ${off.error})` : ""}`);
   for (const d of diffs) console.log(`        ${d}`);
 }
 for (const s of skipped) console.log(`skip  ${s} (within/always/never: not compared)`);
-console.log(`\n${plan.cases.length - differ}/${plan.cases.length} cases behave the same (${compared} values compared)${skipped.length ? `, ${skipped.length} skipped` : ""}`);
+console.log(`\n${plan.cases.length - differ - refused}/${plan.cases.length} cases behave the same (${compared} values compared)${refused ? `, ${refused} refused by rung's simulator` : ""}${skipped.length ? `, ${skipped.length} skipped` : ""}`);
 process.exit(differ ? 2 : 0);

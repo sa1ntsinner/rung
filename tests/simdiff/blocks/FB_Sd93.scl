@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd93"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : SInt;
+      in2b : Real;
+      in4b : Bool;
+      in0 : SInt;
+      in1 : UInt;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Bool;
+      out1 : UDInt;
+      out2 : Int;
+      out3 : Int;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : DInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := ((#in1 <> #in1) XOR (#in0 <= (-127)));
+   #out1 := SEL(G := #in4b, IN0 := 1, IN1 := 155);
+   #out2 := MAX(IN1 := (-5), IN2 := 652);
+   #out3 := (MIN(IN1 := SINT_TO_INT(#in0b), IN2 := (-6)) - ((-32767) * 734));
+   #acc := #acc + ((-32767) * (-32767));
+   #mem := (-666);
+   #acc := #acc - DINT_TO_INT(#mem);
+END_FUNCTION_BLOCK

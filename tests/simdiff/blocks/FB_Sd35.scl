@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd35"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : UDInt;
+      in2b : Real;
+      in3b : Byte;
+      in0 : USInt;
+      in1 : UDInt;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : USInt;
+      out2 : SInt;
+      out3 : USInt;
+      out4 : DInt;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : LReal;
+   END_VAR
+
+
+BEGIN
+   #out0 := NOT ((#in3b OR #in3b) AND (#in3 AND #in3b));
+   #out1 := ((MIN(IN1 := #in0, IN2 := #in0) * #in0) MOD (#in0 * (#in0 / 161)));
+   #out2 := SEL(G := #in4, IN0 := (-106), IN1 := 127);
+   #out3 := #in0;
+   #out4 := (2147483647 + (-2147483647));
+   #acc := #acc + 65535;
+   #mem := (USINT_TO_LREAL(#in0) / (3.0 + 3.0));
+   #acc := #acc + LREAL_TO_UINT(LIMIT(MN := 0.0, IN := #mem, MX := 65000.0));
+END_FUNCTION_BLOCK

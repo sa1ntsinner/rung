@@ -1,0 +1,70 @@
+{
+ "test": "tests/simdiff/sd91.test.yaml",
+ "db": "Sd91_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": 2.5,
+      "out2": 2.5,
+      "out3": 1.5811388300841898,
+      "out4": true,
+      "out5": 2147483647,
+      "acc": -58,
+      "mem": -2147483621
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0,
+      "out1": -12428.25,
+      "out2": -12428.25,
+      "out3": 111.48206133723936,
+      "out4": false,
+      "out5": 2147483647,
+      "acc": 12369,
+      "mem": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": -3.75,
+      "out2": -3.75,
+      "out3": 1.9364916731037085,
+      "out4": true,
+      "out5": 2147483646,
+      "acc": 12,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0,
+      "out1": 0.5,
+      "out2": 0.5,
+      "out3": 0.7071067811865476,
+      "out4": true,
+      "out5": -2147483648,
+      "acc": 1854026810,
+      "mem": -1854026798
+     }
+    }
+   ]
+  }
+ ]
+}

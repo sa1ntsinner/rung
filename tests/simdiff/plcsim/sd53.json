@@ -1,0 +1,42 @@
+{
+ "test": "tests/simdiff/sd53.test.yaml",
+ "db": "Sd53_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {}
+    },
+    {
+     "step": 2,
+     "values": {}
+    },
+    {
+     "step": 3,
+     "values": {}
+    },
+    {
+     "step": 4,
+     "values": {}
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {}
+    },
+    {
+     "step": 2,
+     "values": {}
+    }
+   ]
+  }
+ ]
+}

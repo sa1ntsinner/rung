@@ -6,7 +6,9 @@
 # Each case starts from a warm restart (STOP, RUN): a NON_RETAIN instance DB is back at its start values.
 param([Parameter(Mandatory)][string]$Plan, [switch]$ValidateOnly)
 $ErrorActionPreference = 'Stop'
-$p = Get-Content $Plan -Raw | ConvertFrom-Json
+# the plan and the result are UTF-8: a WString with umlauts reaches the PLC and comes back as it is
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$p = Get-Content $Plan -Raw -Encoding UTF8 | ConvertFrom-Json
 if ($p.captureBefore) {
   foreach ($c in $p.cases) { foreach ($s in $c.steps) {
     if ([int]$s.cycles -ne 1) { throw 'Capture requires exactly one cycle per step' }

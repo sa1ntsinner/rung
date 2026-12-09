@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "FB_Sd86"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in2b : Real;
+      in5b : UDInt;
+      in0 : Int;
+      in1 : DInt;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : UDInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : LReal;
+      out2 : Bool;
+      out3 : UDInt;
+      out4 : UDInt;
+      out5 : SInt;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : Real;
+   END_VAR
+
+
+BEGIN
+   #out0 := SEL(G := #in4, IN0 := 0.1, IN1 := (-0.25 - -0.25));
+   #out1 := (-0.25 * UDINT_TO_LREAL(#in5));
+   #out2 := (#in5b >= MAX(IN1 := (#in5 * 1), IN2 := SEL(G := #in4, IN0 := #in5, IN1 := 4294967295)));
+   #out3 := (MAX(IN1 := (#in5 - #in5), IN2 := (#in5 MOD #in5)) - 1);
+   #out4 := MIN(IN1 := #in5, IN2 := 803);
+   #out5 := LIMIT(MN := 7, IN := (DINT_TO_SINT(#in1) / (-7)), MX := 61);
+   #acc := #acc + (1 / 3);
+   #mem := (MIN(IN1 := #in2b, IN2 := 1.0E3) - (#in2 / #in2b));
+   #acc := #acc + REAL_TO_UINT(LIMIT(MN := 0.0, IN := #mem, MX := 65000.0));
+END_FUNCTION_BLOCK

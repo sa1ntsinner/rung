@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd15"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : UDInt;
+      in2b : Real;
+      in4b : Bool;
+      in5b : USInt;
+      in0 : Int;
+      in1 : UDInt;
+      in2 : Real;
+      in3 : DWord;
+      in4 : Bool;
+      in5 : USInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Int;
+      out1 : Real;
+      out2 : Byte;
+      out3 : Bool;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := #in0;
+   #out1 := ABS(#in2);
+   #out2 := USINT_TO_BYTE(#in5b);
+   #out3 := (MAX(IN1 := #in2b, IN2 := #in2b) <= (#in2b - #in2));
+   #acc := #acc + (4 + (-9));
+   #mem := #in1;
+   #acc := #acc - UDINT_TO_DINT(#mem);
+END_FUNCTION_BLOCK

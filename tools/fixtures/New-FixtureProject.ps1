@@ -21,6 +21,7 @@ param(
     [string]$CpuOrderNumber = '6ES7 516-3AN02-0AB0',
     [string]$Name = 'RungFixture',
     [switch]$Runnable,
+    [switch]$StartValues,
     [switch]$WithUserInterface,
     [switch]$KeepOpen
 )
@@ -80,8 +81,14 @@ try {
     $project = $tia.Projects.Create((New-Object IO.DirectoryInfo($FixtureDir)), $Name)
     Set-Content -Path $marker -Value 'rung-fixture-v1' -Encoding ASCII -NoNewline
     # S7-PLCSIM only accepts programs compiled with simulation support
-    # V21 no longer has this project attribute (PLCSIM takes the program as it is)
+    # V21 moved the attribute into a service of the project
     if ($project.PSObject.Properties['IsSimulationDuringBlockCompilationEnabled']) { $project.IsSimulationDuringBlockCompilationEnabled = $true }
+    else {
+        $simType = [AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { $_.GetType('Siemens.Engineering.Compiler.PlcSimulationSettingsProvider', $false) } | Where-Object { $_ } | Select-Object -First 1
+        if (-not $simType) { $simType = [AppDomain]::CurrentDomain.GetAssemblies() | ForEach-Object { try { $_.GetTypes() } catch { $_.Exception.Types } } | Where-Object { $_ -and $_.Name -eq 'PlcSimulationSettingsProvider' } | Select-Object -First 1 }
+        if ($simType) { $sim = Get-Service2 $project $simType; if ($sim) { $sim.IsSimulationDuringBlockCompilationEnabled = $true } }
+    }
+    $manifest.tia = if ($OpennessDir -match 'V(\d\d)') { 'V' + $Matches[1] } else { 'V20' }
     $manifest.runnable = [bool]$Runnable
 
     # --- CPU: pick the newest firmware of the order number in the installed catalog
@@ -150,6 +157,8 @@ try {
     Import-Source $plc (Join-Path $here 'scl\Fx_Secret.scl') $null
     try {
         $secret = $plc.BlockGroup.Blocks.Find('Fx_Secret')
+        # compiled before protection: a protected block keeps the code it had, and PLCSIM needs simulation code
+        if ($Runnable) { $null = (Get-Service2 $secret ([Siemens.Engineering.Compiler.ICompilable])).Compile() }
         # no ConvertTo-SecureString: its module fails to load when PowerShell 7 started this 5.1 process (PSModulePath)
         $pw = New-Object Security.SecureString
         foreach ($c in 'Rung-Fixture-0nly!'.ToCharArray()) { $pw.AppendChar($c) }
@@ -202,7 +211,61 @@ try {
 
     # --- compile (Fx_Broken is expected to fail) and save
     $compiler = Get-Service2 $plc ([Siemens.Engineering.Compiler.ICompilable])
+    if ($StartValues) {
+        Import-Source $plc (Join-Path $here 'scl\Fx_StartValues.scl') $null
+        $block = $plc.BlockGroup.Blocks.Find('Fx_StartValues')
+        $null = (Get-Service2 $block ([Siemens.Engineering.Compiler.ICompilable])).Compile()
+        $xmlPath = Join-Path $target 'Fx_StartValues.xml'
+        $file = New-Object IO.FileInfo($xmlPath)
+        $block.Export($file, [Siemens.Engineering.ExportOptions]::None, [Siemens.Engineering.DocumentInfoOptions]::None)
+        $xml = [xml][IO.File]::ReadAllText($xmlPath)
+        $timer = $xml.SelectSingleNode('//*[local-name()="Member" and @Name="DelayTimer"]')
+        $sections = $timer.SelectSingleNode('*[local-name()="Sections"]')
+        if (!$sections) {
+            $sections = $xml.CreateElement('Sections', $timer.NamespaceURI)
+            $null = $timer.AppendChild($sections)
+        }
+        $input = $sections.SelectSingleNode('*[local-name()="Section" and @Name="Input"]')
+        if (!$input) {
+            $input = $xml.CreateElement('Section', $timer.NamespaceURI)
+            $input.SetAttribute('Name', 'Input')
+            $null = $sections.AppendChild($input)
+        }
+        $pt = $input.SelectSingleNode('*[local-name()="Member" and @Name="PT"]')
+        if (!$pt) {
+            $pt = $xml.CreateElement('Member', $timer.NamespaceURI)
+            $pt.SetAttribute('Name', 'PT')
+            $pt.SetAttribute('Datatype', 'Time')
+            $null = $input.AppendChild($pt)
+        }
+        $start = $xml.CreateElement('StartValue', $timer.NamespaceURI)
+        $start.InnerText = 'T#750ms'
+        $null = $pt.AppendChild($start)
+        $xml.Save($xmlPath)
+        $null = $plc.BlockGroup.Blocks.Import($file, [Siemens.Engineering.ImportOptions]::Override)
+        Remove-Item -LiteralPath $xmlPath
+        $manifest.addresses += 'plc:PLC_1/blocks/Fx_StartValues'
+        # a multi-instance with its own start value (the shape of an LGF Filter_PT1 instance): TIA takes the
+        # initialiser from source, but its own SCL export leaves it out, so rung keeps this block as XML
+        Import-Source $plc (Join-Path $here 'scl\Fx_Filter.scl') $null
+        $manifest.addresses += 'plc:PLC_1/blocks/Fx_Filter'
+        Import-Source $plc (Join-Path $here 'scl\Fx_FilterUser.scl') $null
+        $manifest.addresses += 'plc:PLC_1/blocks/Fx_FilterUser'
+    }
     $result = $compiler.Compile()
+    if ($StartValues) {
+        $file = New-Object IO.FileInfo((Join-Path $target 'Fx_StartValues.xml'))
+        $plc.BlockGroup.Blocks.Find('Fx_StartValues').Export($file, [Siemens.Engineering.ExportOptions]::None, [Siemens.Engineering.DocumentInfoOptions]::None)
+        $xml = [xml][IO.File]::ReadAllText($file.FullName)
+        $start = $xml.SelectSingleNode('//*[local-name()="Member" and @Name="DelayTimer"]//*[local-name()="Member" and @Name="PT"]/*[local-name()="StartValue"]')
+        if (!$start -or $start.InnerText -ne 'T#750ms') { throw 'Fixture did not retain the nested DelayTimer.PT start value.' }
+        Remove-Item -LiteralPath $file.FullName
+        $plc.BlockGroup.Blocks.Find('Fx_FilterUser').Export($file, [Siemens.Engineering.ExportOptions]::None, [Siemens.Engineering.DocumentInfoOptions]::None)
+        $xml = [xml][IO.File]::ReadAllText($file.FullName)
+        $start = $xml.SelectSingleNode('//*[local-name()="Member" and @Name="Smooth"]//*[local-name()="Member" and @Name="Lag"]/*[local-name()="StartValue"]')
+        if (!$start -or $start.InnerText -ne '0.5') { throw 'Fixture did not retain the nested Smooth.Lag start value.' }
+        Remove-Item -LiteralPath $file.FullName
+    }
     $manifest.compile = @{ state = "$($result.State)"; errors = $result.ErrorCount; warnings = $result.WarningCount }
     $project.Save()
     $manifest.projectPath = $project.Path.FullName

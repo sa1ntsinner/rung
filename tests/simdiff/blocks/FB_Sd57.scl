@@ -1,0 +1,35 @@
+FUNCTION_BLOCK "FB_Sd57"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : UDInt;
+      in0 : USInt;
+      in1 : UDInt;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Bool;
+      out1 : Bool;
+      out2 : DWord;
+      out3 : DWord;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : UInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (#in5 >= #in5);
+   #out1 := (NOT (#in4) OR (#in0 >= #in0));
+   #out2 := UDINT_TO_DWORD(#in1);
+   #out3 := SHR(IN := (UDINT_TO_DWORD(#in1b) AND UDINT_TO_DWORD(#in1)), N := 9);
+   #acc := #acc + LREAL_TO_SINT(LIMIT(MN := -100.0, IN := #in2, MX := 100.0));
+   #mem := (1 MOD 9);
+   #acc := #acc + UINT_TO_SINT(#mem);
+END_FUNCTION_BLOCK

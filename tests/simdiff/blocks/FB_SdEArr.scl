@@ -1,0 +1,79 @@
+FUNCTION_BLOCK "FB_SdEArr"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      idx : Int;
+      v : Int;
+      dw : DWord;
+      lw : LWord;
+   END_VAR
+
+   VAR_OUTPUT
+      aLo : Int;
+      aHi : Int;
+      aAt : Int;
+      sum : DInt;
+      mSum : DInt;
+      x0 : Bool;
+      x31 : Bool;
+      x15 : Bool;
+      b0 : Byte;
+      b3 : Byte;
+      w0 : Word;
+      w1 : Word;
+      lb7 : Byte;
+      ld1 : DWord;
+      setBits : DWord;
+   END_VAR
+
+   VAR
+      arr : Array[-3..4] of Int;
+      m : Array[1..2, 0..2] of Int;
+      bits : Array[0..7] of Bool;
+   END_VAR
+
+   VAR_TEMP
+      k : Int;
+      j : Int;
+      tmp : DWord;
+   END_VAR
+
+
+BEGIN
+   IF #idx >= -3 AND #idx <= 4 THEN
+      #arr[#idx] := #v;
+      #aAt := #arr[#idx];
+   END_IF;
+   #aLo := #arr[-3];
+   #aHi := #arr[4];
+   #sum := 0;
+   FOR #k := -3 TO 4 DO
+      #sum := #sum + #arr[#k];
+   END_FOR;
+   IF #idx >= 1 AND #idx <= 2 THEN
+      #m[#idx, 2] := #v;
+      #m[#idx, 0] := -#v;
+   END_IF;
+   #mSum := 0;
+   FOR #k := 1 TO 2 DO
+      FOR #j := 0 TO 2 DO
+         #mSum := #mSum + #m[#k, #j];
+      END_FOR;
+   END_FOR;
+   #x0 := #dw.%X0;
+   #x31 := #dw.%X31;
+   #x15 := #dw.%X15;
+   #b0 := #dw.%B0;
+   #b3 := #dw.%B3;
+   #w0 := #dw.%W0;
+   #w1 := #dw.%W1;
+   #lb7 := #lw.%B7;
+   #ld1 := #lw.%D1;
+   #tmp := #dw;
+   #tmp.%X1 := TRUE;
+   #tmp.%B2 := 16#AB;
+   #setBits := #tmp;
+   IF #idx >= 0 AND #idx <= 7 THEN
+      #bits[#idx] := NOT #bits[#idx];
+   END_IF;
+END_FUNCTION_BLOCK

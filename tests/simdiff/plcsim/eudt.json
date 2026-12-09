@@ -1,0 +1,58 @@
+{
+ "test": "tests/simdiff/eudt.test.yaml",
+ "db": "SdEUdt_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "nested types copied whole",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "o.inner.a": 5,
+      "o.r": 3,
+      "prevA": 0,
+      "listA": 5,
+      "flag3": true,
+      "r": 1.5,
+      "st.inner.a": 5,
+      "st.r": 3,
+      "prev.inner.a": 0,
+      "prev.r": 1.5
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "o.inner.a": 3,
+      "o.r": 6,
+      "prevA": 5,
+      "listA": 3,
+      "flag3": false,
+      "r": 3,
+      "st.inner.a": 3,
+      "st.r": 6,
+      "prev.inner.a": 5,
+      "prev.r": 3
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "o.inner.a": 1,
+      "o.r": 24,
+      "prevA": -32766,
+      "listA": 1,
+      "flag3": false,
+      "r": 12,
+      "st.inner.a": 1,
+      "st.r": 24,
+      "prev.inner.a": -32766,
+      "prev.r": 12
+     }
+    }
+   ]
+  }
+ ]
+}

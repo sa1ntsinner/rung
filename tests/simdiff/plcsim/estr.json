@@ -1,0 +1,223 @@
+{
+ "test": "tests/simdiff/estr.test.yaml",
+ "db": "SdEStr_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "umlauts in a wstring",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "wLen": 11,
+      "wLeft": "Grü",
+      "wRight": "Jörg",
+      "wMid": "rü",
+      "wFind": 3,
+      "wCat": "Grüße, Jörgß!",
+      "wRep": "GÄüße, Jörg",
+      "wDel": "Gße, Jörg",
+      "wIns": "GrÖüße, Jörg",
+      "wEq": false,
+      "sLen": 5,
+      "sCat": "Grüßexyz",
+      "sToW": "Grüße",
+      "wToS": "Grüße, Jörg",
+      "sMid": "rüß",
+      "sFind": 5,
+      "sEq": false,
+      "sLt": true,
+      "sFromI": "+2",
+      "iFromS": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "wLen": 5,
+      "wLeft": "Grü",
+      "wRight": "rüße",
+      "wMid": "Gr",
+      "wFind": 3,
+      "wCat": "Grüßeß!",
+      "wRep": "Ärüße",
+      "wDel": "üße",
+      "wIns": "GÖrüße",
+      "wEq": true,
+      "sLen": 5,
+      "sCat": "Grussxyz",
+      "sToW": "Gruss",
+      "wToS": "Grüße",
+      "sMid": "Gru",
+      "sFind": 0,
+      "sEq": true,
+      "sLt": true,
+      "sFromI": "+1",
+      "iFromS": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "wLen": 7,
+      "wLeft": "äöü",
+      "wRight": "ÄÖÜß",
+      "wMid": "ß",
+      "wFind": 3,
+      "wCat": "äöüÄÖÜßß!",
+      "wRep": "äöüÄÖÜÄ",
+      "wDel": "äöüÄÖÜ",
+      "wIns": "äöüÄÖÜßÖ",
+      "wEq": false,
+      "sLen": 3,
+      "sCat": "123xyz",
+      "sToW": "123",
+      "wToS": "äöüÄÖÜß",
+      "sMid": "",
+      "sFind": 0,
+      "sEq": false,
+      "sLt": true,
+      "sFromI": "+7",
+      "iFromS": 123
+     }
+    }
+   ]
+  },
+  {
+   "name": "positions at and past the end",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "wLen": 3,
+      "wLeft": "abc",
+      "wRight": "abc",
+      "wMid": "c",
+      "wFind": 0,
+      "wCat": "abcß!",
+      "wRep": "abÄ",
+      "wDel": "ab",
+      "wIns": "abcÖ",
+      "wEq": false,
+      "sLen": 10,
+      "sCat": "abcdefghij",
+      "sToW": "abcdefghij",
+      "wToS": "abc",
+      "sMid": "cde",
+      "sFind": 5,
+      "sEq": false,
+      "sLt": false,
+      "sFromI": "+3",
+      "iFromS": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "wLen": 3,
+      "wLeft": "abc",
+      "wRight": "abc",
+      "wMid": "",
+      "wFind": 0,
+      "wCat": "abcß!",
+      "wRep": "abcÄ",
+      "wDel": "abc",
+      "wIns": "abcÖ",
+      "wEq": false,
+      "sLen": 3,
+      "sCat": "-42xyz",
+      "sToW": "-42",
+      "wToS": "abc",
+      "sMid": "",
+      "sFind": 0,
+      "sEq": false,
+      "sLt": true,
+      "sFromI": "+4",
+      "iFromS": -42
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "wLen": 0,
+      "wLeft": "",
+      "wRight": "",
+      "wMid": "",
+      "wFind": 0,
+      "wCat": "ß!",
+      "wRep": "Ä",
+      "wDel": "",
+      "wIns": "Ö",
+      "wEq": false,
+      "sLen": 0,
+      "sCat": "xyz",
+      "sToW": "",
+      "wToS": "",
+      "sMid": "",
+      "sFind": 0,
+      "sEq": false,
+      "sLt": true,
+      "sFromI": "+1",
+      "iFromS": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "characters a string cannot hold",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "wLen": 8,
+      "wLeft": "Pre",
+      "wRight": "s 5€",
+      "wMid": "",
+      "wFind": 0,
+      "wCat": "Preis 5€ß!",
+      "wRep": "",
+      "wDel": "",
+      "wIns": "ÖPreis 5€",
+      "wEq": false,
+      "sLen": 2,
+      "sCat": "Gzxyz",
+      "sToW": "Gz",
+      "wToS": "Preis 5¬",
+      "sMid": "",
+      "sFind": 0,
+      "sEq": false,
+      "sLt": false,
+      "sFromI": "+0",
+      "iFromS": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "wLen": 2,
+      "wLeft": "日本",
+      "wRight": "日本",
+      "wMid": "",
+      "wFind": 0,
+      "wCat": "日本ß!",
+      "wRep": "",
+      "wDel": "",
+      "wIns": "",
+      "wEq": false,
+      "sLen": 2,
+      "sCat": "Gaxyz",
+      "sToW": "Ga",
+      "wToS": "å,",
+      "sMid": "",
+      "sFind": 0,
+      "sEq": false,
+      "sLt": true,
+      "sFromI": "-1",
+      "iFromS": 0
+     }
+    }
+   ]
+  }
+ ]
+}

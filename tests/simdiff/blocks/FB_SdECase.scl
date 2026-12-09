@@ -1,0 +1,50 @@
+FUNCTION_BLOCK "FB_SdECase"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      k : Int;
+      d : DInt;
+      b : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      sel : Int;
+      selD : Int;
+      selB : Int;
+   END_VAR
+
+
+BEGIN
+   CASE #k OF
+      -5..-1:
+         #sel := 1;
+      0:
+         #sel := 2;
+      1, 3, 5:
+         #sel := 3;
+      2, 4, 6..10:
+         #sel := 4;
+      100..200, 300:
+         #sel := 5;
+      32767:
+         #sel := 6;
+      ELSE
+         #sel := 9;
+   END_CASE;
+   CASE #d OF
+      -2147483648..-1:
+         #selD := -1;
+      2147483647:
+         #selD := 2;
+      ELSE
+         #selD := 0;
+   END_CASE;
+   CASE #b OF
+      16#00..16#0F:
+         #selB := 1;
+      16#F0, 16#FF:
+         #selB := 2;
+      ELSE
+         #selB := 3;
+   END_CASE;
+END_FUNCTION_BLOCK

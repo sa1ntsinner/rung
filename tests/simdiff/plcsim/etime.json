@@ -1,0 +1,378 @@
+{
+ "test": "tests/simdiff/etime.test.yaml",
+ "db": "SdETime_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "timers over cycles",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": true,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "onQ": false,
+      "onET": 20,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": true,
+      "tpET": 20,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "onQ": false,
+      "onET": 40,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 40,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "onQ": true,
+      "onET": 50,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 40,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 5,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 6,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": true,
+      "offET": 20,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 7,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 30,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 8,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": true,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 9,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": true,
+      "tpET": 10,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    },
+    {
+     "step": 10,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": true,
+      "offET": 0,
+      "tpQ": true,
+      "tpET": 20,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 0,
+      "falling": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "counters and edges",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 1,
+      "qu": false,
+      "qd": false,
+      "upCV": 1,
+      "upQ": false,
+      "rising": 1,
+      "falling": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 1,
+      "qu": false,
+      "qd": false,
+      "upCV": 1,
+      "upQ": false,
+      "rising": 1,
+      "falling": 1
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 2,
+      "qu": false,
+      "qd": false,
+      "upCV": 2,
+      "upQ": true,
+      "rising": 2,
+      "falling": 1
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 2,
+      "qu": false,
+      "qd": false,
+      "upCV": 2,
+      "upQ": true,
+      "rising": 2,
+      "falling": 1
+     }
+    },
+    {
+     "step": 5,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 2,
+      "qu": false,
+      "qd": false,
+      "upCV": 3,
+      "upQ": true,
+      "rising": 2,
+      "falling": 2
+     }
+    },
+    {
+     "step": 6,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 2,
+      "qu": false,
+      "qd": false,
+      "upCV": 3,
+      "upQ": true,
+      "rising": 2,
+      "falling": 2
+     }
+    },
+    {
+     "step": 7,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 1,
+      "qu": false,
+      "qd": false,
+      "upCV": 3,
+      "upQ": true,
+      "rising": 2,
+      "falling": 2
+     }
+    },
+    {
+     "step": 8,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 3,
+      "qu": true,
+      "qd": false,
+      "upCV": 3,
+      "upQ": true,
+      "rising": 2,
+      "falling": 2
+     }
+    },
+    {
+     "step": 9,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 0,
+      "upQ": false,
+      "rising": 2,
+      "falling": 2
+     }
+    },
+    {
+     "step": 10,
+     "values": {
+      "onQ": false,
+      "onET": 0,
+      "offQ": false,
+      "offET": 0,
+      "tpQ": false,
+      "tpET": 0,
+      "cv": 0,
+      "qu": false,
+      "qd": true,
+      "upCV": 1,
+      "upQ": false,
+      "rising": 2,
+      "falling": 2
+     }
+    }
+   ]
+  }
+ ]
+}

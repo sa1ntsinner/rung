@@ -1,0 +1,39 @@
+FUNCTION_BLOCK "FB_Sd4"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : Int;
+      in3b : Bool;
+      in0 : Int;
+      in1 : Real;
+      in2 : Word;
+      in3 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : USInt;
+      out1 : UDInt;
+      out2 : SInt;
+      out3 : USInt;
+      out4 : DWord;
+      out5 : Word;
+      out6 : LReal;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : Bool;
+   END_VAR
+
+
+BEGIN
+   #out0 := 255;
+   #out1 := (4294967295 * 3);
+   #out2 := INT_TO_SINT(#in0b);
+   #out3 := 68;
+   #out4 := ROR(IN := (SHR(IN := DWORD#16#1EA3F538, N := 21) AND (DWORD#16#FDF76C76 OR DWORD#16#23047AC7)), N := 4);
+   #out5 := (SHL(IN := #in2, N := 7) OR (#in2 OR #in2));
+   #out6 := INT_TO_LREAL(#in0b);
+   #acc := #acc + 127;
+   #mem := #in3;
+END_FUNCTION_BLOCK

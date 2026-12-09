@@ -1,0 +1,90 @@
+{
+ "test": "tests/simdiff/sd70.test.yaml",
+ "db": "Sd70_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 127,
+      "out1": 33993,
+      "out2": 0,
+      "out3": 2380225040660595700,
+      "out4": 10,
+      "acc": -4,
+      "mem": 255
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 127,
+      "out1": 33993,
+      "out2": 2,
+      "out3": 2380225040660595700,
+      "out4": 10,
+      "acc": -8,
+      "mem": 255
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 127,
+      "out1": 54495,
+      "out2": 0,
+      "out3": 7.75,
+      "out4": 10,
+      "acc": 126,
+      "mem": 255
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 127,
+      "out1": 34013,
+      "out2": 0,
+      "out3": 7.75,
+      "out4": 10,
+      "acc": -8,
+      "mem": 255
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 127,
+      "out1": 33993,
+      "out2": -2,
+      "out3": 0,
+      "out4": 10,
+      "acc": 118,
+      "mem": 255
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 127,
+      "out1": 65535,
+      "out2": 2,
+      "out3": 7.75,
+      "out4": 10,
+      "acc": 114,
+      "mem": 255
+     }
+    }
+   ]
+  }
+ ]
+}

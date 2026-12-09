@@ -1,0 +1,109 @@
+{
+ "test": "tests/simdiff/sd33.test.yaml",
+ "db": "Sd33_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 0,
+      "out3": true,
+      "out4": 1,
+      "out5": -1.5,
+      "acc": 0,
+      "mem": 1
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 5,
+      "out3": true,
+      "out4": 49036,
+      "out5": -1.5,
+      "acc": 49036,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 5,
+      "out3": true,
+      "out4": 21,
+      "out5": -1.5,
+      "acc": 12473,
+      "mem": -28952
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 5,
+      "out3": true,
+      "out4": 100,
+      "out5": -1.5,
+      "acc": 12671,
+      "mem": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 5,
+      "out3": true,
+      "out4": 65534,
+      "out5": -1.5,
+      "acc": 0,
+      "mem": -2
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 0,
+      "out3": true,
+      "out4": 1,
+      "out5": -1.5,
+      "acc": 5,
+      "mem": -4
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0,
+      "out1": 1,
+      "out2": 5,
+      "out3": true,
+      "out4": 46671,
+      "out5": -1.5,
+      "acc": 46678,
+      "mem": -2
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,19 @@
+block: FB_Sd32
+cycle: 10ms
+cases:
+  - name: "a"
+    steps:
+      - set: { in0b: 65534, in1b: 254, in3b: 0, in4b: false, in0: 0, in1: 0, in2: 100.25, in3: 4042624324 }
+        cycle: 3
+      - set: { in0b: 65534, in1b: 0, in3b: 2724994291, in0: 65535, in1: 254, in2: 100.25, in3: 4294967295 }
+        cycle: 3
+      - set: { in0b: 65534, in1b: 70, in3b: 0, in4b: true, in0: 0, in1: 140, in2: 100.25, in3: 0, in4: true }
+        cycle: 1
+  - name: "b"
+    steps:
+      - set: { in1b: 255, in3b: 0, in4b: true, in0: 1, in2: 10000000000, in3: 2147483648, in4: true }
+        cycle: 2
+      - set: { in0b: 0, in1b: 0, in4b: true, in0: 65535, in1: 39, in2: 10000000000, in3: 0, in4: false }
+        cycle: 1
+      - set: { in1b: 255, in3b: 0, in4b: false, in1: 255, in2: 10000000000, in3: 2803492709, in4: false }
+        cycle: 2

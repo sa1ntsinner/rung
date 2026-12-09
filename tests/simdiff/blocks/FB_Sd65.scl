@@ -1,0 +1,39 @@
+FUNCTION_BLOCK "FB_Sd65"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UInt;
+      in2b : LReal;
+      in4b : Bool;
+      in5b : SInt;
+      in0 : UInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+      in5 : SInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Int;
+      out1 : DInt;
+      out2 : Real;
+      out3 : Byte;
+      out4 : Real;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : Word;
+   END_VAR
+
+
+BEGIN
+   #out0 := (-32767);
+   #out1 := (((UINT_TO_DINT(#in0b) - #in1) + #in1) * SEL(G := #in4b, IN0 := ABS(#in1), IN1 := (#in1 - #in1)));
+   #out2 := SEL(G := #in4b, IN0 := 1.0E3, IN1 := -0.25);
+   #out3 := BYTE#16#5A;
+   #out4 := ABS(3.0);
+   #acc := #acc + (8 - 255);
+   #mem := ((WORD#16#6598 XOR #in3) OR (#in3 OR #in3));
+END_FUNCTION_BLOCK

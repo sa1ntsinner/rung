@@ -1,0 +1,39 @@
+FUNCTION_BLOCK "FB_Sd82"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : USInt;
+      in4b : Bool;
+      in5b : UDInt;
+      in0 : USInt;
+      in1 : SInt;
+      in2 : Real;
+      in3 : Word;
+      in4 : Bool;
+      in5 : UDInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : Byte;
+      out2 : UInt;
+      out3 : Byte;
+      out4 : LReal;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (2.5 + -0.25);
+   #out1 := NOT BYTE#16#FD;
+   #out2 := 65535;
+   #out3 := BYTE#16#2B;
+   #out4 := ABS(-1.5);
+   #acc := #acc + ((-191) + UDINT_TO_DINT(#in5b));
+   #mem := LIMIT(MN := 4294967295, IN := (USINT_TO_UDINT(#in0b) / #in5), MX := 4294967295);
+   #acc := #acc - UDINT_TO_DINT(#mem);
+END_FUNCTION_BLOCK

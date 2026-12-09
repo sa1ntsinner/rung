@@ -2,9 +2,10 @@
 // Offline acceptance: node tools/online/check.mjs <published-directory> [--replacement]
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { BridgeClient } from "../../packages/bridge-client/dist/index.js";
 import { defaultConfig, saveConfig } from "../../packages/core/dist/index.js";
@@ -17,8 +18,9 @@ async function check(dir, replacement = false) {
     assert(host.info.capabilities.includes("online.alarms"));
     assert(!host.info.capabilities.includes("online.commit"));
     await assert.rejects(host.request("online.commit", {}), { code: "UNSUPPORTED_CAPABILITY" });
-    await assert.rejects(host.request("online.connect", { address: "192.168.1.1", device: "robot" }), { code: "TARGET_REFUSED" });
-    await assert.rejects(host.request("online.connect", { address: "192.168.250.1", device: "PLC_1" }), { code: "CERTIFICATE_UNTRUSTED" });
+    // Both refusals come before the host builds a driver, so no socket opens. 192.0.2.1 is TEST-NET-1 (RFC 5737).
+    await assert.rejects(host.request("online.connect", { address: "192.0.2.01", device: "PLC_1" }), { code: "BAD_REQUEST" });
+    await assert.rejects(host.request("online.connect", { address: "192.0.2.1", device: "PLC_1" }), { code: "CERTIFICATE_UNTRUSTED" });
     if (replacement) await assert.rejects(host.request("online.certificate", { address: "127.0.0.1" }));
   } finally { await host.close(); }
 }
@@ -37,7 +39,7 @@ if (existsSync(join(installed, "rung.cjs"))) {
     catch (error) { failure = error; }
     assert(failure?.status); assert.match(String(failure.stderr), /force table/i);
     console.log("Installed CLI discovered its bundled host and refused force-table XML before any PLC connection.");
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
+  } finally { await rm(workspace, { recursive: true, force: true }); }
 }
 if (process.argv.includes("--replacement")) {
   // An API-compatible test-only constructor leaves a marker when the real host loads it.
@@ -57,5 +59,5 @@ if (process.argv.includes("--replacement")) {
     assert.notDeepEqual(readFileSync(join(publish, "S7CommPlusDriver.dll")), readFileSync(join(hostDir, "S7CommPlusDriver.dll")));
     await check(hostDir, true); assert(existsSync(marker));
     console.log("Modified compatible DLL was loaded by the published host; no TIA or PLC was used.");
-  } finally { rmSync(scratch, { recursive: true, force: true }); }
+  } finally { await rm(scratch, { recursive: true, force: true }); }
 }

@@ -1,0 +1,43 @@
+FUNCTION_BLOCK "FB_Sd3"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Int;
+      in4b : Bool;
+      in5b : Real;
+      in0 : DInt;
+      in1 : Int;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+      in5 : Real;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UInt;
+      out1 : DWord;
+      out2 : DWord;
+      out3 : Word;
+      out4 : UInt;
+      out5 : Bool;
+      out6 : DInt;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : DInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := 344;
+   #out1 := (#in3 XOR NOT DWORD#16#4A45397C);
+   #out2 := SHL(IN := NOT DWORD#16#47A46E2C, N := 26);
+   #out3 := WORD#16#43A6;
+   #out4 := 65535;
+   #out5 := (#in4 XOR #in4b);
+   #out6 := (#in0 + INT_TO_DINT(#in1b));
+   #acc := #acc + LIMIT(MN := 9, IN := DINT_TO_UINT(#in0), MX := 65535);
+   #mem := (SEL(G := #in4, IN0 := (-2147483647), IN1 := #in0) MOD #in0);
+   #acc := #acc + DINT_TO_UINT(#mem);
+END_FUNCTION_BLOCK

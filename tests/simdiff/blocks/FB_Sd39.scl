@@ -1,0 +1,34 @@
+FUNCTION_BLOCK "FB_Sd39"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : USInt;
+      in0 : USInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : SInt;
+      out2 : Real;
+      out3 : Bool;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : Real;
+   END_VAR
+
+
+BEGIN
+   #out0 := NOT WORD#16#E6D4;
+   #out1 := (127 MOD (6 / LREAL_TO_SINT(LIMIT(MN := -100.0, IN := #in2, MX := 100.0))));
+   #out2 := (-1.5 / 3.0);
+   #out3 := (#in2 <= #in2);
+   #acc := #acc + (106 + (-127));
+   #mem := ((-1.5 - 2.5) + (3.0 / 3.0));
+   #acc := #acc - REAL_TO_SINT(LIMIT(MN := -100.0, IN := #mem, MX := 100.0));
+END_FUNCTION_BLOCK

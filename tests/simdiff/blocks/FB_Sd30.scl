@@ -1,0 +1,35 @@
+FUNCTION_BLOCK "FB_Sd30"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Int;
+      in2b : LReal;
+      in0 : USInt;
+      in1 : Int;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : DInt;
+      out1 : UInt;
+      out2 : Word;
+      out3 : DWord;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : LReal;
+   END_VAR
+
+
+BEGIN
+   #out0 := 585;
+   #out1 := 186;
+   #out2 := WORD#16#D8D1;
+   #out3 := (DWORD#16#4C134B2 OR DWORD#16#6E4897BB);
+   #acc := #acc + (2147483647 * 319);
+   #mem := SEL(G := #in4, IN0 := #in2b, IN1 := (#in2b + 3.0));
+   #acc := #acc - LREAL_TO_DINT(LIMIT(MN := -2000000000.0, IN := #mem, MX := 2000000000.0));
+END_FUNCTION_BLOCK

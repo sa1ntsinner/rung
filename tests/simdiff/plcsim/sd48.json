@@ -1,0 +1,84 @@
+{
+ "test": "tests/simdiff/sd48.test.yaml",
+ "db": "Sd48_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 1,
+      "out1": 55,
+      "out2": 1,
+      "out3": 7.75,
+      "acc": -10447,
+      "mem": 7.75
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 1,
+      "out1": 55,
+      "out2": 1,
+      "out3": 2.75,
+      "acc": 22324,
+      "mem": -0.624107837677002
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 1,
+      "out1": 55,
+      "out2": 1,
+      "out3": 0.25,
+      "acc": -32744,
+      "mem": -9.44477653503418
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 1,
+      "out1": 55,
+      "out2": 1,
+      "out3": 8.75,
+      "acc": 32626,
+      "mem": 8.83107852935791
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 1,
+      "out1": 55,
+      "out2": 1,
+      "out3": 885.75,
+      "acc": -172,
+      "mem": 11.396294593811035
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 1,
+      "out1": 55,
+      "out2": 1,
+      "out3": 6.75,
+      "acc": -172,
+      "mem": 8.83107852935791
+     }
+    }
+   ]
+  }
+ ]
+}

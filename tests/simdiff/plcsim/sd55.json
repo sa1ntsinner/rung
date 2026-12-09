@@ -1,0 +1,70 @@
+{
+ "test": "tests/simdiff/sd55.test.yaml",
+ "db": "Sd55_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 6,
+      "out1": -127,
+      "out2": 3,
+      "out3": 515,
+      "out4": true,
+      "out5": 201,
+      "acc": 536870911,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 6,
+      "out1": -122,
+      "out2": 3,
+      "out3": 515,
+      "out4": true,
+      "out5": 201,
+      "acc": 2147483644,
+      "mem": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 6,
+      "out1": -122,
+      "out2": 3,
+      "out3": 515,
+      "out4": true,
+      "out5": 201,
+      "acc": 1610612733,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 6,
+      "out1": -122,
+      "out2": 3,
+      "out3": 515,
+      "out4": false,
+      "out5": 201,
+      "acc": -1610612741,
+      "mem": 0
+     }
+    }
+   ]
+  }
+ ]
+}

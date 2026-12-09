@@ -1,0 +1,102 @@
+{
+ "test": "tests/simdiff/sd22.test.yaml",
+ "db": "Sd22_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 15352,
+      "out1": 2147483649,
+      "out2": -0.25,
+      "out3": 45,
+      "out4": 0,
+      "out5": false,
+      "out6": 43988,
+      "acc": -32765,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 15352,
+      "out1": 1703224951,
+      "out2": -0.25,
+      "out3": 45,
+      "out4": 0,
+      "out5": false,
+      "out6": 43988,
+      "acc": 5,
+      "mem": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 15352,
+      "out1": 0,
+      "out2": -0.25,
+      "out3": 45,
+      "out4": 0,
+      "out5": false,
+      "out6": 43988,
+      "acc": -32765,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 15352,
+      "out1": 13049707,
+      "out2": -0.25,
+      "out3": 45,
+      "out4": 0.5984721441039564,
+      "out5": true,
+      "out6": 43988,
+      "acc": -32615,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 15352,
+      "out1": 2147483646,
+      "out2": -0.25,
+      "out3": 45,
+      "out4": 0.09983341664682815,
+      "out5": true,
+      "out6": 43988,
+      "acc": -29927,
+      "mem": 0
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 15352,
+      "out1": 2147483649,
+      "out2": -0.25,
+      "out3": 45,
+      "out4": 0.09983341664682815,
+      "out5": true,
+      "out6": 43988,
+      "acc": -29925,
+      "mem": 0
+     }
+    }
+   ]
+  }
+ ]
+}

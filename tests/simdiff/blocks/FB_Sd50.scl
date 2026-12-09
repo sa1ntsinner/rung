@@ -1,0 +1,39 @@
+FUNCTION_BLOCK "FB_Sd50"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UInt;
+      in1b : Real;
+      in0 : UInt;
+      in1 : Real;
+      in2 : Byte;
+      in3 : Bool;
+      in4 : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : UInt;
+      out2 : DWord;
+      out3 : UInt;
+      out4 : DInt;
+      out5 : UDInt;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : UInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := WORD#16#9768;
+   #out1 := (#in0b / #in0b);
+   #out2 := (DWORD#16#2658DC59 AND (DWORD#16#D6C4E0AA OR DWORD#16#BF7F9995));
+   #out3 := LIMIT(MN := 1, IN := #in0, MX := 533);
+   #out4 := ABS(901);
+   #out5 := 4294967295;
+   #acc := #acc + (3 / 530);
+   #mem := #in0;
+   #acc := #acc + UINT_TO_UDINT(#mem);
+END_FUNCTION_BLOCK

@@ -1,0 +1,96 @@
+{
+ "test": "tests/simdiff/sd85.test.yaml",
+ "db": "Sd85_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 10000000,
+      "out1": 65,
+      "out2": 10000000002.5,
+      "out3": 885,
+      "out4": 127,
+      "out5": 1,
+      "acc": 4,
+      "mem": 128
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0.0001,
+      "out1": 65,
+      "out2": -2.4,
+      "out3": 1,
+      "out4": 127,
+      "out5": 1,
+      "acc": 3,
+      "mem": 255
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0.0005,
+      "out1": 65,
+      "out2": 0.5,
+      "out3": 885,
+      "out4": 127,
+      "out5": 1,
+      "acc": 3,
+      "mem": 255
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0.0001,
+      "out1": 65,
+      "out2": 0.6,
+      "out3": 885,
+      "out4": 127,
+      "out5": 0,
+      "acc": 0,
+      "mem": 255
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": -4.236875,
+      "out1": 65,
+      "out2": -4235.375,
+      "out3": 885,
+      "out4": 127,
+      "out5": 0,
+      "acc": 6,
+      "mem": 128
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0,
+      "out1": 65,
+      "out2": 0.1,
+      "out3": 885,
+      "out4": 127,
+      "out5": 0,
+      "acc": 6,
+      "mem": 1
+     }
+    }
+   ]
+  }
+ ]
+}

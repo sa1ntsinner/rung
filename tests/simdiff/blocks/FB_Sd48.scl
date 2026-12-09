@@ -1,0 +1,37 @@
+FUNCTION_BLOCK "FB_Sd48"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : Int;
+      in2b : LReal;
+      in3b : Byte;
+      in0 : Int;
+      in1 : USInt;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : Word;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UInt;
+      out1 : UInt;
+      out2 : UDInt;
+      out3 : LReal;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : Real;
+   END_VAR
+
+
+BEGIN
+   #out0 := 1;
+   #out1 := 55;
+   #out2 := (1 MOD LIMIT(MN := 1, IN := 4294967295, MX := 4294967295));
+   #out3 := (#in2b + (#in2b + 7.75));
+   #acc := #acc + SEL(G := #in4, IN0 := #in0b, IN1 := #in0);
+   #mem := (SEL(G := #in4, IN0 := LREAL_TO_REAL(#in2), IN1 := 7.75) / COS(LREAL_TO_REAL(#in2b)));
+   #acc := #acc - REAL_TO_INT(LIMIT(MN := -30000.0, IN := #mem, MX := 30000.0));
+END_FUNCTION_BLOCK

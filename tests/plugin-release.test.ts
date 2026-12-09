@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { installRoot, rungCommand } from "../packages/cli/src/paths.js";
+import { VERSION } from "../packages/cli/src/main.js";
 
 const plugin = resolve("agents/claude-plugin");
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -20,7 +21,7 @@ describe("Claude plugin", () => {
     expect(lsp).toMatchObject({ command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/bin/rung.cjs", "lsp", "--stdio"] });
     expect(Object.keys(lsp.extensionToLanguage).sort()).toEqual([".awl", ".db", ".s7dcl", ".scl", ".st", ".udt"]);
     const hook = json(join(plugin, "hooks/hooks.json")).hooks.PreToolUse[0];
-    expect(hook.matcher).toBe("Bash|PowerShell|Write|Edit");
+    expect(hook.matcher).toBe("Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit");
     expect(hook.hooks[0]).toMatchObject({ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/bin/rung.cjs" guard --claude-hook' });
   });
 
@@ -116,7 +117,7 @@ describe("Claude plugin", () => {
 
   it("keeps package, extension and plugin versions together", () => {
     const version = json("packages/cli/package.json").version;
-    expect(version).toBe("0.3.6");
+    expect(version).toBe(VERSION);
     for (const name of ["bridge-client", "core", "graph", "live", "lsp", "mcp", "sim", "sync"]) {
       expect(json(`packages/${name}/package.json`).version).toBe(version);
     }

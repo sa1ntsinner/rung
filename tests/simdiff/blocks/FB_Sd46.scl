@@ -1,0 +1,43 @@
+FUNCTION_BLOCK "FB_Sd46"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : USInt;
+      in1b : Int;
+      in2b : Real;
+      in4b : Bool;
+      in5b : DWord;
+      in0 : USInt;
+      in1 : Int;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : DWord;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Int;
+      out1 : DInt;
+      out2 : Bool;
+      out3 : UInt;
+      out4 : Word;
+      out5 : Bool;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : LReal;
+   END_VAR
+
+
+BEGIN
+   #out0 := (((#in1 * #in1) * MAX(IN1 := #in1b, IN2 := #in1b)) MOD MAX(IN1 := ABS(#in1), IN2 := (#in1b / #in1)));
+   #out1 := SEL(G := #in4, IN0 := 2147483647, IN1 := 657);
+   #out2 := NOT (NOT (#in4b));
+   #out3 := 1;
+   #out4 := WORD#16#8BD0;
+   #out5 := ((#in2b - #in2) > ABS(#in2));
+   #acc := #acc + (9 - 8);
+   #mem := 3.0;
+   #acc := #acc + LREAL_TO_UDINT(LIMIT(MN := 0.0, IN := #mem, MX := 4000000000.0));
+END_FUNCTION_BLOCK

@@ -1,0 +1,71 @@
+FUNCTION_BLOCK "FB_SdEReal"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      r : Real;
+      r2 : Real;
+      lr : LReal;
+      d : DInt;
+   END_VAR
+
+   VAR_OUTPUT
+      rSum : Real;
+      lrSum : LReal;
+      lrLit : LReal;
+      rDiv : Real;
+      rSqrt : Real;
+      nanEq : Bool;
+      nanNe : Bool;
+      nanLt : Bool;
+      infGt : Bool;
+      toInt : Int;
+      toDInt : DInt;
+      toUInt : UInt;
+      roundD : DInt;
+      truncD : DInt;
+      ceilD : DInt;
+      floorD : DInt;
+      lrToR : Real;
+      rToLr : LReal;
+      dToR : Real;
+      dToLr : LReal;
+      fracR : Real;
+      expR : Real;
+      lnR : Real;
+      sinLr : LReal;
+   END_VAR
+
+   VAR
+      rAcc : Real;
+      lrAcc : LReal;
+   END_VAR
+
+
+BEGIN
+   #rSum := #r + #r2;
+   #lrSum := #lr + 0.2;
+   #lrLit := 0.1;
+   #rDiv := #r / #r2;
+   #rSqrt := SQRT(#r);
+   #nanEq := #rSqrt = #rSqrt;
+   #nanNe := #rSqrt <> #rSqrt;
+   #nanLt := #rSqrt < 1.0;
+   #infGt := #rDiv > 3.0E38;
+   #toInt := REAL_TO_INT(LIMIT(MN := -32000.0, IN := #r, MX := 32000.0));
+   #toDInt := REAL_TO_DINT(LIMIT(MN := -2.0E9, IN := #r, MX := 2.0E9));
+   #toUInt := REAL_TO_UINT(LIMIT(MN := 0.0, IN := #r, MX := 65000.0));
+   #roundD := ROUND(LIMIT(MN := -2.0E9, IN := #r, MX := 2.0E9));
+   #truncD := TRUNC(LIMIT(MN := -2.0E9, IN := #r, MX := 2.0E9));
+   #ceilD := CEIL(LIMIT(MN := -2.0E9, IN := #r, MX := 2.0E9));
+   #floorD := FLOOR(LIMIT(MN := -2.0E9, IN := #r, MX := 2.0E9));
+   #lrToR := LREAL_TO_REAL(#lr);
+   #rToLr := REAL_TO_LREAL(#r);
+   #dToR := DINT_TO_REAL(#d);
+   #dToLr := DINT_TO_LREAL(#d);
+   #fracR := FRAC(#r);
+   #expR := EXP(LIMIT(MN := -80.0, IN := #r, MX := 80.0));
+   #lnR := LN(#r);
+   #sinLr := SIN(#lr);
+   #rAcc := #rAcc + 0.1;
+   #lrAcc := #lrAcc + 0.1;
+END_FUNCTION_BLOCK

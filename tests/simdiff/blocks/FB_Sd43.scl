@@ -1,0 +1,42 @@
+FUNCTION_BLOCK "FB_Sd43"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in2b : LReal;
+      in3b : Word;
+      in4b : Bool;
+      in0 : DInt;
+      in1 : USInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Real;
+      out1 : Bool;
+      out2 : UDInt;
+      out3 : Int;
+      out4 : UDInt;
+      out5 : Bool;
+      out6 : DWord;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : USInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (-0.25 * LREAL_TO_REAL(#in2));
+   #out1 := (#in4 OR #in3b.%X6);
+   #out2 := MIN(IN1 := ((391 + 394) MOD 611), IN2 := 252);
+   #out3 := 945;
+   #out4 := ((LIMIT(MN := 1, IN := 100, MX := 735) + LIMIT(MN := 1, IN := 1, MX := 9)) / 4294967295);
+   #out5 := (SEL(G := #in4, IN0 := #in0, IN1 := #in0) < ABS(#in0));
+   #out6 := (DINT_TO_DWORD(#in0) XOR DINT_TO_DWORD(#in0));
+   #acc := #acc + (#in0 * #in0);
+   #mem := ((#in1 + #in1) MOD #in1);
+   #acc := #acc - USINT_TO_DINT(#mem);
+END_FUNCTION_BLOCK

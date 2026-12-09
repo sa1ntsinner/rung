@@ -1,0 +1,66 @@
+{
+ "test": "tests/simdiff/sd10.test.yaml",
+ "db": "Sd10_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 2801529014,
+      "out1": 0,
+      "out2": 2643845122,
+      "out3": 54704,
+      "out4": 0,
+      "acc": 924,
+      "mem": false
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 2801529014,
+      "out1": 0,
+      "out2": 2643845122,
+      "out3": 54704,
+      "out4": 0,
+      "acc": 1386,
+      "mem": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 2147483648,
+      "out1": 0,
+      "out2": 2643845122,
+      "out3": 54704,
+      "out4": 0,
+      "acc": 924,
+      "mem": true
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 4294967230,
+      "out1": 0,
+      "out2": 2643845122,
+      "out3": 54704,
+      "out4": 65535,
+      "acc": 1386,
+      "mem": false
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+FUNCTION_BLOCK "FB_Sd98"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Int;
+      in4b : Bool;
+      in0 : SInt;
+      in1 : Int;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Real;
+      out1 : SInt;
+      out2 : LReal;
+      out3 : DWord;
+      out4 : Bool;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := 0.1;
+   #out1 := SEL(G := #in4b, IN0 := ((#in0 MOD #in0) + (#in0 + #in0)), IN1 := ((#in0 * 8) / INT_TO_SINT(#in1)));
+   #out2 := ((#in2 / #in2) / (LN(1.0 + ABS(#in2)) / 0.1));
+   #out3 := (#in3 XOR #in3);
+   #out4 := #in4;
+   #acc := #acc + (#in1 + #in1);
+   #mem := (899 - (LREAL_TO_UDINT(LIMIT(MN := 0.0, IN := #in2, MX := 4000000000.0)) * 722));
+   #acc := #acc + UDINT_TO_INT(#mem);
+END_FUNCTION_BLOCK

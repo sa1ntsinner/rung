@@ -1,0 +1,116 @@
+{
+ "test": "tests/simdiff/sd43.test.yaml",
+ "db": "Sd43_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0.9375,
+      "out1": false,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": false,
+      "out6": 0,
+      "acc": -756,
+      "mem": 252
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": -2745.28125,
+      "out1": true,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": false,
+      "out6": 0,
+      "acc": -748,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 1493.46875,
+      "out1": false,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": true,
+      "out6": 0,
+      "acc": -667,
+      "mem": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": true,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": true,
+      "out6": 0,
+      "acc": 13942,
+      "mem": 254
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": -0.02500000037252903,
+      "out1": true,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": false,
+      "out6": 0,
+      "acc": 13180,
+      "mem": 254
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": -0.02500000037252903,
+      "out1": true,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": false,
+      "out6": 0,
+      "acc": 12674,
+      "mem": 254
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": -25.0625,
+      "out1": false,
+      "out2": 174,
+      "out3": 945,
+      "out4": 0,
+      "out5": false,
+      "out6": 0,
+      "acc": 12674,
+      "mem": 0
+     }
+    }
+   ]
+  }
+ ]
+}

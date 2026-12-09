@@ -1,0 +1,17 @@
+FUNCTION "FC_SdEDiv" : Int
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      a : Int;
+      b : Int;
+   END_VAR
+
+
+BEGIN
+   IF #b = 0 THEN
+      ENO := FALSE;
+      #FC_SdEDiv := -1;
+      RETURN;
+   END_IF;
+   #FC_SdEDiv := #a / #b;
+END_FUNCTION

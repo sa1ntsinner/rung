@@ -8,7 +8,7 @@
 //
 // TIA Portal lists the "PLCSIM" PG/PC interface only if it starts after PLCSIM, so start the fixture host after this.
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -130,7 +130,7 @@ function stop() {
   }
   const pid = readFileSync(PID_FILE, "utf8").trim();
   spawnSync("taskkill", ["/PID", pid, "/T", "/F"], { stdio: "ignore" });
-  rmSync(PID_FILE, { force: true });
+  unlinkSync(PID_FILE); // the sync rm of Node 24.11 leaves non-ASCII paths in place
   console.log("PLCSIM stopped");
 }
 

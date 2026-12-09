@@ -1,0 +1,83 @@
+{
+ "test": "tests/simdiff/sd89.test.yaml",
+ "db": "Sd89_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 1,
+      "out1": 3.75,
+      "out2": 0,
+      "out3": 0,
+      "out4": 1,
+      "out5": 823,
+      "acc": 4,
+      "mem": 225
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 8,
+      "out1": 2.5,
+      "out2": 0,
+      "out3": 0,
+      "out4": 1,
+      "out5": 823,
+      "acc": 11031,
+      "mem": 225
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 8,
+      "out1": 12026,
+      "out2": 0,
+      "out3": 0,
+      "out4": 1,
+      "out5": 823,
+      "acc": -92,
+      "mem": 225
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 8,
+      "out1": 0.5,
+      "out2": 0,
+      "out3": 0,
+      "out4": 1,
+      "out5": 823,
+      "acc": -92,
+      "mem": 225
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 8,
+      "out1": 1.5,
+      "out2": 0,
+      "out3": 0,
+      "out4": 1,
+      "out5": 823,
+      "acc": -96,
+      "mem": 225
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,39 @@
+FUNCTION_BLOCK "FB_Sd90"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : SInt;
+      in1b : LReal;
+      in3b : Bool;
+      in0 : SInt;
+      in1 : LReal;
+      in2 : DWord;
+      in3 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : Byte;
+      out2 : UDInt;
+      out3 : LReal;
+      out4 : LReal;
+      out5 : Real;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : SInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := BYTE#16#B3;
+   #out1 := NOT (NOT SINT_TO_BYTE(#in0) OR (BYTE#16#5E OR BYTE#16#5F));
+   #out2 := 4294967295;
+   #out3 := -0.25;
+   #out4 := COS((#in1 / #in1b));
+   #out5 := (-0.25 * 0.1);
+   #acc := #acc + ABS(#in0b);
+   #mem := (#in0 MOD #in0);
+   #acc := #acc + #mem;
+END_FUNCTION_BLOCK

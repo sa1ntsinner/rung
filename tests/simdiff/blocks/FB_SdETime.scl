@@ -1,0 +1,54 @@
+FUNCTION_BLOCK "FB_SdETime"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      start : Bool;
+      cu : Bool;
+      cd : Bool;
+      reset : Bool;
+      load : Bool;
+      x : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      onQ : Bool;
+      onET : Time;
+      offQ : Bool;
+      offET : Time;
+      tpQ : Bool;
+      tpET : Time;
+      cv : Int;
+      qu : Bool;
+      qd : Bool;
+      upCV : Int;
+      upQ : Bool;
+      rising : Int;
+      falling : Int;
+   END_VAR
+
+   VAR
+      tOn {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+      tOff {InstructionName := 'TOF_TIME'; LibVersion := '1.0'} : TOF_TIME;
+      tPulse {InstructionName := 'TP_TIME'; LibVersion := '1.0'} : TP_TIME;
+      both {InstructionName := 'CTUD_INT'; LibVersion := '1.0'} : CTUD_INT;
+      up {InstructionName := 'CTU_INT'; LibVersion := '1.0'} : CTU_INT;
+      rt {InstructionName := 'R_TRIG'; LibVersion := '1.0'} : R_TRIG;
+      ft {InstructionName := 'F_TRIG'; LibVersion := '1.0'} : F_TRIG;
+   END_VAR
+
+
+BEGIN
+   #tOn(IN := #start, PT := T#50MS, Q => #onQ, ET => #onET);
+   #tOff(IN := #start, PT := T#30MS, Q => #offQ, ET => #offET);
+   #tPulse(IN := #start, PT := T#40MS, Q => #tpQ, ET => #tpET);
+   #both(CU := #cu, CD := #cd, R := #reset, LD := #load, PV := 3, QU => #qu, QD => #qd, CV => #cv);
+   #up(CU := #cu, R := #reset, PV := 2, Q => #upQ, CV => #upCV);
+   #rt(CLK := #x);
+   IF #rt.Q THEN
+      #rising := #rising + 1;
+   END_IF;
+   #ft(CLK := #x);
+   IF #ft.Q THEN
+      #falling := #falling + 1;
+   END_IF;
+END_FUNCTION_BLOCK

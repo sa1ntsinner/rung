@@ -2,9 +2,10 @@
 // Explicit local fixture acceptance. Never accepts a different PLC endpoint.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { defaultConfig, saveConfig } from "../../packages/core/dist/index.js";
 import { startLiveServer, brokerReader } from "../../packages/cli/dist/liveServer.js";
@@ -91,6 +92,6 @@ try {
   try { if (reader && mutate && observe(false).mode !== before.mode) await operation({ action: before.mode === "Run" ? "run" : "stop" }); }
   finally {
     try { await alarmLease?.close(); await lease?.close(); }
-    finally { try { await reader?.close(); } finally { await server.close(); rmSync(workspace, { recursive: true, force: true }); } }
+    finally { try { await reader?.close(); } finally { await server.close(); await rm(workspace, { recursive: true, force: true }); } }
   }
 }

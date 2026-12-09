@@ -1,0 +1,25 @@
+block: FB_SdEStr
+cycle: 10ms
+cases:
+  - name: umlauts in a wstring
+    steps:
+      - set: { ws: "Grüße, Jörg", s: "Grüße", p: 2 }
+        cycle: 1
+      - set: { ws: "Grüße", s: "Gruss", p: 1 }
+        cycle: 1
+      - set: { ws: "äöüÄÖÜß", s: "123", p: 7 }
+        cycle: 1
+  - name: positions at and past the end
+    steps:
+      - set: { ws: "abc", s: "abcdefghij", p: 3 }
+        cycle: 1
+      - set: { ws: "abc", s: "-42", p: 4 }
+        cycle: 1
+      - set: { ws: "", s: "", p: 1 }
+        cycle: 1
+  - name: characters a string cannot hold
+    steps:
+      - set: { ws: "Preis 5€", s: "Gz", p: 0 }
+        cycle: 1
+      - set: { ws: "日本", s: "Ga", p: -1 }
+        cycle: 1

@@ -1,0 +1,9 @@
+DATA_BLOCK "Sd45_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"FB_Sd45"
+
+BEGIN
+
+END_DATA_BLOCK

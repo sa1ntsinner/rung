@@ -1,0 +1,42 @@
+FUNCTION_BLOCK "FB_Sd94"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : Int;
+      in1b : USInt;
+      in2b : Real;
+      in4b : Bool;
+      in0 : Int;
+      in1 : USInt;
+      in2 : Real;
+      in3 : Word;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UDInt;
+      out1 : DInt;
+      out2 : DWord;
+      out3 : Byte;
+      out4 : Bool;
+      out5 : DInt;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (SEL(G := #in4b, IN0 := INT_TO_UDINT(#in0b), IN1 := 1) + (1 - 1));
+   #out1 := (-2);
+   #out2 := (DWORD#16#9A74CD7D XOR DWORD#16#C2F88D6E);
+   #out3 := (#in5 OR #in5);
+   #out4 := #in3.%X0;
+   #out5 := SEL(G := #in4, IN0 := ((-2147483647) / 4), IN1 := LIMIT(MN := (-2147483647), IN := 686, MX := (-1)));
+   #acc := #acc + ABS((-68));
+   #mem := 1;
+   #acc := #acc + UDINT_TO_SINT(#mem);
+END_FUNCTION_BLOCK

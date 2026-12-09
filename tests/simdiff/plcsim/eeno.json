@@ -1,0 +1,58 @@
+{
+ "test": "tests/simdiff/eeno.test.yaml",
+ "db": "SdEEno_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "en and eno",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "q": 3,
+      "q2": 3,
+      "q3": 3,
+      "calls": 1
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "q": 77,
+      "q2": 5,
+      "q3": 5,
+      "calls": 2
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "q": -1,
+      "q2": -1,
+      "q3": -1,
+      "calls": 3
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "q": 77,
+      "q2": -32768,
+      "q3": -32768,
+      "calls": 4
+     }
+    },
+    {
+     "step": 5,
+     "values": {
+      "q": -32768,
+      "q2": -32768,
+      "q3": -32768,
+      "calls": 5
+     }
+    }
+   ]
+  }
+ ]
+}

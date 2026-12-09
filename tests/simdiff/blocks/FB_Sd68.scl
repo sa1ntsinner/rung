@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd68"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : SInt;
+      in5b : UInt;
+      in0 : DInt;
+      in1 : SInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+      in5 : UInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : UInt;
+      out2 : DWord;
+      out3 : USInt;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : USInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (#in2 - #in2);
+   #out1 := (#in5 * #in5);
+   #out2 := DWORD#16#473CE547;
+   #out3 := 0;
+   #acc := #acc + LIMIT(MN := 1, IN := 19, MX := 5);
+   #mem := DINT_TO_USINT(#in0);
+   #acc := #acc + USINT_TO_UDINT(#mem);
+END_FUNCTION_BLOCK

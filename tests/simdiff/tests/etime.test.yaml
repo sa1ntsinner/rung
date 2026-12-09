@@ -1,0 +1,42 @@
+block: FB_SdETime
+cycle: 10ms
+cases:
+  - name: timers over cycles
+    steps:
+      - set: { start: true }
+        cycle: 1
+      - cycle: 2
+      - cycle: 2
+      - cycle: 2
+      - set: { start: false }
+        cycle: 1
+      - cycle: 2
+      - cycle: 2
+      - set: { start: true }
+        cycle: 1
+      - set: { start: false }
+        cycle: 1
+      - set: { start: true }
+        cycle: 1
+  - name: counters and edges
+    steps:
+      - set: { cu: true, x: true }
+        cycle: 1
+      - set: { cu: false, x: false }
+        cycle: 1
+      - set: { cu: true, x: true }
+        cycle: 1
+      - set: { cu: false, x: true }
+        cycle: 2
+      - set: { cu: true, cd: true, x: false }
+        cycle: 1
+      - set: { cu: false, cd: false }
+        cycle: 1
+      - set: { cd: true }
+        cycle: 1
+      - set: { cd: false, load: true }
+        cycle: 1
+      - set: { load: false, reset: true }
+        cycle: 1
+      - set: { reset: false, cu: true, cd: true }
+        cycle: 1

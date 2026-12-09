@@ -1,0 +1,37 @@
+FUNCTION_BLOCK "FB_Sd13"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Int;
+      in0 : SInt;
+      in1 : Int;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : DWord;
+      out2 : Int;
+      out3 : DWord;
+      out4 : UDInt;
+      out5 : UDInt;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : Word;
+   END_VAR
+
+
+BEGIN
+   #out0 := (BYTE#16#2B AND SINT_TO_BYTE(#in0));
+   #out1 := #in3;
+   #out2 := (MAX(IN1 := #in1b, IN2 := #in1) * MIN(IN1 := #in1b, IN2 := #in1b));
+   #out3 := ((#in3 AND #in3) XOR (DWORD#16#D379A9F XOR DWORD#16#419B1136));
+   #out4 := (4294967295 MOD 4294967295);
+   #out5 := MIN(IN1 := 1, IN2 := LREAL_TO_UDINT(LIMIT(MN := 0.0, IN := #in2, MX := 4000000000.0)));
+   #acc := #acc + MIN(IN1 := 7, IN2 := 9);
+   #mem := ((WORD#16#A57A OR WORD#16#D03D) AND WORD#16#47C2);
+END_FUNCTION_BLOCK

@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "FB_Sd8"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : LReal;
+      in2b : DWord;
+      in4b : UDInt;
+      in0 : UInt;
+      in1 : LReal;
+      in2 : DWord;
+      in3 : Bool;
+      in4 : UDInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : LReal;
+      out2 : Byte;
+      out3 : Real;
+      out4 : Int;
+      out5 : UDInt;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : SInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := WORD#16#E508;
+   #out1 := MIN(IN1 := (#in1 / #in1b), IN2 := (#in1 / #in1b));
+   #out2 := ((BYTE#16#F0 XOR BYTE#16#8F) OR BYTE#16#7F);
+   #out3 := (0.1 * UDINT_TO_REAL(#in4b));
+   #out4 := ((-8) * 433);
+   #out5 := SEL(G := #in3, IN0 := (#in4 + #in4), IN1 := #in4);
+   #acc := #acc + SEL(G := #in3, IN0 := 4, IN1 := (-2147483647));
+   #mem := LREAL_TO_SINT(LIMIT(MN := -100.0, IN := #in1b, MX := 100.0));
+   #acc := #acc + SINT_TO_DINT(#mem);
+END_FUNCTION_BLOCK

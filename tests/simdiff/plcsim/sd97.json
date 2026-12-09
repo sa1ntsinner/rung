@@ -1,0 +1,84 @@
+{
+ "test": "tests/simdiff/sd97.test.yaml",
+ "db": "Sd97_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 100,
+      "out1": 16709,
+      "out2": 213,
+      "out3": 2.5,
+      "acc": 18,
+      "mem": 2147483646
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 100,
+      "out1": 16709,
+      "out2": 213,
+      "out3": 2.5,
+      "acc": 27,
+      "mem": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": 50549,
+      "out2": 213,
+      "out3": 2.5,
+      "acc": 27,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0,
+      "out1": 50549,
+      "out2": 213,
+      "out3": 2.5,
+      "acc": 36,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0,
+      "out1": 50549,
+      "out2": 213,
+      "out3": 2.5,
+      "acc": 63,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 100,
+      "out1": 16709,
+      "out2": 213,
+      "out3": 2.5,
+      "acc": 81,
+      "mem": 3903997497
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,83 @@
+{
+ "test": "tests/simdiff/sd86.test.yaml",
+ "db": "Sd86_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0.1,
+      "out1": -96606312,
+      "out2": false,
+      "out3": 4294967295,
+      "out4": 803,
+      "out5": 7,
+      "acc": 200,
+      "mem": 100.25
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0.1,
+      "out1": -728584847,
+      "out2": true,
+      "out3": 4294967295,
+      "out4": 803,
+      "out5": 7,
+      "acc": 3200,
+      "mem": 1000
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0.1,
+      "out1": 0,
+      "out2": true,
+      "out3": 4294967295,
+      "out4": 0,
+      "out5": 7,
+      "acc": 5200,
+      "mem": 1000
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0.1,
+      "out1": 0,
+      "out2": true,
+      "out3": 4294967295,
+      "out4": 0,
+      "out5": 8,
+      "acc": 157,
+      "mem": 157.25
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0.1,
+      "out1": -12.75,
+      "out2": false,
+      "out3": 4294967295,
+      "out4": 51,
+      "out5": 8,
+      "acc": 257,
+      "mem": 100.28740692138672
+     }
+    }
+   ]
+  }
+ ]
+}

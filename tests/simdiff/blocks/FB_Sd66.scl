@@ -1,0 +1,43 @@
+FUNCTION_BLOCK "FB_Sd66"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : Int;
+      in1b : LReal;
+      in2b : Word;
+      in3b : Bool;
+      in4b : Byte;
+      in0 : Int;
+      in1 : LReal;
+      in2 : Word;
+      in3 : Bool;
+      in4 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : UInt;
+      out2 : USInt;
+      out3 : DWord;
+      out4 : LReal;
+      out5 : DInt;
+      out6 : Real;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : Bool;
+   END_VAR
+
+
+BEGIN
+   #out0 := WORD#16#D1CE;
+   #out1 := 1;
+   #out2 := 255;
+   #out3 := (ROL(IN := DWORD#16#84BFA131, N := 25) XOR SHR(IN := DWORD#16#DE0F4C1A, N := 10));
+   #out4 := ((#in1 / 7.75) - (#in1 * #in1b));
+   #out5 := 2147483647;
+   #out6 := 0.1;
+   #acc := #acc + ((-2147483647) MOD 848);
+   #mem := (ABS(#in0b) <> LIMIT(MN := (-32767), IN := #in0, MX := 990));
+END_FUNCTION_BLOCK

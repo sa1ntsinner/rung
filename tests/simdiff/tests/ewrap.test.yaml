@@ -1,0 +1,34 @@
+block: FB_SdEWrap
+cycle: 10ms
+cases:
+  - name: maxima wrap around
+    steps:
+      - set: { si: 127, i: 32767, di: 2147483647, usi: 255, ui: 65535, udi: 4294967295, w: 16#8001, dw: 16#80000001, n: 1 }
+        cycle: 1
+      - set: { n: 15 }
+        cycle: 1
+      - set: { n: 16 }
+        cycle: 1
+      - set: { n: 17 }
+        cycle: 1
+  - name: minima wrap around
+    steps:
+      - set: { si: -128, i: -32768, di: -2147483648, usi: 0, ui: 0, udi: 0, w: 16#FFFF, dw: 16#FFFFFFFF, n: 31 }
+        cycle: 1
+      - set: { n: 32 }
+        cycle: 1
+      - set: { n: 33 }
+        cycle: 1
+  - name: narrowing and mod of negatives
+    steps:
+      - set: { si: -1, i: -7, di: 70000, udi: 3000000000, w: 16#FFFE, n: 0 }
+        cycle: 1
+      - set: { si: -100, i: 300, di: -70000, udi: 2147483648, w: 16#7FFF }
+        cycle: 1
+      - set: { i: -32768, di: 32768 }
+        cycle: 1
+  - name: statics wrap over cycles
+    steps:
+      - cycle: 3
+      - cycle: 3
+      - cycle: 4

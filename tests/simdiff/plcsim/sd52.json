@@ -1,0 +1,84 @@
+{
+ "test": "tests/simdiff/sd52.test.yaml",
+ "db": "Sd52_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 3,
+      "out1": -107,
+      "out2": 5,
+      "out3": 18216,
+      "acc": -2,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 3,
+      "out1": -107,
+      "out2": 5,
+      "out3": 0,
+      "acc": 108,
+      "mem": 440
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 3,
+      "out1": -107,
+      "out2": 100,
+      "out3": 0,
+      "acc": -91,
+      "mem": 440
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 3,
+      "out1": -107,
+      "out2": 100,
+      "out3": 0,
+      "acc": 34,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 3,
+      "out1": -107,
+      "out2": 5,
+      "out3": 0,
+      "acc": -97,
+      "mem": 0
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 3,
+      "out1": -107,
+      "out2": 5,
+      "out3": 0,
+      "acc": 13,
+      "mem": 440
+     }
+    }
+   ]
+  }
+ ]
+}

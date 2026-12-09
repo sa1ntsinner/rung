@@ -1,0 +1,84 @@
+{
+ "test": "tests/simdiff/sd96.test.yaml",
+ "db": "Sd96_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 29723,
+      "out1": 2,
+      "out2": 1,
+      "out3": 0,
+      "acc": 1,
+      "mem": 1
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 29723,
+      "out1": 11,
+      "out2": 1,
+      "out3": 0,
+      "acc": 4,
+      "mem": 1
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 29723,
+      "out1": 2,
+      "out2": 1,
+      "out3": 1,
+      "acc": 7,
+      "mem": 1
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 29723,
+      "out1": 65000,
+      "out2": 1,
+      "out3": 1,
+      "acc": 10,
+      "mem": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 29723,
+      "out1": 2,
+      "out2": 1,
+      "out3": 2147483648,
+      "acc": 3,
+      "mem": 1
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 29723,
+      "out1": 2,
+      "out2": 1,
+      "out3": 4294967295,
+      "acc": 6,
+      "mem": 1
+     }
+    }
+   ]
+  }
+ ]
+}

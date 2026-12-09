@@ -1,0 +1,102 @@
+{
+ "test": "tests/simdiff/sd76.test.yaml",
+ "db": "Sd76_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": false,
+      "out1": 0,
+      "out2": 3,
+      "out3": 0,
+      "out4": 2,
+      "out5": 1000,
+      "out6": 3,
+      "acc": 16,
+      "mem": 8
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": false,
+      "out1": 1,
+      "out2": 3,
+      "out3": 0,
+      "out4": 2,
+      "out5": 1000,
+      "out6": 7.75,
+      "acc": 34,
+      "mem": 8
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": true,
+      "out1": 65534,
+      "out2": 3,
+      "out3": -2,
+      "out4": 2,
+      "out5": 1000,
+      "out6": 7.75,
+      "acc": 58,
+      "mem": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": true,
+      "out1": 65535,
+      "out2": 3,
+      "out3": 0,
+      "out4": 2,
+      "out5": 1000,
+      "out6": 3,
+      "acc": 18,
+      "mem": 8
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": false,
+      "out1": 1,
+      "out2": 3,
+      "out3": 0,
+      "out4": 2,
+      "out5": 1000,
+      "out6": 1431655764.6666667,
+      "acc": 27,
+      "mem": 8
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": true,
+      "out1": 47573,
+      "out2": 3,
+      "out3": 104,
+      "out4": 2,
+      "out5": 1000,
+      "out6": 916467399.3333334,
+      "acc": -1919770146,
+      "mem": 8
+     }
+    }
+   ]
+  }
+ ]
+}

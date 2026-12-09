@@ -15,7 +15,7 @@ export const RULES = [
 ];
 const EXT = /\.(ts|mts|mjs|js|cs)$/;
 // Generated editor bundles retain their dependencies' original licence headers.
-const SKIP = /(^|\/)(node_modules|dist|out|bin|obj|\.rung|\.rung-live|TestResults|target)(\/|$)|^editors\/(?:zed\/grammars|vscode\/rung)\//;
+const SKIP = /(^|\/)(node_modules|dist|out|bin|obj|\.rung|\.rung-live|TestResults|target|\.vscode-test)(\/|$)|^editors\/(?:zed\/grammars|vscode\/rung)\//;
 
 export function expectedLicense(rel) {
   return RULES.find((r) => rel.startsWith(r.prefix))?.license;

@@ -1,0 +1,41 @@
+FUNCTION_BLOCK "FB_Sd40"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : SInt;
+      in2b : Real;
+      in0 : SInt;
+      in1 : USInt;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : Real;
+      out2 : Bool;
+      out3 : Int;
+      out4 : UDInt;
+      out5 : UDInt;
+      out6 : Byte;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : Int;
+   END_VAR
+
+
+BEGIN
+   #out0 := ((-0.25 / 0.1) * (-0.25 + -0.25));
+   #out1 := (MAX(IN1 := #in2b, IN2 := #in2) / -0.25);
+   #out2 := FALSE;
+   #out3 := ABS(MAX(IN1 := MAX(IN1 := (-9), IN2 := (-32767)), IN2 := (-32767)));
+   #out4 := 4294967295;
+   #out5 := 673;
+   #out6 := ((#in3 AND ROL(IN := #in3, N := 8)) AND (#in3 AND (#in3 XOR #in3)));
+   #acc := #acc + (4294967295 - 109);
+   #mem := ((-181) - ((-185) * (-32767)));
+   #acc := #acc - INT_TO_UDINT(#mem);
+END_FUNCTION_BLOCK

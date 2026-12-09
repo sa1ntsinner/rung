@@ -1,0 +1,43 @@
+FUNCTION_BLOCK "FB_Sd64"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UDInt;
+      in3b : DWord;
+      in4b : Bool;
+      in0 : UDInt;
+      in1 : SInt;
+      in2 : Real;
+      in3 : DWord;
+      in4 : Bool;
+      in5 : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : Bool;
+      out2 : Word;
+      out3 : Word;
+      out4 : SInt;
+      out5 : Word;
+      out6 : Word;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := ABS((REAL_TO_LREAL(#in2) + 1.0E3));
+   #out1 := (SINT_TO_UDINT(#in1) = 4294967295);
+   #out2 := ((NOT WORD#16#E205 AND (WORD#16#6185 XOR WORD#16#A7DD)) OR NOT WORD#16#7707);
+   #out3 := NOT NOT INT_TO_WORD(#in5);
+   #out4 := #in1;
+   #out5 := WORD#16#D69A;
+   #out6 := NOT WORD#16#DCE;
+   #acc := #acc + #in5;
+   #mem := SEL(G := #in4, IN0 := #in0, IN1 := (#in0 + #in0));
+   #acc := #acc + UDINT_TO_INT(#mem);
+END_FUNCTION_BLOCK

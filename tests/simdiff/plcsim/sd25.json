@@ -1,0 +1,62 @@
+{
+ "test": "tests/simdiff/sd25.test.yaml",
+ "db": "Sd25_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": false,
+      "out1": 0,
+      "out2": 5,
+      "out3": 7.75,
+      "acc": 31351,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": false,
+      "out1": 1,
+      "out2": 5,
+      "out3": 7.75,
+      "acc": 59868,
+      "mem": 2147483647
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": false,
+      "out1": 1,
+      "out2": 5,
+      "out3": 7.75,
+      "acc": 31351,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": false,
+      "out1": 65535,
+      "out2": 5,
+      "out3": 7.75,
+      "acc": 62702,
+      "mem": 2147483647
+     }
+    }
+   ]
+  }
+ ]
+}

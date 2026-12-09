@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd70"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Int;
+      in2b : Real;
+      in3b : Byte;
+      in0 : UDInt;
+      in1 : Int;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : SInt;
+      out1 : Word;
+      out2 : DInt;
+      out3 : LReal;
+      out4 : Byte;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : USInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := ABS(LIMIT(MN := 127, IN := (-109), MX := 127));
+   #out1 := NOT NOT (INT_TO_WORD(#in1) OR WORD#16#84C9);
+   #out2 := REAL_TO_DINT(LIMIT(MN := -2000000000.0, IN := #in2, MX := 2000000000.0));
+   #out3 := MAX(IN1 := ((UDINT_TO_LREAL(#in0) * UDINT_TO_LREAL(#in0)) / 7.75), IN2 := MIN(IN1 := 7.75, IN2 := (INT_TO_LREAL(#in1) + UDINT_TO_LREAL(#in0))));
+   #out4 := BYTE#16#A;
+   #acc := #acc + ABS((-127));
+   #mem := 255;
+   #acc := #acc + USINT_TO_SINT(#mem);
+END_FUNCTION_BLOCK

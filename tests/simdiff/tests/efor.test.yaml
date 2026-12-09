@@ -1,0 +1,25 @@
+block: FB_SdEFor
+cycle: 10ms
+cases:
+  - name: counters and their value after the loop
+    steps:
+      - set: { n: 5 }
+        cycle: 1
+      - set: { n: 0 }
+        cycle: 1
+      - set: { n: 10, inc: 3 }
+        cycle: 1
+      - set: { n: 10, inc: -1 }
+        cycle: 1
+      - set: { n: 1, inc: 1 }
+        cycle: 1
+  - name: exit and continue
+    steps:
+      - set: { n: 3, stopAt: 7 }
+        cycle: 1
+      - set: { stopAt: 0 }
+        cycle: 1
+      - set: { stopAt: 25, n: 49 }
+        cycle: 1
+      - set: { n: -5 }
+        cycle: 1

@@ -1,0 +1,33 @@
+FUNCTION_BLOCK "FB_SdEUdt"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      v : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      o : "T_SdOuter";
+      prevA : Int;
+      listA : Int;
+      flag3 : Bool;
+      r : Real;
+   END_VAR
+
+   VAR
+      st : "T_SdOuter";
+      prev : "T_SdOuter";
+   END_VAR
+
+
+BEGIN
+   #prev := #st;
+   #st.inner.a := #st.inner.a + #v;
+   #st.list[2].flags[3] := NOT #st.list[2].flags[3];
+   #st.list[1] := #st.inner;
+   #st.r := #st.r * 2.0;
+   #o := #st;
+   #prevA := #prev.inner.a;
+   #listA := #st.list[1].a;
+   #flag3 := #o.list[2].flags[3];
+   #r := #prev.r;
+END_FUNCTION_BLOCK

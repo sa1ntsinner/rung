@@ -1,0 +1,55 @@
+FUNCTION_BLOCK "FB_SdEStr"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      s : String[20];
+      ws : WString[20];
+      p : Int := 1;
+   END_VAR
+
+   VAR_OUTPUT
+      wLen : Int;
+      wLeft : WString[10];
+      wRight : WString[10];
+      wMid : WString[10];
+      wFind : Int;
+      wCat : WString[24];
+      wRep : WString[24];
+      wDel : WString[20];
+      wIns : WString[24];
+      wEq : Bool;
+      sLen : Int;
+      sCat : String[10];
+      sToW : WString[20];
+      wToS : String[20];
+      sMid : String[5];
+      sFind : Int;
+      sEq : Bool;
+      sLt : Bool;
+      sFromI : String[10];
+      iFromS : Int;
+   END_VAR
+
+
+BEGIN
+   #wLen := LEN(#ws);
+   #wLeft := LEFT(IN := #ws, L := 3);
+   #wRight := RIGHT(IN := #ws, L := 4);
+   #wMid := MID(IN := #ws, L := 2, P := #p);
+   #wFind := FIND(IN1 := #ws, IN2 := WSTRING#'ü');
+   #wCat := CONCAT(IN1 := #ws, IN2 := WSTRING#'ß!');
+   #wRep := REPLACE(IN1 := #ws, IN2 := WSTRING#'Ä', L := 1, P := #p);
+   #wDel := DELETE(IN := #ws, L := 2, P := #p);
+   #wIns := INSERT(IN1 := #ws, IN2 := WSTRING#'Ö', P := #p);
+   #wEq := #ws = WSTRING#'Grüße';
+   #sLen := LEN(#s);
+   #sCat := CONCAT(IN1 := #s, IN2 := 'xyz');
+   #sToW := STRING_TO_WSTRING(#s);
+   #wToS := WSTRING_TO_STRING(#ws);
+   #sMid := MID(IN := #s, L := 3, P := #p);
+   #sFind := FIND(IN1 := #s, IN2 := 'e');
+   #sEq := #s = 'Gruss';
+   #sLt := #s < 'Gz';
+   #sFromI := INT_TO_STRING(#p);
+   #iFromS := STRING_TO_INT(#s);
+END_FUNCTION_BLOCK

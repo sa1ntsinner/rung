@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd97"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UDInt;
+      in2b : LReal;
+      in3b : Word;
+      in4b : Bool;
+      in0 : UDInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : SInt;
+      out1 : Word;
+      out2 : Byte;
+      out3 : LReal;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : DWord;
+   END_VAR
+
+
+BEGIN
+   #out0 := ABS(SEL(G := #in4, IN0 := LREAL_TO_SINT(LIMIT(MN := -100.0, IN := #in2, MX := 100.0)), IN1 := 8));
+   #out1 := NOT NOT (WORD#16#4145 OR #in3);
+   #out2 := (((BYTE#16#D1 XOR BYTE#16#1C) AND NOT BYTE#16#38) OR ((BYTE#16#53 AND BYTE#16#D1) AND (BYTE#16#8F XOR BYTE#16#1B)));
+   #out3 := 2.5;
+   #acc := #acc + 9;
+   #mem := DINT_TO_DWORD(#in1);
+END_FUNCTION_BLOCK

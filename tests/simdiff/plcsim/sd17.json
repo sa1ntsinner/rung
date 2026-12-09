@@ -1,0 +1,73 @@
+{
+ "test": "tests/simdiff/sd17.test.yaml",
+ "db": "Sd17_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 101,
+      "out1": 10000000000,
+      "out2": 766,
+      "out3": 0,
+      "acc": 2,
+      "mem": true
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 101,
+      "out1": 10000000000,
+      "out2": 766,
+      "out3": 0,
+      "acc": 3,
+      "mem": true
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 101,
+      "out1": 1.5,
+      "out2": 766,
+      "out3": 0,
+      "acc": 5,
+      "mem": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 101,
+      "out1": -2.5,
+      "out2": 766,
+      "out3": 0,
+      "acc": 1,
+      "mem": true
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 101,
+      "out1": -2.5,
+      "out2": 766,
+      "out3": 0,
+      "acc": 3,
+      "mem": true
+     }
+    }
+   ]
+  }
+ ]
+}

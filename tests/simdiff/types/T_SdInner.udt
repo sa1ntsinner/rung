@@ -1,0 +1,8 @@
+TYPE "T_SdInner"
+VERSION : 0.1
+   STRUCT
+      a : Int;
+      flags : Array[0..3] of Bool;
+   END_STRUCT;
+
+END_TYPE

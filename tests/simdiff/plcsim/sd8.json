@@ -1,0 +1,109 @@
+{
+ "test": "tests/simdiff/sd8.test.yaml",
+ "db": "Sd8_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 58632,
+      "out1": 0,
+      "out2": 127,
+      "out3": 0.10000000149011612,
+      "out4": -3464,
+      "out5": 0,
+      "acc": 8,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 58632,
+      "out1": -0.2,
+      "out2": 127,
+      "out3": 0,
+      "out4": -3464,
+      "out5": 0,
+      "acc": 6,
+      "mem": -2
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 58632,
+      "out1": 0,
+      "out2": 127,
+      "out3": 0,
+      "out4": -3464,
+      "out5": 2209517065,
+      "acc": 208,
+      "mem": 100
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 58632,
+      "out1": 0.2,
+      "out2": 127,
+      "out3": 0,
+      "out4": -3464,
+      "out5": 0,
+      "acc": 12,
+      "mem": 2
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 58632,
+      "out1": "NaN",
+      "out2": 127,
+      "out3": 0.10000000149011612,
+      "out4": -3464,
+      "out5": 4294967295,
+      "acc": -2147483633,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 58632,
+      "out1": "NaN",
+      "out2": 127,
+      "out3": 0,
+      "out4": -3464,
+      "out5": 0,
+      "acc": 16,
+      "mem": 0
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 58632,
+      "out1": "NaN",
+      "out2": 127,
+      "out3": 0.10000000149011612,
+      "out4": -3464,
+      "out5": 4294967292,
+      "acc": 28,
+      "mem": 0
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd5"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : DInt;
+      in1b : UInt;
+      in2b : LReal;
+      in4b : Bool;
+      in0 : DInt;
+      in1 : UInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Bool;
+      out1 : Real;
+      out2 : LReal;
+      out3 : Int;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := NOT (#in4b);
+   #out1 := ((3.0 - LREAL_TO_REAL(#in2)) + (0.1 + 0.1));
+   #out2 := #in2b;
+   #out3 := (-32767);
+   #acc := #acc + #in1b;
+   #mem := DINT_TO_UDINT(#in0b);
+   #acc := #acc + UDINT_TO_UINT(#mem);
+END_FUNCTION_BLOCK

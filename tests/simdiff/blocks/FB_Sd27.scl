@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd27"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in2b : Real;
+      in5b : Byte;
+      in0 : DInt;
+      in1 : UDInt;
+      in2 : Real;
+      in3 : DWord;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : DWord;
+      out1 : LReal;
+      out2 : UDInt;
+      out3 : Real;
+      out4 : SInt;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : LReal;
+   END_VAR
+
+
+BEGIN
+   #out0 := #in3;
+   #out1 := (1.0E3 - 1.0E3);
+   #out2 := 4294967295;
+   #out3 := #in2b;
+   #out4 := LIMIT(MN := 1, IN := (-68), MX := 4);
+   #acc := #acc + (DINT_TO_USINT(#in0) - UDINT_TO_USINT(#in1));
+   #mem := ((3.0 * 0.5) * SEL(G := #in4, IN0 := 3.0, IN1 := 1.0E3));
+   #acc := #acc - LREAL_TO_USINT(LIMIT(MN := 0.0, IN := #mem, MX := 250.0));
+END_FUNCTION_BLOCK

@@ -30,12 +30,14 @@ describe.runIf(enabled)("e2e: download to S7-PLCSIM", () => {
     // a download never finds its PLC by itself: rung connect finds PLCSIM and saves the connection
     const noTarget = await run(["download", "--yes"]);
     expect(noTarget.text).toMatch(/rung never picks a PLC to download to by itself/);
-    const connect = await run(["connect"]);
+    // PLCSIM Advanced: RUNG_PLCSIM_USE names its PG/PC interface ("Siemens PLCSIM Virtual Ethernet Adapter")
+    const use = process.env.RUNG_PLCSIM_USE;
+    const connect = await run(use ? ["connect", "--use", use, "--mode", "PN/IE", "--target", "1 X1"] : ["connect"]);
     expect(connect.code).toBe(0);
-    expect(connect.text).toMatch(/S7-PLCSIM \(PLCSIM → 1 X1\); saved/);
+    expect(connect.text).toMatch(use ? /saved as \[plc\.PLC_1\]/ : /S7-PLCSIM \(PLCSIM → 1 X1\); saved/);
     // a fresh instance asks to be reset; a second run of this test does not, and the allow is simply unused
     const dl = await run(["download", "--yes", "--hw", "--allow", "reset-module"]);
-    expect(dl.text).toMatch(/via PLCSIM/);
+    expect(dl.text).toMatch(/via (Siemens )?PLCSIM/);
     expect(dl.code).toBe(0);
     expect(dl.text).toMatch(/Hardware configuration was loaded successfully|download: Success/);
     const cmp = await run(["compare"]);
@@ -74,6 +76,27 @@ describe.runIf(enabled)("e2e: download to S7-PLCSIM", () => {
     // leave the fixture as it was
     writeFileSync(counter, readFileSync(counter, "utf8").replace(/\r?\n\s*E2eEdges : DInt;/, ""));
     await run(["sync"]);
+    expect((await run(["download", "--yes", "--allow", "reinit-db"])).code).toBe(0);
+  }, 900_000);
+
+  it("while TIA Portal is online, an edit of a block made inconsistent by a DB change still goes in", async () => {
+    const global = join(dir, "plc", "PLC_1", "blocks", "Fx_Global.db");
+    const main = join(dir, "plc", "PLC_1", "blocks", "Main.scl");
+    const db = readFileSync(global, "utf8");
+    const ob = readFileSync(main, "utf8");
+    expect((await run(["online"])).text).toMatch(/PLC_1: Online/);
+    // the DB goes first and leaves Main inconsistent; Main's own edit must not be held back by online mode
+    writeFileSync(global, db.replace("      Ready : Bool;", "      Armed : Bool;"));
+    writeFileSync(main, ob.replace(/"Fx_Global"\.Ready/g, '"Fx_Global".Armed'));
+    const sync = await run(["sync"]);
+    expect(sync.text).not.toMatch(/EXPORT_FAILED/);
+    expect(sync.text).toMatch(/imported 2/);
+    expect((await run(["sync", "--preview"])).text).toMatch(/nothing: files and TIA Portal agree/);
+
+    // leave the fixture as it was
+    writeFileSync(global, db);
+    writeFileSync(main, ob);
+    expect((await run(["sync"])).code).toBe(0);
     expect((await run(["download", "--yes", "--allow", "reinit-db"])).code).toBe(0);
   }, 900_000);
 });

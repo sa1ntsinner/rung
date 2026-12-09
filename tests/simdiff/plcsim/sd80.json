@@ -1,0 +1,88 @@
+{
+ "test": "tests/simdiff/sd80.test.yaml",
+ "db": "Sd80_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 27228,
+      "out1": 1,
+      "out2": 24913,
+      "out3": 0,
+      "out4": 0.625,
+      "out5": -1500,
+      "out6": 0,
+      "acc": 19008,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 27228,
+      "out1": 1,
+      "out2": 24913,
+      "out3": 0,
+      "out4": 0.625,
+      "out5": -1500,
+      "out6": 0,
+      "acc": 18576,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 38306,
+      "out1": 1,
+      "out2": 7854,
+      "out3": 0,
+      "out4": 0.625,
+      "out5": -1500,
+      "out6": 0,
+      "acc": 17712,
+      "mem": 35710
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 44305,
+      "out1": 1,
+      "out2": 57680,
+      "out3": 0,
+      "out4": 0.625,
+      "out5": -1500,
+      "out6": 0,
+      "acc": 0,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 44305,
+      "out1": 1,
+      "out2": 57680,
+      "out3": 0,
+      "out4": 0.625,
+      "out5": -1500,
+      "out6": 0,
+      "acc": 0,
+      "mem": 0
+     }
+    }
+   ]
+  }
+ ]
+}

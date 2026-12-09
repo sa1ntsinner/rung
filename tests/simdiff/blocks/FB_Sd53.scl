@@ -1,0 +1,42 @@
+FUNCTION_BLOCK "FB_Sd53"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : USInt;
+      in2b : LReal;
+      in3b : Byte;
+      in5b : SInt;
+      in0 : Int;
+      in1 : USInt;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : SInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Bool;
+      out1 : SInt;
+      out2 : Int;
+      out3 : Bool;
+      out4 : DInt;
+      out5 : UDInt;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (NOT (#in4) XOR #in4);
+   #out1 := #in5;
+   #out2 := #in0;
+   #out3 := (INT_TO_SINT(#in0) > (-55));
+   #out4 := (SEL(G := #in4, IN0 := 2147483647, IN1 := LIMIT(MN := 4, IN := 2147483647, MX := 2147483647)) * 2147483647);
+   #out5 := 1;
+   #acc := #acc + 404;
+   #mem := (4294967295 * 443);
+   #acc := #acc + UDINT_TO_DINT(#mem);
+END_FUNCTION_BLOCK

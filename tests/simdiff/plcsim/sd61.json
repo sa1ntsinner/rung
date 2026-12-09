@@ -1,0 +1,102 @@
+{
+ "test": "tests/simdiff/sd61.test.yaml",
+ "db": "Sd61_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": -1.5,
+      "out2": -32767,
+      "out3": 1,
+      "out4": 1,
+      "out5": 34943,
+      "out6": 22,
+      "acc": 247,
+      "mem": 2.5
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 1,
+      "out1": -1.5,
+      "out2": -32767,
+      "out3": 1,
+      "out4": 1,
+      "out5": 34943,
+      "out6": 0,
+      "acc": 238,
+      "mem": 2.5
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0,
+      "out1": -1.5,
+      "out2": -32767,
+      "out3": 1,
+      "out4": 4,
+      "out5": 34943,
+      "out6": 0,
+      "acc": 227,
+      "mem": -3.75
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 0,
+      "out1": -1.5,
+      "out2": -32767,
+      "out3": 0,
+      "out4": 4,
+      "out5": 34943,
+      "out6": 0,
+      "acc": 205,
+      "mem": -2.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 0,
+      "out1": -1.5,
+      "out2": -32767,
+      "out3": 2,
+      "out4": 4,
+      "out5": 34943,
+      "out6": 6,
+      "acc": 223,
+      "mem": -2.5
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 0,
+      "out1": -1.5,
+      "out2": -32767,
+      "out3": 1,
+      "out4": 1,
+      "out5": 34943,
+      "out6": 20,
+      "acc": 212,
+      "mem": -2.5
+     }
+    }
+   ]
+  }
+ ]
+}

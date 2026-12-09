@@ -60,6 +60,36 @@ describe.runIf(enabled)("e2e: two-way sync against the fixture project", () => {
     expect(out.join("")).toContain(`Fx_E2E.scl:${nopeLine} `);
   }, 600_000);
 
+  it("the fix of that error goes in without a start-value note: an FC holds no start values", async () => {
+    writeFileSync(created, readFileSync(created, "utf8").replace("#Nope := 1;", ";"));
+    out.length = 0;
+    expect(await main(["sync"], io)).toBe(0);
+    expect(out.join("")).toMatch(/imported 1/);
+    expect(out.join("")).not.toMatch(/START_VALUES/);
+  }, 600_000);
+
+  it("a parameter renamed in an FC and in its caller in the same sync goes in without a conflict", async () => {
+    const lim = join(dir, "plc", "PLC_1", "blocks", "30_E2E", "Fx_E2E_Lim.scl");
+    const call = join(dir, "plc", "PLC_1", "blocks", "30_E2E", "Fx_E2E_Call.scl");
+    const limSrc = (p: string) => `FUNCTION "Fx_E2E_Lim" : Real\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n   VAR_INPUT \n      X : Real;\n      ${p} : Real;\n   END_VAR\n\n\nBEGIN\n\t#Fx_E2E_Lim := MAX(IN1 := #X, IN2 := #${p});\nEND_FUNCTION\n`;
+    const callSrc = (p: string) => `FUNCTION "Fx_E2E_Call" : Void\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n   VAR_TEMP \n      r : Real;\n   END_VAR\n\n\nBEGIN\n\t#r := "Fx_E2E_Lim"(X := 1.0, ${p} := 0.0);\nEND_FUNCTION\n`;
+    writeFileSync(lim, limSrc("Lo"));
+    writeFileSync(call, callSrc("Lo"));
+    await main(["sync"], io);
+    writeFileSync(lim, readFileSync(lim, "utf8").replace(/\bLo\b/g, "Lower"));
+    writeFileSync(call, readFileSync(call, "utf8").replace("Lo :=", "Lower :="));
+    out.length = 0;
+    await main(["sync"], io);
+    console.log(out.join(""));
+    expect(out.join("")).not.toMatch(/CONFLICT/);
+    expect(readFileSync(call, "utf8")).toContain("Lower := 0.0");
+    expect(out.join("")).not.toMatch(/error +COMPILE/);
+    unlinkSync(lim);
+    unlinkSync(call);
+    await main(["sync"], io);
+    expect(await main(["confirm-delete", "plc:PLC_1/blocks/30_E2E/Fx_E2E_Call", "plc:PLC_1/blocks/30_E2E/Fx_E2E_Lim", "--dir", dir], io)).toBe(0);
+  }, 600_000);
+
   it("deleting the file asks for confirmation; confirm-delete removes the block", async () => {
     unlinkSync(created);
     out.length = 0;

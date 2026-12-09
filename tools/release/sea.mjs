@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "dist", "release");
 const exe = join(out, process.platform === "win32" ? "rung.exe" : "rung");
-// paths relative to dist/release: the blob keeps main's path as given, and it must not name the builder's folder
+// The SEA blob keeps the main path, so resolve it from the release directory.
 writeFileSync(join(out, "sea-config.json"), JSON.stringify({ main: "rung.cjs", output: "sea-prep.blob", disableExperimentalSEAWarning: true, useCodeCache: false }));
 execFileSync(process.execPath, ["--experimental-sea-config", "sea-config.json"], { cwd: out, stdio: "inherit" });
 copyFileSync(process.execPath, exe);

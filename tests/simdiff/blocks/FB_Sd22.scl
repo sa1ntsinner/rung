@@ -1,0 +1,41 @@
+FUNCTION_BLOCK "FB_Sd22"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in4b : Bool;
+      in0 : UDInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : UDInt;
+      out2 : Real;
+      out3 : DInt;
+      out4 : LReal;
+      out5 : Bool;
+      out6 : Word;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : UInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := ((WORD#16#E58E XOR WORD#16#8C52) XOR (WORD#16#6E61 XOR WORD#16#3C45));
+   #out1 := DINT_TO_UDINT(#in1);
+   #out2 := -0.25;
+   #out3 := 45;
+   #out4 := SIN(#in2);
+   #out5 := #in4;
+   #out6 := ((WORD#16#28D0 OR WORD#16#939C) AND (WORD#16#C5E5 XOR WORD#16#2A12));
+   #acc := #acc + ((-32767) + UDINT_TO_INT(#in0));
+   #mem := ((LREAL_TO_UINT(LIMIT(MN := 0.0, IN := #in2, MX := 65000.0)) - 1) * (6 / 964));
+   #acc := #acc + UINT_TO_INT(#mem);
+END_FUNCTION_BLOCK

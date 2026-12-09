@@ -19,7 +19,7 @@ const seed = Number(process.env.RUNG_SOAK_SEED ?? 1);
 const project = process.env.RUNG_PROJECT ?? join(homedir(), "rung-fixtures", "RungFixture", "RungFixture.ap20");
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const cli = join(repo, "packages", "cli", "dist", "index.js");
-const bridgeExe = join(repo, "bridge", "src", "Rung.Bridge.V20", "bin", "Release", "net48", "rung-bridge-v20.exe");
+const bridgeExe = process.env.RUNG_BRIDGE ?? join(repo, "bridge", "src", "Rung.Bridge.V20", "bin", "Release", "net48", "rung-bridge-v20.exe");
 
 const NAMES = ["A", "B", "C", "D", "E", "F"];
 // RUNG_SOAK_UNIT=Fx_Unit runs it in a software unit of the fixture. RUNG_SOAK_KIND: scl (SCL blocks, the default),

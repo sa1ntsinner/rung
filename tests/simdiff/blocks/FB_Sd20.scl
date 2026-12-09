@@ -1,0 +1,41 @@
+FUNCTION_BLOCK "FB_Sd20"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : UDInt;
+      in4b : Bool;
+      in0 : SInt;
+      in1 : UDInt;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Real;
+      out1 : LReal;
+      out2 : Real;
+      out3 : DWord;
+      out4 : UInt;
+      out5 : Real;
+      out6 : Int;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : DWord;
+   END_VAR
+
+
+BEGIN
+   #out0 := (SQRT(ABS(0.1)) * (LN(1.0 + ABS(1.0E3)) - ABS(0.1)));
+   #out1 := ABS(SEL(G := #in4, IN0 := #in2, IN1 := LN(1.0 + ABS(#in2))));
+   #out2 := SEL(G := #in4, IN0 := 1.0E3, IN1 := SQRT(ABS(SEL(G := #in4, IN0 := -1.5, IN1 := 0.1))));
+   #out3 := ((UDINT_TO_DWORD(#in1b) XOR DWORD#16#4FF81A83) OR (UDINT_TO_DWORD(#in1b) AND DWORD#16#5F13FFFC));
+   #out4 := (LIMIT(MN := 8, IN := MIN(IN1 := 0, IN2 := UDINT_TO_UINT(#in1b)), MX := 9) + 3);
+   #out5 := COS(UDINT_TO_REAL(#in1));
+   #out6 := #in5;
+   #acc := #acc + 0;
+   #mem := NOT NOT DWORD#16#729A5D1B;
+END_FUNCTION_BLOCK

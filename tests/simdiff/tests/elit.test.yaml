@@ -1,0 +1,9 @@
+block: FB_SdELit
+cycle: 10ms
+cases:
+  - name: untyped literals
+    steps:
+      - set: { i: 100, g: false }
+        cycle: 1
+      - set: { g: true }
+        cycle: 1

@@ -1,0 +1,43 @@
+FUNCTION_BLOCK "FB_Sd99"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : DInt;
+      in3b : Word;
+      in4b : Bool;
+      in5b : Byte;
+      in0 : USInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : USInt;
+      out1 : DWord;
+      out2 : Int;
+      out3 : UInt;
+      out4 : UDInt;
+      out5 : Word;
+      out6 : Bool;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : Byte;
+   END_VAR
+
+
+BEGIN
+   #out0 := #in0;
+   #out1 := ROR(IN := (DWORD#16#13A9E820 XOR DWORD#16#54FFF680), N := 2);
+   #out2 := (32767 + LIMIT(MN := 3, IN := 9, MX := 32767));
+   #out3 := ((LIMIT(MN := 1, IN := 873, MX := 3) MOD (65535 + 533)) - ((1 * 65535) MOD 951));
+   #out4 := ((289 * 1) * (1 / 447));
+   #out5 := NOT NOT #in3b;
+   #out6 := (#in1b <= #in1b);
+   #acc := #acc + LIMIT(MN := (-429), IN := #in1, MX := 2147483647);
+   #mem := #in5;
+END_FUNCTION_BLOCK

@@ -1,0 +1,84 @@
+{
+ "test": "tests/simdiff/sd92.test.yaml",
+ "db": "Sd92_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 10,
+      "out1": -2.75,
+      "out2": 2147483647,
+      "out3": 254,
+      "acc": 203,
+      "mem": 359
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 10,
+      "out1": -2.75,
+      "out2": 2147483647,
+      "out3": 1,
+      "acc": 100,
+      "mem": 359
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 10,
+      "out1": -2.75,
+      "out2": 2147483647,
+      "out3": 90,
+      "acc": 153,
+      "mem": 359
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 10,
+      "out1": -2.75,
+      "out2": 2147483647,
+      "out3": 81,
+      "acc": 100,
+      "mem": 359
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 10,
+      "out1": -2.75,
+      "out2": 2147483647,
+      "out3": 254,
+      "acc": 253,
+      "mem": 359
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 10,
+      "out1": -2.75,
+      "out2": 2147483647,
+      "out3": 254,
+      "acc": 150,
+      "mem": 359
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,96 @@
+FUNCTION_BLOCK "FB_SdEWrap"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      si : SInt;
+      i : Int;
+      di : DInt;
+      usi : USInt;
+      ui : UInt;
+      udi : UDInt;
+      w : Word;
+      dw : DWord;
+      n : UInt;
+   END_VAR
+
+   VAR_OUTPUT
+      siAdd : SInt;
+      siSub : SInt;
+      siMul : SInt;
+      siNeg : SInt;
+      siAbs : SInt;
+      iAdd : Int;
+      iMul : Int;
+      iNeg : Int;
+      iAbs : Int;
+      iDivM1 : Int;
+      iMod : Int;
+      diAdd : DInt;
+      diMul : DInt;
+      diNeg : DInt;
+      diDivM1 : DInt;
+      usiAdd : USInt;
+      usiSub : USInt;
+      uiSub : UInt;
+      uiMul : UInt;
+      udiSub : UDInt;
+      udiMul : UDInt;
+      iFromDi : Int;
+      siFromI : SInt;
+      usiFromSi : USInt;
+      uiFromI : UInt;
+      diFromUdi : DInt;
+      iFromW : Int;
+      wShl : Word;
+      wShr : Word;
+      wRol : Word;
+      dwRor : DWord;
+      dwShl : DWord;
+   END_VAR
+
+   VAR
+      iAcc : Int;
+      usiAcc : USInt;
+      diAcc : DInt;
+      udiAcc : UDInt;
+   END_VAR
+
+
+BEGIN
+   #siAdd := #si + 1;
+   #siSub := #si - 1;
+   #siMul := #si * 2;
+   #siNeg := -#si;
+   #siAbs := ABS(#si);
+   #iAdd := #i + 1;
+   #iMul := #i * 3;
+   #iNeg := -#i;
+   #iAbs := ABS(#i);
+   #iDivM1 := #i / (-1);
+   #iMod := #i MOD 7;
+   #diAdd := #di + 1;
+   #diMul := #di * 2;
+   #diNeg := -#di;
+   #diDivM1 := #di / (-1);
+   #usiAdd := #usi + 1;
+   #usiSub := #usi - 1;
+   #uiSub := #ui - 1;
+   #uiMul := #ui * 2;
+   #udiSub := #udi - 1;
+   #udiMul := #udi * 3;
+   #iFromDi := DINT_TO_INT(#di);
+   #siFromI := INT_TO_SINT(#i);
+   #usiFromSi := SINT_TO_USINT(#si);
+   #uiFromI := INT_TO_UINT(#i);
+   #diFromUdi := UDINT_TO_DINT(#udi);
+   #iFromW := WORD_TO_INT(#w);
+   #wShl := SHL(IN := #w, N := #n);
+   #wShr := SHR(IN := #w, N := #n);
+   #wRol := ROL(IN := #w, N := #n);
+   #dwRor := ROR(IN := #dw, N := #n);
+   #dwShl := SHL(IN := #dw, N := #n);
+   #iAcc := #iAcc + 10000;
+   #usiAcc := #usiAcc + 100;
+   #diAcc := #diAcc + 1000000000;
+   #udiAcc := #udiAcc - 1;
+END_FUNCTION_BLOCK

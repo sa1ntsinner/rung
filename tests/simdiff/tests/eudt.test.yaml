@@ -1,0 +1,11 @@
+block: FB_SdEUdt
+cycle: 10ms
+cases:
+  - name: nested types copied whole
+    steps:
+      - set: { v: 5 }
+        cycle: 1
+      - set: { v: -2 }
+        cycle: 1
+      - set: { v: 32767 }
+        cycle: 2

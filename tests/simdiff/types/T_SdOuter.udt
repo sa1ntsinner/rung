@@ -1,0 +1,9 @@
+TYPE "T_SdOuter"
+VERSION : 0.1
+   STRUCT
+      inner : "T_SdInner";
+      list : Array[1..2] of "T_SdInner";
+      r : Real := 1.5;
+   END_STRUCT;
+
+END_TYPE

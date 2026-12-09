@@ -1,0 +1,15 @@
+block: FB_SdEEno
+cycle: 10ms
+cases:
+  - name: en and eno
+    steps:
+      - set: { enable: true, a: 10, b: 3 }
+        cycle: 1
+      - set: { enable: false, a: 10, b: 2 }
+        cycle: 1
+      - set: { enable: true, a: 10, b: 0 }
+        cycle: 1
+      - set: { enable: false, a: -32768, b: -1 }
+        cycle: 1
+      - set: { enable: true, a: -32768, b: -1 }
+        cycle: 1

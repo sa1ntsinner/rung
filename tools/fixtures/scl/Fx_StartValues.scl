@@ -1,0 +1,9 @@
+FUNCTION_BLOCK "Fx_StartValues"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 1.1
+   VAR
+      DelayTimer {InstructionName := 'TON_TIME'; LibVersion := '1.0'} : TON_TIME;
+   END_VAR
+BEGIN
+   #DelayTimer(IN := FALSE, PT := T#20ms);
+END_FUNCTION_BLOCK

@@ -1,0 +1,34 @@
+FUNCTION_BLOCK "FB_Sd17"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Real;
+      in3b : Bool;
+      in0 : Int;
+      in1 : Real;
+      in2 : DWord;
+      in3 : Bool;
+      in4 : UDInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : Real;
+      out2 : UInt;
+      out3 : Byte;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : Bool;
+   END_VAR
+
+
+BEGIN
+   #out0 := (BYTE#16#65 OR BYTE#16#65);
+   #out1 := #in1;
+   #out2 := 766;
+   #out3 := (BYTE#16#3 AND BYTE#16#14);
+   #acc := #acc + 1;
+   #mem := ((#in3 AND TRUE) OR (#in4 <> 4294967295));
+END_FUNCTION_BLOCK

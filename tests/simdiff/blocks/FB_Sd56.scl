@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd56"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UInt;
+      in3b : Word;
+      in0 : UInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : DWord;
+      out1 : Bool;
+      out2 : Bool;
+      out3 : DWord;
+      out4 : Bool;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : DWord;
+   END_VAR
+
+
+BEGIN
+   #out0 := (DWORD#16#5728E0AB XOR DWORD#16#F94553D8);
+   #out1 := (#in4 XOR (SQRT(ABS(#in2)) = 7.75));
+   #out2 := NOT (#in4);
+   #out3 := (DINT_TO_DWORD(#in1) XOR DWORD#16#1F4E0BAF);
+   #out4 := (#in2 = 1.0E3);
+   #acc := #acc + MIN(IN1 := 345, IN2 := 15);
+   #mem := (NOT DWORD#16#E280EEEB AND NOT DWORD#16#E0078350);
+END_FUNCTION_BLOCK

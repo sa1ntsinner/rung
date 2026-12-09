@@ -1,0 +1,35 @@
+FUNCTION_BLOCK "FB_Sd52"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : LReal;
+      in3b : Bool;
+      in0 : UInt;
+      in1 : LReal;
+      in2 : Word;
+      in3 : Bool;
+      in4 : DInt;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : USInt;
+      out1 : SInt;
+      out2 : Int;
+      out3 : UInt;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := 3;
+   #out1 := ((-127) - (-20));
+   #out2 := ABS(((32767 MOD (-7)) - LIMIT(MN := 5, IN := LREAL_TO_INT(LIMIT(MN := -30000.0, IN := #in1, MX := 30000.0)), MX := 974)));
+   #out3 := (((DINT_TO_UINT(#in4) + #in0) MOD MIN(IN1 := #in0, IN2 := #in0)) * #in0);
+   #acc := #acc + 127;
+   #mem := SEL(G := #in3b, IN0 := (440 MOD 4294967295), IN1 := (1 + 4294967295));
+   #acc := #acc + UDINT_TO_SINT(#mem);
+END_FUNCTION_BLOCK

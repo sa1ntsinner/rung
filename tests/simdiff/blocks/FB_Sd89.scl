@@ -1,0 +1,37 @@
+FUNCTION_BLOCK "FB_Sd89"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0 : DInt;
+      in1 : Int;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+      in5 : Word;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UInt;
+      out1 : LReal;
+      out2 : UInt;
+      out3 : USInt;
+      out4 : UDInt;
+      out5 : UInt;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : DWord;
+   END_VAR
+
+
+BEGIN
+   #out0 := SEL(G := #in4, IN0 := SEL(G := #in4, IN0 := 1, IN1 := 5), IN1 := 8);
+   #out1 := SQRT(ABS((#in2 * #in2)));
+   #out2 := (DINT_TO_UINT(#in0) / SEL(G := #in4, IN0 := 65535, IN1 := 65535));
+   #out3 := (MIN(IN1 := 60, IN2 := 1) / 3);
+   #out4 := 1;
+   #out5 := LIMIT(MN := 98, IN := 65535, MX := 823);
+   #acc := #acc + #in1;
+   #mem := SHR(IN := DWORD#16#E189562B, N := 24);
+END_FUNCTION_BLOCK

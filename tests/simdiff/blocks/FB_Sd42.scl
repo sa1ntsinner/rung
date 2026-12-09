@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd42"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0 : Int;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : DWord;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : Byte;
+      out2 : DWord;
+      out3 : Word;
+      out4 : Int;
+      out5 : UDInt;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : Int;
+   END_VAR
+
+
+BEGIN
+   #out0 := #in3;
+   #out1 := (BYTE#16#26 AND BYTE#16#38);
+   #out2 := NOT #in5;
+   #out3 := (WORD#16#5ED0 XOR WORD#16#1FE5);
+   #out4 := #in0;
+   #out5 := SEL(G := #in4, IN0 := (LREAL_TO_UDINT(LIMIT(MN := 0.0, IN := #in2, MX := 4000000000.0)) - LREAL_TO_UDINT(LIMIT(MN := 0.0, IN := #in2, MX := 4000000000.0))), IN1 := (4294967295 / 4294967295));
+   #acc := #acc + 345;
+   #mem := ((#in0 MOD (-32767)) + (#in0 - LREAL_TO_INT(LIMIT(MN := -30000.0, IN := #in2, MX := 30000.0))));
+   #acc := #acc + INT_TO_UDINT(#mem);
+END_FUNCTION_BLOCK

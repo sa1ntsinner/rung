@@ -1,0 +1,109 @@
+{
+ "test": "tests/simdiff/sd72.test.yaml",
+ "db": "Sd72_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 128,
+      "out3": 0,
+      "out4": 69,
+      "out5": 62316,
+      "acc": 133,
+      "mem": 149
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 0,
+      "out3": 0,
+      "out4": 186,
+      "out5": 62316,
+      "acc": 20,
+      "mem": 149
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 128,
+      "out3": 0,
+      "out4": 186,
+      "out5": 62316,
+      "acc": 163,
+      "mem": 149
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 0,
+      "out3": 0,
+      "out4": 69,
+      "out5": 35141,
+      "acc": 143,
+      "mem": 149
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 129,
+      "out3": 0,
+      "out4": 197,
+      "out5": 30395,
+      "acc": 153,
+      "mem": 149
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 128,
+      "out3": 0,
+      "out4": 69,
+      "out5": 35141,
+      "acc": 40,
+      "mem": 149
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 335,
+      "out1": 277,
+      "out2": 200,
+      "out3": 0,
+      "out4": 29,
+      "out5": 2372,
+      "acc": 50,
+      "mem": 149
+     }
+    }
+   ]
+  }
+ ]
+}

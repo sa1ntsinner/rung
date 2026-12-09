@@ -1,0 +1,73 @@
+{
+ "test": "tests/simdiff/sd39.test.yaml",
+ "db": "Sd39_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 6443,
+      "out1": 0,
+      "out2": -0.5,
+      "out3": true,
+      "acc": -36,
+      "mem": -3
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 6443,
+      "out1": 0,
+      "out2": -0.5,
+      "out3": true,
+      "acc": -54,
+      "mem": -3
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 6443,
+      "out1": 1,
+      "out2": -0.5,
+      "out3": true,
+      "acc": -108,
+      "mem": -3
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 6443,
+      "out1": 0,
+      "out2": -0.5,
+      "out3": true,
+      "acc": -18,
+      "mem": -3
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 6443,
+      "out1": 0,
+      "out2": -0.5,
+      "out3": true,
+      "acc": -72,
+      "mem": -3
+     }
+    }
+   ]
+  }
+ ]
+}

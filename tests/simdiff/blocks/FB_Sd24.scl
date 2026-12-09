@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "FB_Sd24"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : DInt;
+      in1b : Int;
+      in4b : Bool;
+      in0 : DInt;
+      in1 : Int;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : SInt;
+      out1 : Int;
+      out2 : SInt;
+      out3 : Byte;
+      out4 : USInt;
+      out5 : Word;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := ABS((-3));
+   #out1 := MIN(IN1 := (#in1b - #in1b), IN2 := ABS(#in1b));
+   #out2 := (MAX(IN1 := (-127), IN2 := DINT_TO_SINT(#in0b)) MOD (-79));
+   #out3 := (BYTE#16#17 AND BYTE#16#BF);
+   #out4 := 145;
+   #out5 := NOT #in3;
+   #acc := #acc + (-32767);
+   #mem := (8 MOD INT_TO_UDINT(#in1b));
+   #acc := #acc + UDINT_TO_INT(#mem);
+END_FUNCTION_BLOCK

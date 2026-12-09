@@ -1,0 +1,37 @@
+FUNCTION_BLOCK "FB_Sd72"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : SInt;
+      in2b : Word;
+      in0 : SInt;
+      in1 : LReal;
+      in2 : Word;
+      in3 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Int;
+      out1 : UInt;
+      out2 : Byte;
+      out3 : USInt;
+      out4 : Byte;
+      out5 : Word;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : Byte;
+   END_VAR
+
+
+BEGIN
+   #out0 := MIN(IN1 := 427, IN2 := 335);
+   #out1 := 277;
+   #out2 := (SINT_TO_BYTE(#in0b) AND SINT_TO_BYTE(#in0b));
+   #out3 := (3 / (4 + (7 * 255)));
+   #out4 := NOT (BYTE#16#3A XOR SINT_TO_BYTE(#in0));
+   #out5 := (#in2b XOR WORD#16#8944);
+   #acc := #acc + (133 / 1);
+   #mem := ((BYTE#16#58 OR BYTE#16#DA) XOR (BYTE#16#67 XOR BYTE#16#28));
+END_FUNCTION_BLOCK

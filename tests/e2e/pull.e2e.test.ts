@@ -50,7 +50,9 @@ describe.runIf(enabled)("e2e: pull against the fixture project", () => {
     if (manifest.addresses.includes("plc:PLC_1/blocks/Fx_Secret")) expect1("plc/PLC_1/blocks/Fx_Secret.protected.yaml");
     if (manifest.addresses.includes("plc:PLC_1/blocks/20_Valves/Fx_LadInterlock"))
       expect(files.some((f) => f.startsWith("plc/PLC_1/blocks/20_Valves/Fx_LadInterlock."))).toBe(true);
-    expect(readFileSync(join(dir, "plc/PLC_1/blocks/10_Drives/Motors/Fx_Motor.scl"), "utf8")).toContain("Überwachung");
+    const motor = readFileSync(join(dir, "plc/PLC_1/blocks/10_Drives/Motors/Fx_Motor.scl"), "utf8");
+    expect(motor.startsWith("\uFEFF")).toBe(false); // a new file gets no BOM; TIA Portal's staging copy has one
+    expect(motor).toContain("Überwachung");
     expect(existsSync(join(dir, "AGENTS.md"))).toBe(true);
   }, 600_000);
 

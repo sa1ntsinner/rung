@@ -1,0 +1,78 @@
+{
+ "test": "tests/simdiff/sd41.test.yaml",
+ "db": "Sd41_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": true,
+      "out1": 255,
+      "out2": 4294737920,
+      "out3": 8,
+      "out4": 156,
+      "acc": 3,
+      "mem": 954725026
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": true,
+      "out1": 128,
+      "out2": 4294737920,
+      "out3": 37127,
+      "out4": 156,
+      "acc": 5,
+      "mem": 954725026
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": false,
+      "out1": 152,
+      "out2": 229369,
+      "out3": 56267,
+      "out4": 156,
+      "acc": 7,
+      "mem": 954725026
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": false,
+      "out1": 255,
+      "out2": 4294737920,
+      "out3": 41215,
+      "out4": 156,
+      "acc": 3,
+      "mem": 954725026
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": false,
+      "out1": 255,
+      "out2": 112518,
+      "out3": 35,
+      "out4": 156,
+      "acc": 5,
+      "mem": 954725026
+     }
+    }
+   ]
+  }
+ ]
+}

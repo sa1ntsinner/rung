@@ -1,0 +1,34 @@
+FUNCTION_BLOCK "FB_Sd92"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in2b : Byte;
+      in3b : Bool;
+      in0 : USInt;
+      in1 : Real;
+      in2 : Byte;
+      in3 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : LReal;
+      out2 : DInt;
+      out3 : USInt;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : DInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := NOT (BYTE#16#71 OR (BYTE#16#1 XOR BYTE#16#C4));
+   #out1 := (-0.25 - ABS(2.5));
+   #out2 := 2147483647;
+   #out3 := LIMIT(MN := 1, IN := #in0, MX := 255);
+   #acc := #acc + (#in0 MOD #in0);
+   #mem := LIMIT(MN := (-2147483647), IN := MAX(IN1 := 359, IN2 := (-2147483647)), MX := 2147483647);
+   #acc := #acc - DINT_TO_USINT(#mem);
+END_FUNCTION_BLOCK

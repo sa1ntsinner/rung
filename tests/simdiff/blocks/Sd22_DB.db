@@ -1,0 +1,9 @@
+DATA_BLOCK "Sd22_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"FB_Sd22"
+
+BEGIN
+
+END_DATA_BLOCK

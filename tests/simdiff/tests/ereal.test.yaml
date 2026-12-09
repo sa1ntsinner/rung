@@ -1,0 +1,39 @@
+block: FB_SdEReal
+cycle: 10ms
+cases:
+  - name: halves round to even
+    steps:
+      - set: { r: 0.5, r2: 0.0, lr: 0.1, d: 16777217 }
+        cycle: 1
+      - set: { r: 1.5, r2: 2.0, lr: 1.0e-310, d: 16777219 }
+        cycle: 1
+      - set: { r: 2.5, r2: -0.0, lr: -2.5, d: 2147483647 }
+        cycle: 1
+      - set: { r: -2.5, r2: 3.0, d: -2147483648 }
+        cycle: 1
+      - set: { r: -0.5, r2: 0.1, lr: 3.4e39 }
+        cycle: 1
+      - set: { r: 32767.5, r2: 7.0, lr: 1.0e308 }
+        cycle: 1
+  - name: nan and infinity
+    steps:
+      - set: { r: -1.0, r2: 0.0, lr: 0.0 }
+        cycle: 1
+      - set: { r: 0.0, r2: 0.0 }
+        cycle: 1
+      - set: { r: 3.0e38, r2: 1.0e-38, lr: -1.0e-320 }
+        cycle: 1
+  - name: precision drifts over cycles
+    steps:
+      - set: { r: 0.1, r2: 0.2, lr: 0.1, d: 3 }
+        cycle: 10
+      - set: { r: 1.0e7, r2: 1.0, lr: 12345.678 }
+        cycle: 10
+  - name: fractions and logs
+    steps:
+      - set: { r: 2.25, r2: 0.3, lr: 3.14159265358979, d: -3 }
+        cycle: 1
+      - set: { r: -2.25, r2: 1.0e-45, lr: 1.0e20 }
+        cycle: 1
+      - set: { r: 88.0, r2: 1.0e-40 }
+        cycle: 1

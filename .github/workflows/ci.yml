@@ -82,4 +82,7 @@ jobs:
           git clone -q --depth 1 --branch v5.20.0 https://github.com/nvim-neotest/neotest
           git clone -q --depth 1 --branch v0.1.4 https://github.com/nvim-lua/plenary.nvim
           git clone -q --depth 1 --branch v1.10.1 https://github.com/nvim-neotest/nvim-nio
+      - name: tree-sitter's CLI, to build the SCL parser for the highlight check
+        run: npm install --no-audit --no-fund
+        working-directory: grammars/tree-sitter-scl
       - run: nvim --version && npx vitest run tests/editors

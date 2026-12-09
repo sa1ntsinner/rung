@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd69"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UDInt;
+      in3b : Word;
+      in0 : UDInt;
+      in1 : USInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+      in5 : Real;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UDInt;
+      out1 : LReal;
+      out2 : Bool;
+      out3 : UDInt;
+   END_VAR
+
+   VAR
+      acc : Int;
+      mem : UDInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (#in0b - (SEL(G := #in4, IN0 := #in0b, IN1 := 4294967295) - #in0));
+   #out1 := LN(1.0 + ABS((#in2 + #in2)));
+   #out2 := #in3.%X1;
+   #out3 := (SEL(G := #in4, IN0 := #in0b, IN1 := 171) MOD LIMIT(MN := 1, IN := #in0, MX := 8));
+   #acc := #acc + (USINT_TO_INT(#in1) / (-507));
+   #mem := #in0b;
+   #acc := #acc + UDINT_TO_INT(#mem);
+END_FUNCTION_BLOCK

@@ -1,0 +1,90 @@
+{
+ "test": "tests/simdiff/sd78.test.yaml",
+ "db": "Sd78_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 58074,
+      "out1": 0,
+      "out2": 255,
+      "out3": 255,
+      "out4": 0,
+      "acc": 238,
+      "mem": 530
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 58074,
+      "out1": 844816217,
+      "out2": 255,
+      "out3": 1,
+      "out4": 6.4925187032418945,
+      "acc": 251,
+      "mem": 2440047857
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 58074,
+      "out1": 4294967295,
+      "out2": 255,
+      "out3": 0,
+      "out4": "NaN",
+      "acc": 62,
+      "mem": 4294967291
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 58074,
+      "out1": 61,
+      "out2": 255,
+      "out3": 119,
+      "out4": "NaN",
+      "acc": 62,
+      "mem": 530
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 58074,
+      "out1": 0,
+      "out2": 255,
+      "out3": 1,
+      "out4": -18.45,
+      "acc": 116,
+      "mem": 0
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 58074,
+      "out1": 71,
+      "out2": 255,
+      "out3": 255,
+      "out4": -0.0002078475108993207,
+      "acc": 69,
+      "mem": 7526
+     }
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+FUNCTION_BLOCK "FB_Sd36"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : LReal;
+      in2b : DWord;
+      in3b : Bool;
+      in4b : Real;
+      in0 : UDInt;
+      in1 : LReal;
+      in2 : DWord;
+      in3 : Bool;
+      in4 : Real;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UInt;
+      out1 : Bool;
+      out2 : DInt;
+      out3 : UInt;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : SInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := REAL_TO_UINT(LIMIT(MN := 0.0, IN := #in4b, MX := 65000.0));
+   #out1 := NOT (#in3);
+   #out2 := (-2147483647);
+   #out3 := (((1 + 647) MOD MIN(IN1 := 9, IN2 := 1)) MOD LIMIT(MN := 5, IN := 1, MX := 788));
+   #acc := #acc + UDINT_TO_DINT(#in0);
+   #mem := (127 / LIMIT(MN := (-6), IN := 127, MX := 7));
+   #acc := #acc + SINT_TO_DINT(#mem);
+END_FUNCTION_BLOCK

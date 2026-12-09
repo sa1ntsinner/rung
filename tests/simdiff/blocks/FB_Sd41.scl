@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd41"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : Real;
+      in3b : Bool;
+      in0 : DInt;
+      in1 : Real;
+      in2 : Byte;
+      in3 : Bool;
+      in4 : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Bool;
+      out1 : Byte;
+      out2 : UDInt;
+      out3 : UInt;
+      out4 : UDInt;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : DWord;
+   END_VAR
+
+
+BEGIN
+   #out0 := #in3;
+   #out1 := #in2;
+   #out2 := (INT_TO_UDINT(#in4) * 7);
+   #out3 := (DINT_TO_UINT(#in0) + 7);
+   #out4 := LIMIT(MN := 1, IN := 156, MX := 4294967295);
+   #acc := #acc + LIMIT(MN := 0, IN := 65535, MX := 1);
+   #mem := DWORD#16#38E7F2A2;
+END_FUNCTION_BLOCK

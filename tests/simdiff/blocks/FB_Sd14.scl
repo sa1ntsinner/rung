@@ -1,0 +1,34 @@
+FUNCTION_BLOCK "FB_Sd14"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : UInt;
+      in0 : SInt;
+      in1 : UInt;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : UInt;
+      out1 : SInt;
+      out2 : UDInt;
+      out3 : SInt;
+   END_VAR
+
+   VAR
+      acc : USInt;
+      mem : USInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := #in1;
+   #out1 := LIMIT(MN := 127, IN := #in0, MX := 127);
+   #out2 := MIN(IN1 := MIN(IN1 := 4294967295, IN2 := 896), IN2 := (4294967295 - 32));
+   #out3 := SEL(G := #in4, IN0 := #in0, IN1 := #in0);
+   #acc := #acc + SEL(G := #in4, IN0 := 1, IN1 := 255);
+   #mem := (1 - 1);
+   #acc := #acc + #mem;
+END_FUNCTION_BLOCK

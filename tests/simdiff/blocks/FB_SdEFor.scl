@@ -1,0 +1,62 @@
+FUNCTION_BLOCK "FB_SdEFor"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      n : Int;
+      inc : Int := 1;
+      stopAt : Int := 100;
+   END_VAR
+
+   VAR_OUTPUT
+      count : Int;
+      last : Int;
+      after : Int;
+      down : DInt;
+      exited : Int;
+      skipped : Int;
+      whiles : Int;
+      repeats : Int;
+   END_VAR
+
+   VAR_TEMP
+      k : Int;
+      j : Int;
+   END_VAR
+
+
+BEGIN
+   #count := 0;
+   #last := -1;
+   FOR #k := 1 TO #n BY #inc DO
+      #count := #count + 1;
+      #last := #k;
+   END_FOR;
+   #after := #k;
+   #down := 0;
+   FOR #k := #n TO 1 BY -2 DO
+      #down := #down + #k;
+   END_FOR;
+   #exited := 0;
+   #skipped := 0;
+   FOR #k := 0 TO 20 DO
+      IF #k = #stopAt THEN
+         EXIT;
+      END_IF;
+      IF #k MOD 3 = 0 THEN
+         CONTINUE;
+      END_IF;
+      #skipped := #skipped + 1;
+      #exited := #k;
+   END_FOR;
+   #j := 0;
+   #whiles := 0;
+   WHILE #j < #n AND #j < 50 DO
+      #j := #j + 7;
+      #whiles := #whiles + 1;
+   END_WHILE;
+   #repeats := 0;
+   REPEAT
+      #repeats := #repeats + 1;
+   UNTIL #repeats >= #n OR #repeats >= 50
+   END_REPEAT;
+END_FUNCTION_BLOCK

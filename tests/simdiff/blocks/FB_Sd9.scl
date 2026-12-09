@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd9"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UInt;
+      in2b : Real;
+      in3b : Word;
+      in4b : Bool;
+      in0 : UInt;
+      in1 : USInt;
+      in2 : Real;
+      in3 : Word;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : DWord;
+      out2 : Real;
+      out3 : DInt;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : USInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := BYTE#16#30;
+   #out1 := (SHR(IN := (DWORD#16#AC5E5BCB OR DWORD#16#5CAF516D), N := 25) XOR DWORD#16#E65B546D);
+   #out2 := ABS((#in2 * #in2b));
+   #out3 := (MAX(IN1 := 508, IN2 := ABS((-7))) / ABS(2147483647));
+   #acc := #acc + LIMIT(MN := (-127), IN := (-127), MX := (-67));
+   #mem := MIN(IN1 := #in1, IN2 := 1);
+   #acc := #acc - USINT_TO_SINT(#mem);
+END_FUNCTION_BLOCK

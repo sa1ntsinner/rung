@@ -1,0 +1,31 @@
+block: FB_SdECase
+cycle: 10ms
+cases:
+  - name: ranges lists and else
+    steps:
+      - set: { k: -6, d: -2147483648, b: 16#00 }
+        cycle: 1
+      - set: { k: -5, d: -1, b: 16#0F }
+        cycle: 1
+      - set: { k: -1, d: 0, b: 16#10 }
+        cycle: 1
+      - set: { k: 0, d: 2147483647, b: 16#F0 }
+        cycle: 1
+      - set: { k: 5, d: 2147483646, b: 16#FF }
+        cycle: 1
+      - set: { k: 6, b: 16#FE }
+        cycle: 1
+      - set: { k: 10 }
+        cycle: 1
+      - set: { k: 11 }
+        cycle: 1
+      - set: { k: 200 }
+        cycle: 1
+      - set: { k: 300 }
+        cycle: 1
+      - set: { k: 301 }
+        cycle: 1
+      - set: { k: 32767 }
+        cycle: 1
+      - set: { k: -32768 }
+        cycle: 1

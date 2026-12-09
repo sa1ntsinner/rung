@@ -1,0 +1,38 @@
+FUNCTION_BLOCK "FB_Sd91"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : DInt;
+      in0 : USInt;
+      in1 : DInt;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Byte;
+      out1 : Real;
+      out2 : Real;
+      out3 : LReal;
+      out4 : Bool;
+      out5 : DInt;
+   END_VAR
+
+   VAR
+      acc : DInt;
+      mem : DInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := (NOT NOT #in3 XOR ((#in3 AND #in3) OR #in3));
+   #out1 := MAX(IN1 := #in2, IN2 := #in2);
+   #out2 := #in2;
+   #out3 := ABS(SQRT(ABS(REAL_TO_LREAL(#in2))));
+   #out4 := (NOT ((#in4 XOR #in4)) XOR #in4);
+   #out5 := ABS(SEL(G := #in4, IN0 := #in1, IN1 := 2147483647));
+   #acc := #acc + (REAL_TO_DINT(LIMIT(MN := -2000000000.0, IN := #in2, MX := 2000000000.0)) * 2147483647);
+   #mem := (SEL(G := #in4, IN0 := #in1b, IN1 := #in1) * MAX(IN1 := #in1, IN2 := (-2147483647)));
+   #acc := #acc - #mem;
+END_FUNCTION_BLOCK

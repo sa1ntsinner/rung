@@ -1,0 +1,122 @@
+{
+ "test": "tests/simdiff/sd24.test.yaml",
+ "db": "Sd24_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 3,
+      "out1": -32768,
+      "out2": 0,
+      "out3": 23,
+      "out4": 145,
+      "out5": 32767,
+      "acc": -32741,
+      "mem": 8
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 3,
+      "out1": 0,
+      "out2": -1,
+      "out3": 23,
+      "out4": 145,
+      "out5": 32767,
+      "acc": 54,
+      "mem": 8
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 3,
+      "out1": 0,
+      "out2": -1,
+      "out3": 23,
+      "out4": 145,
+      "out5": 32767,
+      "acc": -32687,
+      "mem": 8
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 3,
+      "out1": 0,
+      "out2": 0,
+      "out3": 23,
+      "out4": 145,
+      "out5": 816,
+      "acc": 108,
+      "mem": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 3,
+      "out1": 0,
+      "out2": -2,
+      "out3": 23,
+      "out4": 145,
+      "out5": 32767,
+      "acc": -32741,
+      "mem": 8
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 3,
+      "out1": 0,
+      "out2": 1,
+      "out3": 23,
+      "out4": 145,
+      "out5": 48966,
+      "acc": -32739,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 3,
+      "out1": 0,
+      "out2": 1,
+      "out3": 23,
+      "out4": 145,
+      "out5": 48966,
+      "acc": -32721,
+      "mem": 8
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 3,
+      "out1": -32768,
+      "out2": -2,
+      "out3": 23,
+      "out4": 145,
+      "out5": 48966,
+      "acc": 56,
+      "mem": 8
+     }
+    }
+   ]
+  }
+ ]
+}

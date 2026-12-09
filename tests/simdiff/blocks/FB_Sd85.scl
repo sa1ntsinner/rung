@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "FB_Sd85"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : DInt;
+      in2b : LReal;
+      in4b : Bool;
+      in0 : DInt;
+      in1 : USInt;
+      in2 : LReal;
+      in3 : Word;
+      in4 : Bool;
+      in5 : Byte;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : SInt;
+      out2 : LReal;
+      out3 : UInt;
+      out4 : SInt;
+      out5 : SInt;
+   END_VAR
+
+   VAR
+      acc : UDInt;
+      mem : Byte;
+   END_VAR
+
+
+BEGIN
+   #out0 := (#in2b / 1.0E3);
+   #out1 := (63 * ABS(MAX(IN1 := (-127), IN2 := (-127))));
+   #out2 := (#in2 + #in2b);
+   #out3 := SEL(G := #in4, IN0 := 885, IN1 := (MAX(IN1 := 1, IN2 := 1) MOD 198));
+   #out4 := MAX(IN1 := (-127), IN2 := 127);
+   #out5 := ABS(USINT_TO_SINT(#in1));
+   #acc := #acc + SEL(G := #in4, IN0 := LREAL_TO_UDINT(LIMIT(MN := 0.0, IN := #in2, MX := 4000000000.0)), IN1 := 4294967295);
+   #mem := #in5;
+END_FUNCTION_BLOCK

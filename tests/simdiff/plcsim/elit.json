@@ -1,0 +1,37 @@
+{
+ "test": "tests/simdiff/elit.test.yaml",
+ "db": "SdELit_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "untyped literals",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "d1": 1,
+      "l1": 4611686014132420600,
+      "l2": 10000000000,
+      "d2": 40000,
+      "b1": true,
+      "d3": 1,
+      "l4": 10000000000
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "d1": 1,
+      "l1": 4611686014132420600,
+      "l2": 10000000000,
+      "d2": 40000,
+      "b1": true,
+      "d3": 2147483645,
+      "l4": 300000
+     }
+    }
+   ]
+  }
+ ]
+}

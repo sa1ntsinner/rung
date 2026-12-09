@@ -1,0 +1,117 @@
+{
+ "test": "tests/simdiff/ecase.test.yaml",
+ "db": "SdECase_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "ranges lists and else",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "sel": 9,
+      "selD": -1,
+      "selB": 1
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "sel": 1,
+      "selD": -1,
+      "selB": 1
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "sel": 1,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "sel": 2,
+      "selD": 2,
+      "selB": 2
+     }
+    },
+    {
+     "step": 5,
+     "values": {
+      "sel": 3,
+      "selD": 0,
+      "selB": 2
+     }
+    },
+    {
+     "step": 6,
+     "values": {
+      "sel": 4,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 7,
+     "values": {
+      "sel": 4,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 8,
+     "values": {
+      "sel": 9,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 9,
+     "values": {
+      "sel": 5,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 10,
+     "values": {
+      "sel": 5,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 11,
+     "values": {
+      "sel": 9,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 12,
+     "values": {
+      "sel": 6,
+      "selD": 0,
+      "selB": 3
+     }
+    },
+    {
+     "step": 13,
+     "values": {
+      "sel": 9,
+      "selD": 0,
+      "selB": 3
+     }
+    }
+   ]
+  }
+ ]
+}

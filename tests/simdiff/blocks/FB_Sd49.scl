@@ -1,0 +1,43 @@
+FUNCTION_BLOCK "FB_Sd49"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in0b : UDInt;
+      in1b : LReal;
+      in2b : DWord;
+      in4b : Int;
+      in0 : UDInt;
+      in1 : LReal;
+      in2 : DWord;
+      in3 : Bool;
+      in4 : Int;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : Real;
+      out2 : Real;
+      out3 : DInt;
+      out4 : Real;
+      out5 : DWord;
+      out6 : Bool;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : Real;
+   END_VAR
+
+
+BEGIN
+   #out0 := (WORD#16#9F8F XOR WORD#16#7F05);
+   #out1 := ((2.5 + -0.25) + ABS(LREAL_TO_REAL(#in1)));
+   #out2 := SEL(G := #in3, IN0 := INT_TO_REAL(#in4b), IN1 := 7.75);
+   #out3 := SEL(G := #in3, IN0 := (-663), IN1 := 881);
+   #out4 := (-0.25 - -0.25);
+   #out5 := NOT DWORD#16#FEFA2DEF;
+   #out6 := NOT (#in2.%X19);
+   #acc := #acc + SEL(G := #in3, IN0 := (-127), IN1 := (-7));
+   #mem := SEL(G := #in3, IN0 := 7.75, IN1 := (-0.25 + 7.75));
+   #acc := #acc + REAL_TO_SINT(LIMIT(MN := -100.0, IN := #mem, MX := 100.0));
+END_FUNCTION_BLOCK

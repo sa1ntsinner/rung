@@ -1,0 +1,102 @@
+{
+ "test": "tests/simdiff/sd100.test.yaml",
+ "db": "Sd100_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 1,
+      "out1": 4,
+      "out2": 0,
+      "out3": 20,
+      "out4": 432,
+      "acc": 3,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 1,
+      "out1": 4,
+      "out2": 27,
+      "out3": 20,
+      "out4": 432,
+      "acc": 6,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 1,
+      "out1": 4,
+      "out2": 27,
+      "out3": 20,
+      "out4": 432,
+      "acc": 8,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 1,
+      "out1": 4,
+      "out2": 27,
+      "out3": 20,
+      "out4": 432,
+      "acc": 11,
+      "mem": 2147483647
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": "NaN",
+      "out1": 4,
+      "out2": 0,
+      "out3": 20,
+      "out4": 432,
+      "acc": 3,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": "NaN",
+      "out1": 4,
+      "out2": 27,
+      "out3": 20,
+      "out4": 432,
+      "acc": 4,
+      "mem": 2147483647
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 1,
+      "out1": 4,
+      "out2": 1,
+      "out3": 20,
+      "out4": 432,
+      "acc": 5,
+      "mem": 2147483647
+     }
+    }
+   ]
+  }
+ ]
+}

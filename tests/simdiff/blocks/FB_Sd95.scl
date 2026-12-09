@@ -1,0 +1,40 @@
+FUNCTION_BLOCK "FB_Sd95"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in3b : Byte;
+      in5b : Word;
+      in0 : UInt;
+      in1 : UDInt;
+      in2 : LReal;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : Word;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Bool;
+      out1 : Bool;
+      out2 : Byte;
+      out3 : DWord;
+      out4 : Int;
+      out5 : Word;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : Real;
+   END_VAR
+
+
+BEGIN
+   #out0 := NOT (NOT (#in4));
+   #out1 := (#in0 > #in0);
+   #out2 := ROR(IN := #in3, N := 3);
+   #out3 := SHL(IN := (DWORD#16#2D488283 OR UDINT_TO_DWORD(#in1)), N := 3);
+   #out4 := UDINT_TO_INT(#in1);
+   #out5 := ROR(IN := UINT_TO_WORD(#in0), N := 13);
+   #acc := #acc + UDINT_TO_SINT(#in1);
+   #mem := (LN(1.0 + ABS(7.75)) * (-1.5 / -1.5));
+   #acc := #acc - REAL_TO_SINT(LIMIT(MN := -100.0, IN := #mem, MX := 100.0));
+END_FUNCTION_BLOCK

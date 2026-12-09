@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd1"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in4b : Bool;
+      in5b : LReal;
+      in0 : SInt;
+      in1 : Int;
+      in2 : Real;
+      in3 : Byte;
+      in4 : Bool;
+      in5 : LReal;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : LReal;
+      out1 : Word;
+      out2 : LReal;
+      out3 : UInt;
+   END_VAR
+
+   VAR
+      acc : SInt;
+      mem : SInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := MAX(IN1 := SEL(G := #in4, IN0 := #in5, IN1 := #in5), IN2 := (#in5 - 0.1));
+   #out1 := (INT_TO_WORD(#in1) XOR WORD#16#5DD9);
+   #out2 := #in5;
+   #out3 := LREAL_TO_UINT(LIMIT(MN := 0.0, IN := #in5b, MX := 65000.0));
+   #acc := #acc + #in0;
+   #mem := (#in0 - (#in0 MOD #in0));
+   #acc := #acc - #mem;
+END_FUNCTION_BLOCK

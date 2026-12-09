@@ -1,0 +1,21 @@
+block: FB_Sd100
+cycle: 10ms
+cases:
+  - name: "a"
+    steps:
+      - set: { in0: 62, in1: 10000000000, in2: 113, in3: true }
+        cycle: 3
+      - set: { in1b: 10000000000, in0: 65534, in1: -7059.25, in2: 113, in3: false }
+        cycle: 3
+      - set: { in1b: 12322.25, in0: 65534, in3: false }
+        cycle: 2
+      - set: { in1b: 10000000000, in0: 23366, in2: 0, in3: false }
+        cycle: 3
+  - name: "b"
+    steps:
+      - set: { in1b: 0.5, in0: 29605, in2: 255, in3: true }
+        cycle: 3
+      - set: { in1b: 100.25, in0: 0, in1: 0, in2: 128, in3: false }
+        cycle: 1
+      - set: { in1b: -2.5, in0: 34990, in1: 10000000000, in2: 165, in3: false }
+        cycle: 1

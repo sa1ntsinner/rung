@@ -1,0 +1,9 @@
+DATA_BLOCK "Sd77_DB"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+NON_RETAIN
+"FB_Sd77"
+
+BEGIN
+
+END_DATA_BLOCK

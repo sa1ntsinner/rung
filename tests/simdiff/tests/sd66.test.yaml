@@ -1,0 +1,17 @@
+block: FB_Sd66
+cycle: 10ms
+cases:
+  - name: "a"
+    steps:
+      - set: { in0b: 0, in1b: -2785.375, in2b: 44423, in3b: true, in4b: 1, in0: 13696, in2: 12798, in3: false, in4: 48 }
+        cycle: 2
+      - set: { in0b: -32767, in2b: 65535, in4b: 0, in0: 0, in1: 0.5, in2: 0, in4: 128 }
+        cycle: 3
+  - name: "b"
+    steps:
+      - set: { in0b: -32768, in1b: -2.5, in2b: 1, in4b: 129, in0: -32768, in1: 100.25, in2: 0, in4: 207 }
+        cycle: 1
+      - set: { in2b: 65535, in4b: 128, in0: -32768, in1: 0, in2: 1, in3: false, in4: 1 }
+        cycle: 1
+      - set: { in0b: -32768, in1b: 8854.5, in2b: 65535, in3b: true, in4b: 0, in0: 32767, in1: 100.25, in2: 0, in3: false, in4: 255 }
+        cycle: 2

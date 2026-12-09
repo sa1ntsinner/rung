@@ -1,0 +1,102 @@
+{
+ "test": "tests/simdiff/sd35.test.yaml",
+ "db": "Sd35_DB",
+ "cycle": "10ms",
+ "source": "PLCSIM Advanced",
+ "cases": [
+  {
+   "name": "a",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 255,
+      "out1": 0,
+      "out2": -106,
+      "out3": 0,
+      "out4": 0,
+      "acc": 65534,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 207,
+      "out1": 0,
+      "out2": -106,
+      "out3": 1,
+      "out4": 0,
+      "acc": 65531,
+      "mem": 0.16666666666666666
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 127,
+      "out1": 0,
+      "out2": -106,
+      "out3": 0,
+      "out4": 0,
+      "acc": 65530,
+      "mem": 0
+     }
+    }
+   ]
+  },
+  {
+   "name": "b",
+   "steps": [
+    {
+     "step": 1,
+     "values": {
+      "out0": 127,
+      "out1": 0,
+      "out2": 127,
+      "out3": 0,
+      "out4": 0,
+      "acc": 65535,
+      "mem": 0
+     }
+    },
+    {
+     "step": 2,
+     "values": {
+      "out0": 28,
+      "out1": 0,
+      "out2": 127,
+      "out3": 0,
+      "out4": 0,
+      "acc": 65534,
+      "mem": 0
+     }
+    },
+    {
+     "step": 3,
+     "values": {
+      "out0": 0,
+      "out1": 0,
+      "out2": 127,
+      "out3": 1,
+      "out4": 0,
+      "acc": 65532,
+      "mem": 0.16666666666666666
+     }
+    },
+    {
+     "step": 4,
+     "values": {
+      "out0": 254,
+      "out1": 0,
+      "out2": 127,
+      "out3": 1,
+      "out4": 0,
+      "acc": 65530,
+      "mem": 0.16666666666666666
+     }
+    }
+   ]
+  }
+ ]
+}

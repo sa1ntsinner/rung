@@ -1,0 +1,19 @@
+block: FB_SdEArr
+cycle: 10ms
+cases:
+  - name: bounds and slices
+    steps:
+      - set: { idx: -3, v: 11, dw: 16#80000001, lw: 16#0011223344556677 }
+        cycle: 1
+      - set: { idx: 4, v: -12, dw: 16#12345678 }
+        cycle: 1
+      - set: { idx: 1, v: 30000, dw: 16#00008000 }
+        cycle: 1
+      - set: { idx: 2, v: 32767 }
+        cycle: 1
+      - set: { idx: 5, v: 99 }
+        cycle: 1
+      - set: { idx: -4, v: 98 }
+        cycle: 1
+      - set: { idx: 0, v: 0 }
+        cycle: 2

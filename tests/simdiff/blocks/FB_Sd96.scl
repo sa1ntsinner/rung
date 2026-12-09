@@ -1,0 +1,36 @@
+FUNCTION_BLOCK "FB_Sd96"
+{ S7_Optimized_Access := 'TRUE' }
+VERSION : 0.1
+   VAR_INPUT
+      in1b : DInt;
+      in2b : LReal;
+      in3b : DWord;
+      in0 : USInt;
+      in1 : DInt;
+      in2 : LReal;
+      in3 : DWord;
+      in4 : Bool;
+   END_VAR
+
+   VAR_OUTPUT
+      out0 : Word;
+      out1 : UInt;
+      out2 : UInt;
+      out3 : DWord;
+   END_VAR
+
+   VAR
+      acc : UInt;
+      mem : SInt;
+   END_VAR
+
+
+BEGIN
+   #out0 := WORD#16#741B;
+   #out1 := (LIMIT(MN := 2, IN := LREAL_TO_UINT(LIMIT(MN := 0.0, IN := #in2, MX := 65000.0)), MX := 65535) + SEL(G := #in4, IN0 := 9, IN1 := LREAL_TO_UINT(LIMIT(MN := 0.0, IN := #in2b, MX := 65000.0))));
+   #out2 := 1;
+   #out3 := #in3;
+   #acc := #acc + (USINT_TO_UINT(#in0) - USINT_TO_UINT(#in0));
+   #mem := 1;
+   #acc := #acc + SINT_TO_UINT(#mem);
+END_FUNCTION_BLOCK
