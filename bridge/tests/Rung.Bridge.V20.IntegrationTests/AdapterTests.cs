@@ -456,7 +456,7 @@ public class TwoWayAdapterTests : IClassFixture<FixtureSession>
 
     [Fact] public void ListsConnectionModesAndReportsOffline()
     {
-        var c = _fx.Session.Connections("PLC_1", scan: false);
+        var c = _fx.Session.Connections("PLC_1", scan: null);
         Assert.NotEmpty(c.Modes);
         Assert.Contains(c.Modes, m => m.PcInterfaces.Count > 0);
         Assert.Equal("Offline", _fx.Session.Online("PLC_1", "state", null).State);

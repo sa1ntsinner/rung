@@ -311,7 +311,7 @@ namespace Rung.Bridge.V20
             }
         }
 
-        public ConnectionOptions Connections(string device, bool scan)
+        public ConnectionOptions Connections(string device, ConnectionScan scan)
         {
             Alive();
             var item = CpuItem(device);
@@ -330,7 +330,8 @@ namespace Rung.Bridge.V20
                         TargetInterfaces = pc.TargetInterfaces.Select(t => t.Name).ToArray(),
                         Subnets = pc.Subnets.Select(s => s.Name).ToArray(),
                     };
-                    if (scan)
+                    // TIA Portal's search sends to the network on the interface: only the one the person named
+                    if (scan != null && scan.Names(pc.Name, pc.Number))
                     {
                         info.Accessible = new List<AccessibleDeviceInfo>();
 #if TIA_V18
@@ -469,7 +470,7 @@ namespace Rung.Bridge.V20
             UploadResult result;
             // a PLC with secure communication shows its certificate, which a new project does not know yet: trusted only
             // when the user said so for this run (--trust-certificate), like going online
-            var asked = new Legitimation(new OnlineCredentialsInput { TrustCertificate = request.TrustCertificate, Password = Environment.GetEnvironmentVariable("RUNG_PLC_PASSWORD") });
+            var asked = new Legitimation(new OnlineCredentialsInput { TrustCertificate = request.TrustCertificate, Password = request.Password });
             cfg.OnlineLegitimation += asked.Answer;
             using (var guard = new PasswordPromptGuard(_tiaPid))
             {
@@ -481,7 +482,7 @@ namespace Rung.Bridge.V20
                         if (c is UploadMissingProducts missing) missing.CurrentSelection = UploadMissingProductsSelections.TryUpload;
                         else if (c is UploadPasswordConfiguration pw)
                         {
-                            var secret = Environment.GetEnvironmentVariable("RUNG_PLC_PASSWORD");
+                            var secret = request.Password;
                             if (string.IsNullOrEmpty(secret)) { needsPassword = true; return; }
                             var s = new SecureString();
                             foreach (var ch in secret) s.AppendChar(ch);
@@ -495,7 +496,7 @@ namespace Rung.Bridge.V20
                 {
                     if (asked.TlsAsked && !request.TrustCertificate)
                         throw new RpcException(ErrorCodes.TlsUntrusted, request.Address + " shows a certificate TIA Portal does not trust yet" + (string.IsNullOrEmpty(asked.TlsInfo) ? "" : " (" + asked.TlsInfo + ")") + ": nothing was uploaded. Decide whether to trust it for this run (--trust-certificate).");
-                    if (asked.UserNeeded || asked.PasswordAsked && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("RUNG_PLC_PASSWORD")))
+                    if (asked.UserNeeded || asked.PasswordAsked && string.IsNullOrEmpty(request.Password))
                         throw new RpcException(ErrorCodes.PasswordRequired, request.Address + " asks for a user or a password to go online: set RUNG_PLC_PASSWORD. Nothing was uploaded.");
                     throw new RpcException(ErrorCodes.OnlineFailed, "Upload from " + request.Address + " failed: " + Sentence(TiaReason(e))
                         + (needsPassword ? " The PLC asks for a password to read it: set RUNG_PLC_PASSWORD." : "")
@@ -538,7 +539,7 @@ namespace Rung.Bridge.V20
             var d = new DownloadDecision { Phase = phase, Kind = kind, Message = c.Message };
             if (c is DownloadPasswordConfiguration pw)
             {
-                var secret = Environment.GetEnvironmentVariable("RUNG_PLC_PASSWORD");
+                var secret = string.IsNullOrEmpty(request.Target?.Address) ? null : request.Password;
                 d.Name = "password";
                 if (!string.IsNullOrEmpty(secret))
                 {

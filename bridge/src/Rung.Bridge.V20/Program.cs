@@ -16,6 +16,8 @@ namespace Rung.Bridge.V20
         public bool SaveAfterImport;
         /// <summary>When no TIA Portal has the project open, open it in a TIA Portal without window, owned by this bridge.</summary>
         public bool OpenHeadless;
+        /// <summary>A one-off check owns its headless Portal and can reuse it for the disposable copy.</summary>
+        public bool Transient;
         /// <summary>With OpenHeadless: create the project when its file does not exist yet (rung init --from-plc).</summary>
         public bool CreateProject;
         /// <summary>With CreateProject: a CPU of this order number goes into the new project (rung init --new).</summary>
@@ -66,6 +68,9 @@ namespace Rung.Bridge.V20
                         break;
                     case "--open-headless":
                         a.OpenHeadless = true;
+                        break;
+                    case "--transient":
+                        a.Transient = true;
                         break;
                     case "--create-project":
                         a.CreateProject = true;

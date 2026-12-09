@@ -195,6 +195,16 @@ namespace Rung.Bridge.V20
                     try { File.Delete(file); } catch (IOException) { }
                     r = null;
                 }
+                if (r != null && PortalEnded(r))
+                {
+                    // TIA Portal ended (killed, crashed) under a keeper that has not noticed yet: it may still wait on the
+                    // dead process. It holds nothing: stop it and start afresh, instead of waiting the start budget for a
+                    // project that TIA Portal will never list again
+                    emit("keeper-stale", new { project, keeperPid = r.KeeperPid, tiaPid = r.TiaPid });
+                    StopKeeper(r);
+                    try { File.Delete(file); } catch (IOException) { }
+                    r = null;
+                }
                 var started = DateTime.UtcNow;
                 if (r == null)
                 {
@@ -215,7 +225,8 @@ namespace Rung.Bridge.V20
                         throw new RpcException(ErrorCodes.NoProject, "Could not open " + project + " in the background: " + r.Error
                             + " A project protected by user management asks for its user: open it in TIA Portal, rung then works with that TIA Portal.");
                     }
-                    if (r != null && !Alive(r.KeeperPid, r.KeeperStartTicks)) throw new RpcException(ErrorCodes.NoProject, "The background TIA Portal for " + project + " ended while opening it.");
+                    if (r != null && (!Alive(r.KeeperPid, r.KeeperStartTicks) || PortalEnded(r)))
+                        throw new RpcException(ErrorCodes.NoProject, "The background TIA Portal for " + project + " ended while opening it.");
                     Thread.Sleep(250);
                 }
                 throw new RpcException(ErrorCodes.NoProject, "TIA Portal did not open " + project + " within " + StartBudget.TotalMinutes + " minutes.");
@@ -302,6 +313,20 @@ namespace Rung.Bridge.V20
                 var rc = Convert.ToInt32(result["ReturnValue"]);
                 if (rc != 0) throw new InvalidOperationException("Win32_Process.Create returned " + rc);
             }
+        }
+
+        /// <summary>The keeper's TIA Portal has ended; a process rung cannot look at counts as running (never stop on a guess).</summary>
+        static bool PortalEnded(KeeperRecord r) => KeeperPolicy.LostItsPortal(r, Alive(r.TiaPid, r.TiaStartTicks) ? r.TiaStartTicks : (long?)null);
+
+        /// <summary>Stops a keeper whose TIA Portal ended: only the process the record names, started when it says.</summary>
+        static void StopKeeper(KeeperRecord r)
+        {
+            if (!Alive(r.KeeperPid, r.KeeperStartTicks)) return;
+            try
+            {
+                using (var p = Process.GetProcessById(r.KeeperPid)) { p.Kill(); p.WaitForExit(5000); }
+            }
+            catch (Exception) { }
         }
 
         /// <summary>Stops the TIA Portal a dead keeper left behind, and only that one.</summary>

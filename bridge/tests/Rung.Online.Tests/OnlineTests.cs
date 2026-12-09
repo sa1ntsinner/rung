@@ -76,6 +76,16 @@ public class OnlineTests
     }
 
     [Fact]
+    public async Task ConnectWithoutPinNeverBuildsADriver()
+    {
+        var built = 0;
+        await using var dispatcher = new OnlineDispatcher(_ => { built++; return new FakeDriver(); });
+        using var missing = JsonDocument.Parse(await dispatcher.HandleAsync("{\"id\":1,\"method\":\"online.connect\",\"params\":{\"device\":\"PLC_1\",\"address\":\"192.168.1.1\"}}"));
+        Assert.Equal("CERTIFICATE_UNTRUSTED", missing.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(0, built);
+    }
+
+    [Fact]
     public async Task ConnectRequiresPinAndDisconnectIsIdempotent()
     {
         var driver = new FakeDriver();
@@ -131,6 +141,48 @@ public class OnlineTests
         };
         var row = PlcValues.Read(tag);
         Assert.Equal(new object[] { "DTL#2026-10-07-00:00:00.123456789" }, row.Value);
+    }
+
+    // A download renamed DB.Ready to DB.Armed: the client's catalog (and the session's) still has the old program
+    // until it is invalidated, as the S7CommPlus client's own symbol cache does
+    [Fact]
+    public async Task AReadAfterADownloadFindsTheNewSymbolsWithoutARestart()
+    {
+        var driver = new DownloadingDriver();
+        await using var session = new OnlineSession(driver);
+        await session.ConnectAsync(Target(), default);
+        Assert.Equal(true, (await session.ReadAsync(new[] { "DB.Ready" }, default))[0].Value);
+        driver.Download(new() { ["DB.Armed"] = true });
+        session.SymbolRefreshAge = TimeSpan.Zero; // the catalog is older than that
+        var rows = await session.ReadAsync(new[] { "DB.Armed", "DB.Ready" }, default);
+        Assert.Equal(true, rows[0].Value);
+        Assert.Equal("SYMBOL_NOT_FOUND", rows[1].ErrorCode);
+        Assert.Equal(1, driver.Invalidations);
+        // a name that is not there does not refresh on every read
+        session.SymbolRefreshAge = TimeSpan.FromSeconds(10);
+        Assert.Equal("SYMBOL_NOT_FOUND", (await session.ReadAsync(new[] { "DB.Ready" }, default))[0].ErrorCode);
+        Assert.Equal(1, driver.Invalidations);
+    }
+
+    sealed class DownloadingDriver : IOnlineDriver
+    {
+        Dictionary<string, bool> plc = new() { ["DB.Ready"] = true };
+        Dictionary<string, bool> cached = new() { ["DB.Ready"] = true };
+        public int Invalidations;
+        public void Download(Dictionary<string, bool> program) => plc = program;
+        public Task ConnectAsync(CancellationToken token) => Task.CompletedTask;
+        public Task<OnlineIdentity> IdentityAsync(CancellationToken token) => Task.FromResult(new OnlineIdentity("Test CPU", "2.9", "serial", "P"));
+        public Task<OnlineSymbol[]> BrowseAsync(CancellationToken token) => Task.FromResult(cached.Keys.Select(k => new OnlineSymbol(k, 1, true, 0)).ToArray());
+        public Task<IReadOnlyDictionary<string, PlcTag>> ResolveAsync(string[] names, CancellationToken token) =>
+            Task.FromResult<IReadOnlyDictionary<string, PlcTag>>(names.Where(cached.ContainsKey).ToDictionary(n => n, n => (PlcTag)new PlcTagBool(n, null!, 1)));
+        public Task<S7CommPlusBatchResult<S7CommPlusTagReadResult>> ReadAsync(PlcTag[] selected, CancellationToken token) {
+            foreach (var tag in selected) { tag.Quality = PlcTagQC.TAG_QUALITY_GOOD; if (plc.TryGetValue(tag.Name, out var v)) ((PlcTagBool)tag).Value = v; }
+            // the PLC no longer has an old accessor's object
+            return Task.FromResult(new S7CommPlusBatchResult<S7CommPlusTagReadResult>(selected.Select(t => new S7CommPlusTagReadResult(t, plc.ContainsKey(t.Name) ? 0UL : 0x05UL)).ToArray()));
+        }
+        public Task InvalidateAsync(CancellationToken token) { Invalidations++; cached = new(plc); return Task.CompletedTask; }
+        public Task<OnlineCpuState> StateAsync(CancellationToken token) => Task.FromResult(new OnlineCpuState("Run"));
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     internal sealed class FakeDriver(int count = 42) : IOnlineDriver

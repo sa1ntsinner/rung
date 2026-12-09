@@ -59,10 +59,14 @@ namespace Rung.Bridge.Core.Model
         public string Form;
         public ExportFile[] Files;
         public string[] Warnings;
+        /// <summary>What a warning means for this object, in words (why it is kept as SimaticML XML).</summary>
+        public string[] Notes;
         public string Fingerprint;   // revision the bytes belong to
         public string BundleHash;
         /// <summary>An import's answer: what TIA Portal's compile of the imported object said (null when it did not compile it).</summary>
         public CompileMessage[] Compile;
+        public string[] StartValueWarnings;
+        public string[] StartValueChanges;
     }
 
     /// <summary>A project archive TIA Portal wrote (TIA Portal's Project → Retrieve opens it again).</summary>

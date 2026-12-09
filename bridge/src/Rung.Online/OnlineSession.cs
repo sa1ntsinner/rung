@@ -237,7 +237,13 @@ public sealed partial class OnlineSession(IOnlineDriver driver, WriterConfigurat
         target = request;
         if (writerConfiguration != null) operations = new(ResolveWriteContextAsync, (operation, ct) => (send ?? ((r, o, t) => OnlineWriter.SendAsync(r, o, writerConfiguration, t)))(request, operation, ct));
     }
-    public async Task<OnlineSymbol[]> BrowseAsync(CancellationToken token) => catalog ??= await driver.BrowseAsync(token);
+    public async Task<OnlineSymbol[]> BrowseAsync(CancellationToken token) {
+        if (catalog == null) { catalog = await driver.BrowseAsync(token); catalogAt = DateTime.UtcNow; }
+        return catalog;
+    }
+    DateTime catalogAt;
+    /// <summary>How old the symbol catalog must be before a missing symbol refreshes it.</summary>
+    public TimeSpan SymbolRefreshAge { get; set; } = TimeSpan.FromSeconds(10);
     public Task<OnlineCpuState> StateAsync(CancellationToken token) => CheckHealthAsync(true, token);
     async Task<OnlineCpuState> CheckHealthAsync(bool inspectCatalog, CancellationToken token) {
         await gate.WaitAsync(token);
@@ -273,7 +279,17 @@ public sealed partial class OnlineSession(IOnlineDriver driver, WriterConfigurat
         try {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (disconnected || terminal || recovering != 0) throw new RpcException(ErrorCodes.OnlineFailed, "Session is disconnected or recovering.");
-            return await ReadCoreAsync(names, token);
+            var rows = await ReadCoreAsync(names, token);
+            // A download changes the program under a session that only reads (no subscription, so the health check
+            // never compares catalogs): a symbol missing, or a read the PLC refuses, against a catalog taken a while ago
+            // refreshes the symbols once and reads again, instead of "Symbol not found" until the server restarts.
+            // ponytail: a name that is really missing re-browses at most every 10 s; a PLC change counter would avoid that.
+            if (DateTime.UtcNow - catalogAt >= SymbolRefreshAge && rows.Any(r => r.ErrorCode == ErrorCodes.SymbolNotFound || r.Error == "PLC rejected the read.")) {
+                accessors.Clear(); catalog = null;
+                await driver.InvalidateAsync(token);
+                rows = await ReadCoreAsync(names, token);
+            }
+            return rows;
         }
         finally { gate.Release(); }
     }

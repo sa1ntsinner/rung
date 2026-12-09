@@ -10,6 +10,8 @@
     <SelfContained Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</SelfContained>
     <PublishSingleFile Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</IncludeNativeLibrariesForSelfExtract>
+    <!-- Halves the executable (79 MB to 40 MB). Trimming is not an option: the wire protocol and the S7 driver serialize by reflection. -->
+    <EnableCompressionInSingleFile Condition="'$(RuntimeIdentifier)' == 'win-x64'">true</EnableCompressionInSingleFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Rung.Bridge.Core/Protocol/Protocol.cs" Link="Protocol/Protocol.cs" />

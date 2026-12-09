@@ -38,6 +38,7 @@ namespace Rung.Bridge.Core
         ExportResult Import(string address, string form, string path, string expectedTiaRevision, string operationId);
         /// <summary>Compiles the given objects (or the whole PLC when addresses is empty) and flattens the messages.</summary>
         IReadOnlyList<CompileMessage> Compile(string device, string[] addresses);
+        ScratchCompileResult CompileScratch(string device, IReadOnlyList<ScratchInput> inputs);
         /// <summary>Guarded delete; expectedTiaRevision must match the current revision.</summary>
         void Delete(string address, string expectedTiaRevision, string operationId);
         /// <summary>Cross references reported by TIA Portal for one object.</summary>
@@ -56,8 +57,8 @@ namespace Rung.Bridge.Core
         string Rename(string address, string newName, string expectedTiaRevision, string operationId);
         /// <summary>Compares the project's PLC software with the PLC (read-only); connects with the target when given.</summary>
         CompareOutcome Compare(string device, ConnectionTarget target, OnlineCredentialsInput credentials);
-        /// <summary>Modes, PG/PC interfaces and target interfaces TIA offers; scan also lists reachable devices.</summary>
-        ConnectionOptions Connections(string device, bool scan);
+        /// <summary>Modes, PG/PC interfaces and target interfaces TIA offers; scan also lists what the one interface it names reaches.</summary>
+        ConnectionOptions Connections(string device, ConnectionScan scan);
         /// <summary>Downloads to the PLC, answering TIA's questions with DownloadPolicy (docs/downloads.md).</summary>
         DownloadOutcome Download(DownloadRequest request);
         /// <summary>Reads the station of a PLC into the project as a new station (the PLC is only read), then saves.</summary>

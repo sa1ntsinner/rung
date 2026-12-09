@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -13,6 +14,19 @@ public class OpennessWhitelistTests
     public void UiAttachmentCanShowTheAccessPromptWithoutReadingRegistration()
     {
         OpennessWhitelist.Require("not-a-file.exe", "20.0", (key, name) => throw new Exception("UI must keep the TIA access prompt"), hasWindow: true);
+    }
+
+    [Fact]
+    public void HostedBridgeChecksTheProcessExecutable()
+    {
+        using (var process = Process.GetCurrentProcess())
+        {
+            var exe = process.MainModule.FileName;
+            OpennessWhitelist.RequireForCurrentProcess("20.0", (key, name) => {
+                Assert.EndsWith("\\" + Path.GetFileName(exe) + "\\Entry", key);
+                return Value(exe, name);
+            });
+        }
     }
 
     [Theory]

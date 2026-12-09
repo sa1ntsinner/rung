@@ -108,6 +108,18 @@ namespace Rung.Bridge.Core
         public List<PcInterfaceInfo> PcInterfaces = new List<PcInterfaceInfo>();
     }
 
+    /// <summary>
+    /// The one PG/PC interface to search for reachable devices, as the person named it. TIA Portal's search sends to
+    /// the network on that interface, so the bridge never searches one nobody named (TIA's Go online dialog doesn't either).
+    /// </summary>
+    public sealed class ConnectionScan
+    {
+        public string Name;
+        public int Number = 1;
+
+        public bool Names(string pcInterface, int number) => string.Equals(Name, pcInterface, StringComparison.OrdinalIgnoreCase) && Number == number;
+    }
+
     public sealed class PcInterfaceInfo
     {
         public string Name;
@@ -137,6 +149,7 @@ namespace Rung.Bridge.Core
         public string[] Allow = new string[0];
         public bool StartAfter = true;
         public ConnectionTarget Target;
+        public string Password;
     }
 
     /// <summary>One question TIA asked during the download and how rung answered it.</summary>
@@ -158,7 +171,7 @@ namespace Rung.Bridge.Core
         public string Mode = "PN/IE";
         public string PcInterface;       // null = the only PG/PC interface of the mode
         public int PcInterfaceNumber = 1;
-        // a read access password comes from RUNG_PLC_PASSWORD in the bridge's environment, as for downloads
+        public string Password;
         /// <summary>Trust the certificate the PLC shows for this upload (a new project knows none yet).</summary>
         public bool TrustCertificate;
     }

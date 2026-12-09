@@ -44,6 +44,16 @@ public sealed class FakeTiaSession : ITiaSession
     public DownloadRequest LastDownload;
     public string OnlineState = "Offline";
     public IReadOnlyList<CompileMessage> CompileHardware(string device) => new[] { new CompileMessage { Severity = "info", Description = "hardware ok" } };
+    public ScratchCompileResult CompileScratch(string device, IReadOnlyList<ScratchInput> inputs)
+    {
+        if (device != "PLC_1" || inputs.Count != 1 || inputs[0].Form != "scl" ||
+            File.ReadAllText(inputs[0].Path) != "FUNCTION_BLOCK Fx_Motor")
+            throw new InvalidOperationException("The scratch input did not reach the adapter");
+        return new ScratchCompileResult
+        {
+            StartValues = new[] { new StartValueChange { Address = inputs[0].Address, Member = "Filter.Lag", Before = "0.5", After = "25.0" } }
+        };
+    }
     public OnlineCredentialsInput LastCredentials;
     public ConnectionTarget LastOnlineTarget;
     public OnlineStatus Online(string device, string action, ConnectionTarget target, OnlineCredentialsInput credentials)
@@ -67,11 +77,16 @@ public sealed class FakeTiaSession : ITiaSession
             Items = { new CompareItem { Path = "Program blocks/Fx_Motor", Name = "Fx_Motor", State = "Different", Address = "plc:PLC_1/blocks/Fx_Motor" } },
         };
     }
-    public ConnectionOptions Connections(string device, bool scan) => new ConnectionOptions
+    public ConnectionScan LastScan;
+    public ConnectionOptions Connections(string device, ConnectionScan scan)
     {
-        Device = device,
-        Modes = { new ConnectionModeInfo { Name = "PN/IE", PcInterfaces = { new PcInterfaceInfo { Name = "PLCSIM", Number = 1, TargetInterfaces = new[] { "1 X1" }, Subnets = new string[0] } } } },
-    };
+        LastScan = scan;
+        return new ConnectionOptions
+        {
+            Device = device,
+            Modes = { new ConnectionModeInfo { Name = "PN/IE", PcInterfaces = { new PcInterfaceInfo { Name = "PLCSIM", Number = 1, TargetInterfaces = new[] { "1 X1" }, Subnets = new string[0] } } } },
+        };
+    }
     public UploadRequest LastUpload;
     public UploadOutcome UploadStation(UploadRequest request)
     {

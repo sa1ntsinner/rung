@@ -85,12 +85,16 @@ namespace Rung.Bridge.Core.Protocol
         public const string UnsupportedUnit = "UNSUPPORTED_UNIT";
         public const string Inconsistent = "INCONSISTENT";
         public const string SdFallback = "SD_FALLBACK";
+        public const string StartValuesXmlFallback = "START_VALUES_XML_FALLBACK";
+        public const string StartValuesUnchecked = "START_VALUES_UNCHECKED";
         /// <summary>A tag table stays SimaticML: the text form (.tags.st) would lose something it holds.</summary>
         public const string TagsXmlFallback = "TAGS_XML_FALLBACK";
         /// <summary>TIA asked for a know-how password during the import; rung cancelled the prompt.</summary>
         public const string PasswordPromptCancelled = "PASSWORD_PROMPT_CANCELLED";
         /// <summary>The import is in TIA but saving the project failed; a TIA crash before the next save would lose it.</summary>
         public const string SaveFailed = "SAVE_FAILED";
+        /// <summary>The import is in TIA but not saved: the person's TIA Portal had unsaved changes a save would have taken along.</summary>
+        public const string SaveHeld = "SAVE_HELD";
     }
 
     public sealed class RpcException : Exception

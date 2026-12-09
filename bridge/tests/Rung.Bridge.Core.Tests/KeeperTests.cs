@@ -59,6 +59,19 @@ public class KeeperTests
         Assert.False(KeeperPolicy.IsOrphan(null, keeperAlive: false, tiaStartTicks: 123, listedByOpenness: false));
     }
 
+    // TIA Portal killed under a keeper that is still alive: the next bridge starts afresh at once instead of waiting
+    // the start budget (5 minutes) for a project that TIA Portal will never list again
+    [Fact] public void AKeeperWhoseTiaPortalEndedHoldsNothing()
+    {
+        var r = new KeeperRecord { KeeperPid = 10, TiaPid = 20, TiaStartTicks = 123, State = KeeperRecord.Ready };
+        Assert.True(KeeperPolicy.LostItsPortal(r, tiaStartTicks: null)); // gone
+        Assert.True(KeeperPolicy.LostItsPortal(r, tiaStartTicks: 999)); // its pid now belongs to another process
+        Assert.False(KeeperPolicy.LostItsPortal(r, tiaStartTicks: 123));
+        // still starting TIA Portal: nothing to judge yet
+        Assert.False(KeeperPolicy.LostItsPortal(new KeeperRecord { KeeperPid = 10, State = KeeperRecord.Starting }, tiaStartTicks: null));
+        Assert.False(KeeperPolicy.LostItsPortal(null, tiaStartTicks: null));
+    }
+
     [Theory]
     [InlineData(true, false, false, false, WindowStep.Show)]           // a TIA Portal window has it: just show
     [InlineData(false, true, false, false, WindowStep.Move)]           // rung's keeper holds it: move it into a window

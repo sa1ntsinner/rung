@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
@@ -9,6 +10,14 @@ namespace Rung.Bridge.Core
 {
     public static class OpennessWhitelist
     {
+        public static void RequireForCurrentProcess(string version, Func<string, string, string> readValue, bool hasWindow = false)
+        {
+            if (hasWindow) return;
+            // Siemens registers the process executable, which can host the bridge assembly.
+            using (var process = Process.GetCurrentProcess())
+                Require(process.MainModule.FileName, version, readValue);
+        }
+
         // Headless TIA cannot show its Openness prompt, on startup or on attachment.
         public static void Require(string exe, string version, Func<string, string, string> readValue, bool hasWindow = false)
         {

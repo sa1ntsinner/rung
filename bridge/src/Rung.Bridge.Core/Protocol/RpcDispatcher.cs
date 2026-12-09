@@ -268,6 +268,11 @@ namespace Rung.Bridge.Core.Protocol
                     return Session.Identify(StrArray(p, "addresses"));
                 case "xref.get":
                     return Session.XRef(Str(p, "address"));
+                case "plc.compileScratch":
+                {
+                    var device = Str(p, "device");
+                    return InTempDir(dir => SessionCompileScratch(p, device, dir));
+                }
                 case "plc.compile":
                     return Bool(p, "hardware") ? Session.CompileHardware(Str(p, "device")) : Session.Compile(Str(p, "device"), StrArray(p, "addresses"));
                 case "plc.online":
@@ -275,7 +280,8 @@ namespace Rung.Bridge.Core.Protocol
                 case "plc.compare":
                     return Session.Compare(Str(p, "device"), Obj<ConnectionTarget>(p, "target"), Obj<OnlineCredentialsInput>(p, "credentials"));
                 case "plc.connections":
-                    return Session.Connections(Str(p, "device"), Bool(p, "scan"));
+                    // an older client's "scan": true named no interface: nothing is searched
+                    return Session.Connections(Str(p, "device"), p.TryGetProperty("scan", out var scan) && scan.ValueKind == JsonValueKind.Object ? Obj<ConnectionScan>(p, "scan") : null);
                 case "plc.download":
                 {
                     var req = Obj<DownloadRequest>(p, "request") ?? throw new RpcException(ErrorCodes.BadRequest, "Missing request");
@@ -349,6 +355,30 @@ namespace Rung.Bridge.Core.Protocol
         }
 
         static readonly System.Text.RegularExpressions.Regex SentName = new System.Text.RegularExpressions.Regex(@"^[A-Za-z0-9_.%~ -]{1,200}$");
+
+        ScratchCompileResult SessionCompileScratch(JsonElement p, string device, string dir)
+        {
+            if (!p.TryGetProperty("inputs", out var inputs) || inputs.ValueKind != JsonValueKind.Array)
+                throw new RpcException(ErrorCodes.BadRequest, "Scratch inputs must be an array");
+            var staged = new List<ScratchInput>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var input in inputs.EnumerateArray())
+            {
+                var address = Str(input, "address");
+                var form = Str(input, "form");
+                var primary = Str(input, "primary");
+                var parts = AddressFormat.Parse(address);
+                if (parts.Device != device || !(parts.Kind is "block" or "type") || !StartValues.IsProgramForm(form) ||
+                    primary != "obj." + form || !seen.Add(address) ||
+                    !input.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array ||
+                    files.EnumerateArray().Any(f => !Str(f, "name").StartsWith("obj.", StringComparison.Ordinal)))
+                    throw new RpcException(ErrorCodes.BadRequest, "Invalid or duplicate scratch input: " + address);
+                var batch = System.IO.Path.Combine(dir, staged.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                System.IO.Directory.CreateDirectory(batch);
+                staged.Add(new ScratchInput { Address = address, Form = form, Path = WriteSent(batch, files, primary) });
+            }
+            return Session.CompileScratch(device, staged);
+        }
 
         /// <summary>Writes the sent bundle ([{name, content}]) into dir; returns the path of the primary file.</summary>
         static string WriteSent(string dir, JsonElement files, string primary)

@@ -151,6 +151,13 @@ namespace Rung.Bridge.Core
             && r.KeeperStartTicks > 0 && r.TiaStartTicks > 0
             && keeperStartTicks == r.KeeperStartTicks && tiaStartTicks == r.TiaStartTicks;
 
+        /// <summary>
+        /// The keeper recorded its TIA Portal, and that process has ended (or its pid now belongs to another process):
+        /// it holds nothing, whatever its own process still does.
+        /// </summary>
+        public static bool LostItsPortal(KeeperRecord r, long? tiaStartTicks) =>
+            r != null && r.TiaPid > 0 && r.TiaStartTicks > 0 && tiaStartTicks != r.TiaStartTicks;
+
         public static TimeSpan IdleLimit =>
             int.TryParse(Environment.GetEnvironmentVariable("RUNG_KEEPER_IDLE_S"), out var s) && s > 0 ? TimeSpan.FromSeconds(s) : TimeSpan.FromMinutes(10);
 

@@ -475,6 +475,11 @@ public class PlcActionRouteTests
     {
         var c = Call("{\"id\":1,\"method\":\"plc.connections\",\"params\":{\"device\":\"PLC_1\",\"scan\":true}}").GetProperty("result");
         Assert.Equal("PN/IE", c.GetProperty("modes")[0].GetProperty("name").GetString());
+        // TIA Portal's search sends to the network: only the interface the person named is searched, never all of them
+        Assert.Null(_s.LastScan);
+        Call("{\"id\":4,\"method\":\"plc.connections\",\"params\":{\"device\":\"PLC_1\",\"scan\":{\"name\":\"PLCSIM\",\"number\":1}}}");
+        Assert.True(_s.LastScan.Names("plcsim", 1));
+        Assert.False(_s.LastScan.Names("Wintun Userspace Tunnel", 1));
         Assert.Equal("UNSUPPORTED_CAPABILITY", Call("{\"id\":2,\"method\":\"objects.show\",\"params\":{\"address\":\"plc:PLC_1/blocks/X\"}}").GetProperty("error").GetProperty("code").GetString());
         Assert.False(_s.LastShowSave);
         Call("{\"id\":3,\"method\":\"objects.show\",\"params\":{\"address\":\"plc:PLC_1/blocks/X\",\"save\":true}}");

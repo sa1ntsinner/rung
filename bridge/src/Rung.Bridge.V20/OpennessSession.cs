@@ -102,7 +102,7 @@ namespace Rung.Bridge.V20
 
         void Gone(int pid)
         {
-            if (_tiaPid != pid) return; // the keeper's TIA Portal ending after "Open in TIA Portal" moved the project
+            if (_disposed || _tiaPid != pid) return; // normal close, or a keeper we moved away from
             _disposed = true;
             Console.Error.WriteLine("rung bridge: TIA Portal (pid " + pid + ") ended; the bridge ends too");
             Environment.Exit(75);
@@ -171,6 +171,7 @@ namespace Rung.Bridge.V20
                 catch (RpcException e) when (args.OpenHeadless && args.ProjectPath != null && (e.Code == ErrorCodes.TiaNotRunning || e.Code == ErrorCodes.NoProject))
                 {
                     ValidateHeadless(args);
+                    if (args.Transient) return OpenHeadless(args, emit);
                     try { Keeper.Ensure(args, emit); }
                     catch (Exception k) when (!(k is RpcException))
                     {
@@ -188,7 +189,7 @@ namespace Rung.Bridge.V20
                 if (kept?.Scratch == true && kept.ReadOnly && Keeper.Holds(path, proc.Id)) ReadOnlyPolicy.AllowScratchUpload();
                 if (ReadOnlyPolicy.Locked && proc.Mode == TiaPortalMode.WithoutUserInterface && !Keeper.Holds(path, proc.Id))
                     throw new RpcException(ErrorCodes.PlcReadOnly, "PLC_READ_ONLY: cannot reuse a headless TIA Portal without a verified read-only keeper.");
-                OpennessWhitelist.Require(System.Reflection.Assembly.GetExecutingAssembly().Location, TiaVersion.Name.Substring(1) + ".0",
+                OpennessWhitelist.RequireForCurrentProcess(TiaVersion.Name.Substring(1) + ".0",
                     (key, value) => Microsoft.Win32.Registry.GetValue(key, value, null) as string, proc.Mode == TiaPortalMode.WithUserInterface);
                 var portal = proc.Attach();
                 var project = portal.Projects.FirstOrDefault(p => args.ProjectPath == null || string.Equals(p.Path.FullName, Path.GetFullPath(args.ProjectPath), StringComparison.OrdinalIgnoreCase));
@@ -212,7 +213,7 @@ namespace Rung.Bridge.V20
 
         void Alive()
         {
-            if (_disposed) throw new RpcException(ErrorCodes.PortalDisposed, "TIA Portal was closed.");
+            if (_disposed || _project == null) throw new RpcException(ErrorCodes.PortalDisposed, "TIA Portal project was closed.");
         }
 
         // ---------------------------------------------------------------- inventory
@@ -345,7 +346,7 @@ namespace Rung.Bridge.V20
 
         void Revise(ObjectEntry entry, IEngineeringServiceProvider obj, string dates)
         {
-            var r = _revisions.Get(entry.Address, dates + "|" + entry.IsConsistent, DateTime.UtcNow,
+            var r = _revisions.Get(entry.Address, dates + "|" + entry.IsConsistent + "|start-values", DateTime.UtcNow,
                 () => (Fingerprint(obj, entry.IsConsistent, () => dates), CachedLibraryType(entry.Address, obj, dates)));
             entry.Fingerprint = r.Fingerprint;
             entry.LibraryType = r.LibraryType;
@@ -387,16 +388,19 @@ namespace Rung.Bridge.V20
 
         static string Fingerprint(IEngineeringServiceProvider obj, bool? consistent, Func<string> fallback)
         {
-            if (consistent == false) return fallback();
+            // Old mirror revisions must be re-exported once for nested start values. Dates also catch value-only edits
+            // on blocks whose Openness fingerprints cover only the layout and code.
+            var revision = fallback() + "|start-values";
+            if (consistent == false) return revision;
             try
             {
                 // V20 returns null entries in the list for some objects (seen live): skip them
                 var fps = obj.GetService<FingerprintProvider>()?.GetFingerprints()?.Where(f => f != null).ToList();
                 if (fps != null && fps.Count > 0)
-                    return "fp:" + string.Join("|", fps.OrderBy(f => f.Id.ToString(), StringComparer.Ordinal).Select(f => f.Id + "=" + f.Value));
+                    return "fp:" + string.Join("|", fps.OrderBy(f => f.Id.ToString(), StringComparer.Ordinal).Select(f => f.Id + "=" + f.Value)) + "|" + revision;
             }
             catch (EngineeringException) { }
-            return fallback();
+            return revision;
         }
 
         void LibraryInstances(SoftwareRoot root, PlcBlockGroup group, List<string> path, Dictionary<string, List<string>> into)
@@ -774,8 +778,10 @@ namespace Rung.Bridge.V20
             Alive();
             var r = Resolve(address);
             var leftOnline = false;
-            if (form == "auto") form = FormPolicy.Choose(r.Entry, Caps);
+            var auto = form == "auto";
+            if (auto) form = FormPolicy.Choose(r.Entry, Caps);
             Directory.CreateDirectory(targetDir);
+            var notes = new List<string>();
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 string before, actualForm;
@@ -787,7 +793,8 @@ namespace Rung.Bridge.V20
                     before = fromContent ? null : Revision(r);
                     foreach (var f in Directory.GetFiles(targetDir, Stem + ".*")) File.Delete(f);
                     if (r.Entry.IsConsistent == false) warnings.Add(WarningCodes.Inconsistent);
-                    actualForm = ExportInto(r, form, targetDir, warnings);
+                    notes.Clear();
+                    actualForm = auto ? ExportKeepingStartValues(r, form, targetDir, warnings, notes) : ExportInto(r, form, targetDir, warnings);
                     if (fromContent) before = "xh:" + Bundle.Sha256(File.ReadAllBytes(Path.Combine(targetDir, Stem + "." + actualForm))).Substring(0, 16);
                     else if (Revision(r) != before) continue; // changed while exporting; bytes may be torn
                 }
@@ -798,7 +805,7 @@ namespace Rung.Bridge.V20
                     r = Resolve(address);
                     continue;
                 }
-                catch (EngineeringException e) when (!leftOnline && e.Message.IndexOf("online", StringComparison.OrdinalIgnoreCase) >= 0)
+                catch (EngineeringException e) when (!leftOnline && OnlineModeRefusal(e))
                 {
                     // Openness exports nothing in online mode ("This function is not supported in online mode").
                     // A pull exports object after object, so rung leaves online mode and stays offline; compare and
@@ -810,10 +817,12 @@ namespace Rung.Bridge.V20
                 var files = Directory.GetFiles(targetDir, Stem + ".*").OrderBy(f => f, StringComparer.Ordinal)
                     .Select(f => TextNormalizer.NormalizeFile(f, Path.GetFileName(f) == Stem + "." + actualForm ? "primary" : "companion" + Path.GetFileName(f).Substring(Stem.Length)))
                     .ToArray();
-                return new ExportResult { Address = address, Form = actualForm, Files = files, Warnings = warnings.ToArray(), Fingerprint = before, BundleHash = Bundle.Hash(files) };
+                return new ExportResult { Address = address, Form = actualForm, Files = files, Warnings = warnings.ToArray(), Notes = notes.Count > 0 ? notes.ToArray() : null, Fingerprint = before, BundleHash = Bundle.Hash(files) };
             }
             throw new RpcException(ErrorCodes.StaleSnapshot, address + " kept changing during export");
         }
+
+        static bool OnlineModeRefusal(EngineeringException e) => e.Message.IndexOf("online", StringComparison.OrdinalIgnoreCase) >= 0;
 
         string ExportInto(ObjectRef r, string form, string dir, List<string> warnings)
         {
@@ -887,7 +896,8 @@ namespace Rung.Bridge.V20
                         throw new RpcException(ErrorCodes.BadRequest, "Unknown form " + form);
                 }
             }
-            catch (EngineeringException e)
+            // online mode: Export leaves it and tries again (wrapped here, an edit of an inconsistent block was held back)
+            catch (EngineeringException e) when (!OnlineModeRefusal(e))
             {
                 // TIA Portal exports no block it has not compiled since its last change
                 throw new RpcException(ErrorCodes.ExportFailed, e.Message + (r.Entry.IsConsistent == false ? " Compile it (rung compile), then rung pull brings it in." : ""));
@@ -953,6 +963,10 @@ namespace Rung.Bridge.V20
             // live: a watch table left empty after its entries were refused). A copy is kept to put back, taken
             // under exclusive access after the revision check, so it is exactly what the import replaces.
             string backup = null;
+            IReadOnlyDictionary<string, StartValues.Entry> expectedStarts = null;
+            var startValueMessages = new List<string>();
+            // the person's own TIA Portal with changes they have not saved: a save now would save those too
+            var unsavedBefore = _args.SaveAfterImport && !Keeper.Holds(_project.Path.FullName, _tiaPid) && _project.IsModified;
             var attempted = false;
             _inImport = true;
             var guard = new PasswordPromptGuard(_tiaPid);
@@ -962,6 +976,8 @@ namespace Rung.Bridge.V20
                 {
                     if (!isNew && Revision(r) != expectedTiaRevision) throw new RpcException(ErrorCodes.StaleRevision, address + " changed in TIA Portal since it was exported");
                     if (!isNew && (r.Obj is PlcTagTable || r.Obj is PlcWatchTable)) backup = BackupTable(r, operationId);
+                    if (StartValues.IsProgramForm(form) && (r.Entry.Kind == "block" || r.Entry.Kind == "type"))
+                        expectedStarts = CheckStartValueImport(r, form, path, operationId, isNew, startValueMessages);
                     try
                     {
                         using (var tx = access.Transaction(_project, "rung import " + operationId))
@@ -969,12 +985,7 @@ namespace Rung.Bridge.V20
                             if (isNew) r.ParentGroup = EnsureGroup(r);
                             attempted = true;
                             imported = ImportForm(r, form, path, operationId);
-                            var parts = AddressFormat.Parse(address);
-                            var want = Identity(parts.Name, parts.Namespace);
-                            if (imported.Count == 0)
-                                throw new RpcException(ErrorCodes.ImportFailed, "The file declares no block or type (empty, or only comments); it must declare \"" + want + "\". Nothing was changed");
-                            if (imported.Count != 1 || imported[0] != want)
-                                throw new RpcException(ErrorCodes.ImportFailed, "The file declares " + string.Join(", ", imported.Select(n => "\"" + n + "\"")) + " but its name says \"" + want + "\"; a file holds exactly that one object. Nothing was changed");
+                            CheckImported(address, imported);
                             tx.CommitOnDispose();
                         }
                         // committed: a rung stopped from here on learns it on its next pass. Written before anything
@@ -1031,6 +1042,28 @@ namespace Rung.Bridge.V20
             Refresh(address);
             var outDir = WorkDir(operationId, "out");
             var result = Export(address, "auto", outDir);
+            if (expectedStarts != null)
+            {
+                var inspected = Path.Combine(outDir, "start-values-check.xml");
+                try
+                {
+                    var actual = ExportStartValues(Resolve(address), inspected);
+                    var changed = new List<string>();
+                    foreach (var change in StartValues.Diff(address, expectedStarts, actual, nestedOnly: true))
+                    {
+                        if (form == "xml" || change.After == null)
+                            startValueMessages.Add((form == "xml" ? "TIA changed a nested start value during import or compile — " : "TIA reset a nested start value during import or compile — ") + StartValueMessage(change));
+                        else
+                            changed.Add(StartValueMessage(change));
+                    }
+                    if (changed.Count > 0) result.StartValueChanges = changed.ToArray();
+                }
+                catch (Exception e) when (StartValueReadFailed(e))
+                {
+                    startValueMessages.Add("Nested start values could not be verified after import: " + TiaText.Clean(e.Message));
+                }
+                finally { File.Delete(inspected); }
+            }
             // the compile above is the one the client needs for this object: its messages come with the answer, so
             // a block whose interface stayed the same is not compiled a second time
             if (compiled != null)
@@ -1039,9 +1072,11 @@ namespace Rung.Bridge.V20
                 FlattenImported(compiled.Messages, address, messages);
                 result.Compile = messages.ToArray();
             }
+            if (startValueMessages.Count > 0) result.StartValueWarnings = startValueMessages.ToArray();
             timing.Lap("export");
             if (cancelled > 0) result.Warnings = result.Warnings.Concat(new[] { WarningCodes.PasswordPromptCancelled }).ToArray();
-            if (_args.SaveAfterImport)
+            if (unsavedBefore) result.Warnings = result.Warnings.Concat(new[] { WarningCodes.SaveHeld }).ToArray();
+            else if (_args.SaveAfterImport)
             {
                 try { _project.Save(); }
                 catch (EngineeringException) { result.Warnings = result.Warnings.Concat(new[] { WarningCodes.SaveFailed }).ToArray(); }
@@ -1742,7 +1777,17 @@ namespace Rung.Bridge.V20
             catch (UnauthorizedAccessException) { }
         }
 
-        IList<string> ImportForm(ObjectRef r, string form, string path, string operationId)
+        static void CheckImported(string address, IList<string> imported)
+        {
+            var parts = AddressFormat.Parse(address);
+            var want = Identity(parts.Name, parts.Namespace);
+            if (imported.Count == 0)
+                throw new RpcException(ErrorCodes.ImportFailed, "The file declares no block or type (empty, or only comments); it must declare \"" + want + "\". Nothing was changed");
+            if (imported.Count != 1 || imported[0] != want)
+                throw new RpcException(ErrorCodes.ImportFailed, "The file declares " + string.Join(", ", imported.Select(n => "\"" + n + "\"")) + " but its name says \"" + want + "\"; a file holds exactly that one object. Nothing was changed");
+        }
+
+        IList<string> ImportForm(ObjectRef r, string form, string path, string operationId, string sourceDir = null)
         {
             switch (form)
             {
@@ -1751,7 +1796,7 @@ namespace Rung.Bridge.V20
                 case "db":
                 case "udt":
                 {
-                    var tmp = Path.Combine(WorkDir(operationId, "src"), Stem + "." + form);
+                    var tmp = Path.Combine(sourceDir ?? WorkDir(operationId, "src"), Stem + "." + form);
                     Directory.CreateDirectory(Path.GetDirectoryName(tmp));
                     File.WriteAllBytes(tmp, TextNormalizer.ForSourceImport(File.ReadAllBytes(path)));
                     var source = (r.Root?.Sources ?? r.Plc.ExternalSourceGroup).ExternalSources.CreateFromFile("rung_" + operationId.Replace("-", ""), tmp);
@@ -1825,7 +1870,7 @@ namespace Rung.Bridge.V20
                 throw new RpcException(ErrorCodes.BadRequest, "A new project goes in a folder of its own name, like " + Path.Combine(file.DirectoryName ?? "", name, name + file.Extension));
             if (create && file.Directory.Exists && file.Directory.EnumerateFileSystemInfos().Any())
                 throw new RpcException(ErrorCodes.BadRequest, file.Directory.FullName + " is not empty; a new project needs a new folder");
-            OpennessWhitelist.Require(System.Reflection.Assembly.GetExecutingAssembly().Location, TiaVersion.Name.Substring(1) + ".0",
+            OpennessWhitelist.RequireForCurrentProcess(TiaVersion.Name.Substring(1) + ".0",
                 (key, value) => Microsoft.Win32.Registry.GetValue(key, value, null) as string);
         }
 
@@ -1861,7 +1906,7 @@ namespace Rung.Bridge.V20
             if (_ownsPortal)
             {
                 try { if (_args.SaveAfterImport && !ReadOnlyPolicy.Locked) _project.Save(); } catch (Exception) { }
-                try { _project.Close(); } catch (Exception) { }
+                try { _project?.Close(); } catch (Exception) { }
             }
             else if (_args.SaveAfterImport && !ReadOnlyPolicy.Locked)
             {
