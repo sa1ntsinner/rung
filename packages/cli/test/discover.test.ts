@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,19 +9,22 @@ import { runTestFile, toMs } from "@rung/sim";
 import { main } from "../src/main.js";
 import { discoverWorkspace, parseDiscoveryConfig, discoveryForFile } from "../src/discover.js";
 
-const dirs: string[] = [];
 const source = (body: string) => `FUNCTION_BLOCK "Motor"\nVAR_INPUT\n Start : Bool;\nEND_VAR\nVAR_OUTPUT\n Running : Bool;\nEND_VAR\nBEGIN\n${body}\nEND_FUNCTION_BLOCK`;
 function fixture(body = "#Running := #Start;") {
-  const dir = mkdtempSync(join(tmpdir(), "rung-discover-")); dirs.push(dir);
+  const dir = mkdtempSync(join(tmpdir(), "rung-discover-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "blocks"));
   writeFileSync(join(dir, "rung.toml"), 'format = 1\n[project]\npath = "unused.ap20"\ntiaVersion = "V20"\n');
   const file = join(dir, "blocks/Motor.scl"); writeFileSync(file, source("#Running := #Start OR #Running;"));
-  const git = (...args: string[]) => { const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd: dir, encoding: "utf8" }); if (r.status) throw new Error(r.stderr); };
+  const git = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { encoding: "utf8", windowsHide: true });
+    if (r.error) throw r.error;
+    if (r.status !== 0) throw new Error(`git ${args[0]} exited with ${r.status ?? r.signal}: ${r.stderr.trim()}`);
+  };
   git("init", "-q"); git("add", "."); git("commit", "-qm", "reference"); writeFileSync(file, source(body));
   return dir;
 }
 const config = () => parseDiscoveryConfig("block: Motor\ninputs: { Start: [false, true] }\noutputs: [Running]\nsearch: { maxCycles: 8, maxEvents: 4, maxRuns: 100, holds: [1, 2, 4], timeoutMs: 5000 }\n");
-afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
 describe("discover on real source revisions", () => {
   it("finds an unwritten latch scenario and exports a test passing on the reference, failing now", async () => {

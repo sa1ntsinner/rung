@@ -20,10 +20,18 @@ async function sclFiles(path: string): Promise<string[]> {
 }
 
 export async function cmdFormat(path: string, check: boolean, io: Io): Promise<number> {
-  const files = await sclFiles(path).catch(() => undefined);
+  // only a missing path is "no file"; a folder rung may not read is reported as that (main.ts)
+  const files = await sclFiles(path).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === "ENOENT") return undefined;
+    throw e;
+  });
   if (!files) {
     io.stderr(`rung: no file or folder at ${path}\n`);
     return 1;
+  }
+  if (!files.length) {
+    io.stdout(`no SCL files in ${path}\n`);
+    return 0;
   }
   let changed = 0;
   let skipped = 0;

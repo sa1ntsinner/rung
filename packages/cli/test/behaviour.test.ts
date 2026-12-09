@@ -8,7 +8,25 @@ import { fileURLToPath } from "node:url";
 import { main } from "../src/main.js";
 
 const conveyor = fileURLToPath(new URL("../../../examples/conveyor", import.meta.url));
-const git = (cwd: string, ...args: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { cwd, encoding: "utf8" });
+
+it("preserves NaN and both infinity signs in test observations for live comparison", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rung-nonfinite-"));
+  cpSync(fileURLToPath(new URL("../../../tests/simdiff", import.meta.url)), dir, { recursive: true });
+  const path = join(dir, "tests", "ereal.test.yaml");
+  writeFileSync(path, readFileSync(path, "utf8").replace("lr: -1.0e-320", "lr: -3.4e39"));
+  const out: string[] = [];
+  const errors: string[] = [];
+  const io = { cwd: dir, stdout: (s: string) => out.push(s), stderr: (s: string) => errors.push(s), env: {} };
+  expect(await main(["test", "--filter", "ereal.test.yaml", "--json", "--observe"], io), errors.join("")).toBe(0);
+  const [halves, special] = JSON.parse(out.join("")).files[0].cases;
+  expect([halves.observed[4].values.lrToR, special.observed[2].values.lrToR, special.observed[0].values.rDiv])
+    .toEqual(["Infinity", "-Infinity", "NaN"]);
+});
+const git = (cwd: string, ...args: string[]) => {
+  const r = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", ...args], { encoding: "utf8", windowsHide: true });
+  if (r.error) throw r.error;
+  expect(r.status, `git ${args[0]}: ${r.stderr}`).toBe(0);
+};
 
 describe("rung test --against", () => {
   it("runs today's scenarios on the code then and now, and names the first value that differs", async () => {
@@ -16,7 +34,7 @@ describe("rung test --against", () => {
     cpSync(conveyor, dir, { recursive: true });
     git(dir, "init", "-q");
     git(dir, "add", ".");
-    expect(git(dir, "commit", "-q", "-m", "base").status).toBe(0);
+    git(dir, "commit", "-q", "-m", "base");
     const scl = join(dir, "blocks", "FB_Conveyor.scl");
     writeFileSync(scl, readFileSync(scl, "utf8").replace("OR #Fault OR", "OR"));
     const out: string[] = [];

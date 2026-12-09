@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Entry for the bundled CLI (CommonJS, no top-level await) used by rung.cjs and the rung.exe single executable.
+import "./nodeGuard.js";
 import { main } from "./main.js";
 import { quietBrokenPipe } from "./output.js";
 

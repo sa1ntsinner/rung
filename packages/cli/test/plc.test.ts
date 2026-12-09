@@ -156,7 +156,7 @@ describe("rung compare", () => {
   });
 
   it("--json prints JSON only, also when it first finds the PLC and saves the connection", async () => {
-    const t = setup();
+    const t = setup(["1"]);
     await t.run(["init"]);
     t.out.length = 0;
     expect(await t.run(["compare", "--json"])).toBe(2);
@@ -218,15 +218,15 @@ describe("PLC commands", () => {
   });
 
   it("download never picks the PLC by itself: it asks, even when one device answers at the project address", async () => {
-    const t = setup([""]);
+    const t = setup(["1", ""]);
     await t.run(["init"]);
     expect(await t.run(["download", "--yes"])).toBe(1);
     expect(t.out.join("")).toMatch(/Which PLC should PLC_1 be downloaded to\? Check name and address; rung never picks one by itself\./);
-    expect(t.questions[0]).toMatch(/^Number \(1-1\): $/);
+    expect(t.questions[1]).toMatch(/^Number \(1-1\): $/);
     expect(t.db().downloads).toBeUndefined();
     expect(readFileSync(t.toml, "utf8")).not.toContain("[plc.PLC_1]");
 
-    const chosen = setup(["1"]);
+    const chosen = setup(["1", "1"]);
     await chosen.run(["init"]);
     expect(await chosen.run(["download", "--yes", "--allow", "stop-cpu"])).toBe(0);
     expect(chosen.db().downloads).toHaveLength(1);
@@ -244,6 +244,69 @@ describe("PLC commands", () => {
     const code = await main(["download", "--yes"], { cwd: t.dir, stdout: () => {}, stderr: (s) => err.push(s), env: { RUNG_BRIDGE: process.execPath, RUNG_BRIDGE_ARGS: JSON.stringify([fakeScript]), FAKE_OBJECTS: t.objects } });
     expect(code).toBe(1);
     expect(err.join("")).toMatch(/NO_TARGET: rung never picks a PLC to download to by itself/);
+  });
+
+  it("the confirmation lists every object the download loads or removes, Main included, as TIA Portal's compare gives them", async () => {
+    const t = setup(["PLC_1"]);
+    await t.run(["init"]);
+    await t.run(["pull"]);
+    appendFileSync(t.toml, TARGET);
+    t.patch({ compare: [
+      { path: "Program blocks/Fx_Motor [FB1]", name: "Fx_Motor", state: "Different", detail: "Objects are different. ", address: "plc:PLC_1/blocks/Fx_Motor" },
+      { path: "Program blocks/Main [OB1]", name: "Main", state: "Different", detail: null, address: "plc:PLC_1/blocks/Main" },
+      { path: "Program blocks/Old_Fc [FC9]", name: "Old_Fc", state: "OnlyOnPlc", detail: null },
+    ] });
+    let shown = "";
+    const io = { cwd: t.dir, stdout: (s: string) => t.out.push(s), stderr: (s: string) => t.err.push(s), env: t.env, prompt: async (q: string) => { shown = t.out.join(""); t.questions.push(q); return "PLC_1"; } };
+    expect(await main(["download", "--allow", "stop-cpu"], io)).toBe(0);
+    expect(shown).toMatch(/Loads into PLC_1 \(what differs from the PLC now, by TIA Portal's compare\):\n  differs\s+plc\/PLC_1\/blocks\/Fx_Motor\.scl\n  differs\s+Program blocks\/Main \[OB1\]\n  removed from the PLC\s+Program blocks\/Old_Fc \[FC9\]\n/);
+    expect(t.db().downloads).toHaveLength(1);
+    // nothing differs: nothing to download, and nothing is
+    t.patch({ compare: [] });
+    t.out.length = 0;
+    expect(await main(["download", "--yes"], io)).toBe(0);
+    expect(t.out.join("")).toMatch(/PLC_1 already runs what the project has: nothing was downloaded/);
+    expect(t.db().downloads).toHaveLength(1);
+    // no compare, no list: nothing goes, unless the hardware goes too (a new PLC has nothing to compare with)
+    t.patch({ compareError: "The PLC has no configuration" });
+    expect(await main(["download", "--yes"], io)).toBe(1);
+    expect(t.err.join("")).toMatch(/cannot list what would be loaded into PLC_1 \(ONLINE_FAILED: The PLC has no configuration\); nothing was downloaded/);
+    expect(t.db().downloads).toHaveLength(1);
+    t.out.length = 0;
+    expect(await main(["download", "--yes", "--hw", "--allow", "stop-cpu"], io)).toBe(0);
+    expect(t.out.join("")).toMatch(/Loads into PLC_1: the hardware configuration and the whole program \(TIA Portal could not compare: The PLC has no configuration\)/);
+    expect(t.db().downloads).toHaveLength(2);
+  });
+
+  it("after the download it names what TIA Portal loaded beyond the list (measured: the default tag table, unchanged)", async () => {
+    const t = setup();
+    await t.run(["init"]);
+    appendFileSync(t.toml, TARGET);
+    t.patch({
+      compare: [{ path: "Program blocks/Main [OB1]", name: "Main [OB1]", state: "Different", detail: null }],
+      downloadOutcome: { state: "Success", decisions: [], messages: ["Success: PLC_1", "Success: 'Main' was loaded successfully.", "Success: 'Default tag table' was loaded successfully."] },
+    });
+    expect(await t.run(["download", "--yes"])).toBe(0);
+    expect(t.out.join("")).toMatch(/TIA Portal also loaded Default tag table, which the compare before found unchanged\./);
+    expect(t.out.join("")).not.toMatch(/also loaded Main/);
+    // --all-blocks announced every other block before the download: no note repeats them
+    t.out.length = 0;
+    expect(await t.run(["download", "--yes", "--all-blocks"])).toBe(0);
+    expect(t.out.join("")).toMatch(/and every other block of the program/);
+    expect(t.out.join("")).not.toMatch(/also loaded/);
+  });
+
+  it("download --plan --json gives editors the same list for their own confirmation, and downloads nothing", async () => {
+    const t = setup();
+    await t.run(["init"]);
+    await t.run(["pull"]);
+    appendFileSync(t.toml, TARGET);
+    t.patch({ compare: [{ path: "Program blocks/Main [OB1]", name: "Main", state: "Different", detail: null, address: "plc:PLC_1/blocks/Main" }, { path: "Program blocks/Fx_Motor [FB1]", name: "Fx_Motor", state: "OnlyInProject", detail: null, address: "plc:PLC_1/blocks/Fx_Motor" }] });
+    t.out.length = 0;
+    expect(await t.run(["download", "--plan", "--json"])).toBe(0);
+    expect(JSON.parse(t.out.join(""))).toEqual({ device: "PLC_1", hardware: false, software: true, onlyChanges: true, loads: [{ state: "Different", label: "differs", path: "Program blocks/Main [OB1]" }, { state: "OnlyInProject", label: "only in project", path: "plc/PLC_1/blocks/Fx_Motor.scl" }], compared: true, identical: 7 });
+    expect(t.db().downloads).toBeUndefined();
+    expect(t.questions).toEqual([]);
   });
 
   it("download asks for the PLC name and does nothing on a wrong answer", async () => {
@@ -345,14 +408,47 @@ describe("PLC commands", () => {
   it("interfaces prints the options and a ready rung.toml snippet", async () => {
     const t = setup();
     await t.run(["init"]);
-    expect(await t.run(["interfaces", "--scan"])).toBe(0);
+    expect(await t.run(["interfaces", "--scan", "--use", "Ethernet"])).toBe(0);
     const out = t.out.join("");
     expect(out).toContain('pc_interface "Ethernet" (number 1)');
     expect(out).toContain("reachable: plc_1 192.168.0.1");
   });
 
-  it("going online without any setup finds the PLC by its project address and remembers it", async () => {
+  it("interfaces --scan searches only the PG/PC interface named with --use; the others are listed, nothing is sent to them", async () => {
     const t = setup();
+    await t.run(["init"]);
+    t.patch({ reach: [{ pc: "Ethernet", address: "192.168.0.1" }, { pc: "Wi-Fi", address: "10.0.0.7" }] });
+    expect(await t.run(["interfaces", "--scan"])).toBe(1);
+    expect(t.err.join("")).toMatch(/--scan searches only the PG\/PC interface you name: rung interfaces --scan --use "Ethernet"/);
+    expect(t.out.join("")).toContain('pc_interface "Wi-Fi" (number 1)');
+    expect((t.db() as { scanned?: string[] }).scanned).toBeUndefined();
+    t.out.length = 0;
+    expect(await t.run(["interfaces", "--scan", "--use", "wi-fi"])).toBe(0);
+    expect((t.db() as { scanned?: string[] }).scanned).toEqual(["Wi-Fi"]);
+    expect(t.out.join("")).toContain("reachable: plc_1 10.0.0.7");
+    expect(t.out.join("")).not.toContain("192.168.0.1 S7-1500");
+    expect(await t.run(["interfaces", "--scan", "--use", "Bluetooth"])).toBe(1);
+    expect(t.err.join("")).toMatch(/TIA Portal has no PG\/PC interface "Bluetooth"/);
+  });
+
+  it("finding the PLC asks which PG/PC interface to search and searches that one only; without a terminal it says how to name one", async () => {
+    const t = setup(["2", "1"]);
+    await t.run(["init"]);
+    t.patch({ reach: [{ pc: "Ethernet", address: "192.168.0.1" }, { pc: "Wi-Fi", address: "192.168.0.1" }] });
+    expect(await t.run(["online"])).toBe(0);
+    expect(t.questions[0]).toMatch(/^Search which PG\/PC interface for PLC_1\? rung sends nothing to the others\. Number \(1-2\): $/);
+    expect((t.db() as { scanned?: string[] }).scanned).toEqual(["Wi-Fi"]);
+    expect(t.db().onlineTarget).toMatchObject({ pcInterface: "Wi-Fi" });
+    const err: string[] = [];
+    const bare = setup();
+    await bare.run(["init"]);
+    expect(await main(["online"], { cwd: bare.dir, stdout: () => {}, stderr: (s) => err.push(s), env: bare.env })).toBe(1);
+    expect(err.join("")).toMatch(/NO_TARGET: rung searches only a PG\/PC interface you name: rung connect --pick --use "Ethernet" \(TIA Portal offers "Ethernet", "Wi-Fi"\)/);
+    expect((bare.db() as { scanned?: string[] }).scanned).toBeUndefined();
+  });
+
+  it("going online without any setup finds the PLC by its project address and remembers it", async () => {
+    const t = setup(["1"]);
     await t.run(["init"]);
     expect(await t.run(["online"])).toBe(0);
     const out = t.out.join("");
@@ -374,35 +470,43 @@ describe("PLC commands", () => {
     expect(t.db().onlineTarget).toBeNull();
   });
 
-  it("maps the second PROFINET address to X2 and asks when several interfaces reach the PLC", async () => {
-    const t = setup(["2"]);
+  it("maps the second PROFINET address to X2", async () => {
+    const t = setup(["1"]);
     await t.run(["init"]);
     t.patch({ reach: [{ pc: "Ethernet", address: "192.168.1.1" }, { pc: "USB-LAN", address: "192.168.0.1" }] });
     expect(await t.run(["online"])).toBe(0);
-    expect(t.questions[0]).toContain("Number (1-2)");
-    expect(t.out.join("")).toContain("1) plc_1 at 192.168.1.1 (S7-1500) via Ethernet → 1 X2");
-    expect(t.db().onlineTarget).toMatchObject({ pcInterface: "USB-LAN", targetInterface: "1 X1" });
+    expect(t.out.join("")).toContain("PLC_1: plc_1 at 192.168.1.1 (S7-1500) via Ethernet → 1 X2; saved");
+    expect(t.db().onlineTarget).toMatchObject({ pcInterface: "Ethernet", targetInterface: "1 X2" });
+    expect((t.db() as { scanned?: string[] }).scanned).toEqual(["Ethernet"]);
   });
 
   it("explains what it looked for when the PLC is not on the network", async () => {
-    const t = setup();
+    const t = setup(["1"]);
     await t.run(["init"]);
     t.patch({ reach: [] });
     expect(await t.run(["online"])).toBe(1);
     const err = t.err.join("");
     expect(err).toMatch(/PLC_1 was not found on the network/);
     expect(err).toContain("192.168.0.1 (PROFINET interface_1)");
-    expect(err).toMatch(/rung looked on: Ethernet, Wi-Fi/);
+    expect(err).toMatch(/rung looked on: Ethernet\./);
     expect(err).toContain("192.168.0.100/24");
   });
 
   it("offers a device that answers under another address, and connect --json lists everything for editors", async () => {
-    const t = setup(["1"]);
+    const t = setup(["2", "1"]);
     await t.run(["init"]);
     t.patch({ reach: [{ pc: "Wi-Fi", address: "10.0.0.7" }] });
     t.out.length = 0;
+    // without --use it lists the interfaces and searches none of them
     expect(await t.run(["connect", "--json"])).toBe(0);
+    const listed = JSON.parse(t.out.join(""));
+    expect([listed.searched, listed.interfaces.map((p: { name: string }) => p.name), listed.reachable]).toEqual([null, ["Ethernet", "Wi-Fi"], []]);
+    expect(listed.notFound).toMatch(/Nothing was searched/);
+    expect((t.db() as { scanned?: string[] }).scanned).toBeUndefined();
+    t.out.length = 0;
+    expect(await t.run(["connect", "--json", "--use", "Wi-Fi"])).toBe(0);
     const j = JSON.parse(t.out.join(""));
+    expect(j.searched).toEqual({ name: "Wi-Fi", number: 1 });
     expect(j.candidates).toEqual([]);
     expect(j.reachable[0].label).toContain("10.0.0.7");
     expect(j.reachable[0].addressChange).toEqual({ interface: "PROFINET interface_1", from: "192.168.0.1", to: "10.0.0.7" });
@@ -449,7 +553,7 @@ describe("PLC commands", () => {
     await t.run(["init"]);
     writeFileSync(t.toml, readFileSync(t.toml, "utf8").replace('tiaVersion = "V20"', 'tiaVersion = "V21"'));
     t.patch({ reach: [{ pc: "Wi-Fi", address: "10.0.0.7" }] });
-    expect(await t.run(["connect", "--pick"])).toBe(0);
+    expect(await t.run(["connect", "--pick", "--use", "Wi-Fi"])).toBe(0);
     expect(t.questions.join("\n")).toMatch(/go online at 10.0.0.7/i);
     expect(readFileSync(t.toml, "utf8")).toContain('address = "10.0.0.7"');
     expect(t.out.join("")).toMatch(/project stays unchanged/i);
@@ -495,15 +599,50 @@ describe("PLC commands", () => {
   });
 
   it("online passes the PLC password from RUNG_PLC_PASSWORD and says how when the PLC asks for one", async () => {
-    const t = setup();
+    const t = setup(["192.0.2.10"]);
+    const user = mkdtempSync(join(tmpdir(), "rung-plc-user-"));
+    Object.assign(t.env, { APPDATA: user, XDG_CONFIG_HOME: user });
+    t.patch({ project: { name: "RungFixture", path: PROJECT.replace("ap20", "ap21"), tiaVersion: "V21", devices: ["PLC_1"] } });
     await t.run(["init"]);
-    appendFileSync(t.toml, TARGET);
+    appendFileSync(t.toml, TARGET + 'address = "192.0.2.10"\n');
     t.patch({ plcPassword: "s3cret" });
     expect(await t.run(["online"])).toBe(1);
     expect(t.err.join("")).toMatch(/PASSWORD_REQUIRED: PLC_1 asks for a password to go online[\s\S]*RUNG_PLC_PASSWORD/);
     t.env.RUNG_PLC_PASSWORD = "s3cret";
     expect(await t.run(["online"])).toBe(0);
     expect(t.db().online).toBe("Online");
+    expect(await t.run(["online"])).toBe(0);
+    expect(t.questions).toEqual([expect.stringContaining("192.0.2.10")]);
+    t.env.CI = "1";
+    expect(await t.run(["online"])).toBe(1);
+  });
+  it("only sends the PLC password to the approved address", async () => {
+    const t = setup();
+    t.patch({ project: { name: "RungFixture", path: PROJECT.replace("ap20", "ap21"), tiaVersion: "V21", devices: ["PLC_1"] } });
+    expect(await t.run(["init"])).toBe(0);
+    appendFileSync(t.toml, TARGET + 'address = "192.0.2.10"\n');
+    t.patch({ plcPassword: "s3cret", compare: [] });
+    Object.assign(t.env, { RUNG_PLC_PASSWORD: "s3cret", RUNG_PLC_HOSTS: "192.0.2.1", CI: "1" });
+    expect(await t.run(["online"])).toBe(1);
+    expect(await t.run(["compare", "--json"])).toBe(1);
+    expect(t.err.join("")).toContain("RUNG_PLC_HOSTS");
+    t.env.RUNG_PLC_HOSTS = "192.0.2.1, 192.0.2.10";
+    expect(await t.run(["online"])).toBe(0);
+    expect(await t.run(["compare", "--json"])).toBe(0);
+    t.env.RUNG_PLC_PASSWORD_ADDRESS = "192.0.2.1";
+    expect(await t.run(["compare", "--json"])).toBe(1);
+    expect(t.err.join("")).toContain("The PLC address changed");
+  });
+  it("passes an upload password in the approved request and never in a new bridge's environment", async () => {
+    const t = setup();
+    Object.assign(t.env, { RUNG_PLC_PASSWORD: "fixture-password", RUNG_PLC_HOSTS: "192.0.2.1", CI: "1" });
+    const args = ["init", "--from-plc", "192.0.2.10", "--project", PROJECT];
+    expect(await t.run(args)).toBe(1);
+    expect(t.db()).not.toHaveProperty("startArgs");
+    t.env.RUNG_PLC_HOSTS = "192.0.2.10";
+    expect(await t.run(args), t.err.join("")).toBe(0);
+    expect(t.db()).toMatchObject({ uploads: [{ request: { address: "192.0.2.10", password: "fixture-password" } }] });
+    expect(t.db()).toMatchObject({ inheritedPlcPassword: false });
   });
   it.each(["online", "compare"])("%s trusts an unknown certificate only for an explicit run, without a password", async (command) => {
     const t = setup();
@@ -521,12 +660,14 @@ describe("PLC commands", () => {
   });
   it("trusting a certificate still requires the PLC password", async () => {
     const t = setup();
+    t.patch({ project: { name: "RungFixture", path: PROJECT.replace("ap20", "ap21"), tiaVersion: "V21", devices: ["PLC_1"] } });
     await t.run(["init"]);
-    appendFileSync(t.toml, TARGET);
+    appendFileSync(t.toml, TARGET + 'address = "192.0.2.10"\n');
     t.patch({ plcCertificate: "PLC_1 certificate: AA:BB", plcPassword: "s3cret", plcUser: "eng" });
     expect(await t.run(["online", "--trust-certificate"])).toBe(1);
     expect(t.err.join("")).toContain("PASSWORD_REQUIRED");
     t.env.RUNG_PLC_PASSWORD = "s3cret";
+    t.env.RUNG_PLC_HOSTS = "192.0.2.10";
     t.env.RUNG_PLC_USER = "eng";
     expect(await t.run(["online", "--trust-certificate"])).toBe(0);
   });
@@ -538,6 +679,34 @@ describe("PLC commands", () => {
     expect(t.out.join("")).toMatch(/PLC_1: Online/);
     expect(await t.run(["online", "--off"])).toBe(0);
     expect(t.db().online).toBe("Offline");
+  });
+
+  it("compile --scratch submits the local edit and reports a changed start value", async () => {
+    const t = setup();
+    expect(await t.run(["init"])).toBe(0);
+    expect(await t.run(["pull"])).toBe(0);
+    const path = "plc/PLC_1/blocks/Fx_Motor.scl";
+    const before = readFileSync(join(t.dir, path), "utf8");
+    const edited = before.replace("END_FUNCTION_BLOCK", "// scratch edit\nEND_FUNCTION_BLOCK");
+    writeFileSync(join(t.dir, path), edited);
+    t.patch({ scratchStartValues: [{ address: "plc:PLC_1/blocks/Fx_Motor", member: "Filter.Lag", before: "0.5", after: "25.0" }] });
+    t.out.length = 0;
+    expect(await t.run(["compile", "--scratch"])).toBe(2);
+    expect(t.out.join("")).toContain('Filter.Lag: "0.5" → "25.0"');
+    expect(JSON.parse(readFileSync(t.objects, "utf8")).scratchInputs[0].files[0].content).toBe(edited);
+    expect(readFileSync(join(t.dir, path), "utf8")).toBe(edited);
+  });
+
+  it("compile --scratch passes when its only note is about a know-how protected block", async () => {
+    const t = setup();
+    expect(await t.run(["init"])).toBe(0);
+    expect(await t.run(["pull"])).toBe(0);
+    t.patch({ scratchUnchecked: [{ address: "plc:PLC_1/blocks/Fx_Motor", severity: "info", description: "Only the public interface could be checked for this know-how protected block." }] });
+    t.out.length = 0;
+    expect(await t.run(["compile", "--scratch"])).toBe(0);
+    expect(t.out.join("")).toMatch(/info\s+plc\/PLC_1\/blocks\/Fx_Motor\.scl — Only the public interface/);
+    t.patch({ scratchUnchecked: [{ address: "plc:PLC_1/blocks/Fx_Motor", severity: "warning", description: "Start values could not be checked before compile: inconsistent" }] });
+    expect(await t.run(["compile", "--scratch"])).toBe(2);
   });
 
   it("compile --hw compiles the hardware; open opens the block in a TIA Portal window, never one without", async () => {

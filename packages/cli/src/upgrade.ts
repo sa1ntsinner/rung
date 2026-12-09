@@ -8,8 +8,8 @@ import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { WorkspaceError } from "@rung/core";
 import { BridgeError } from "@rung/bridge-client";
-import { bridgeExecutable, tiaOf, type TiaVersion } from "./paths.js";
-import { defaultBridge, type Io } from "./common.js";
+import { tiaOf, type TiaVersion } from "./paths.js";
+import { defaultBridge, localTiaBridge, type Io } from "./common.js";
 import { whitelistStatus, WHITELIST_HINT, type WhitelistStatus } from "./setup.js";
 
 export function upgradePlan(file: string, to: TiaVersion, nonce: number) {
@@ -70,7 +70,7 @@ export function unlistedBridge(exe: string, named: boolean, status: WhitelistSta
  */
 async function bridgeOnce(to: TiaVersion, args: string[], minutes: number, io: Io): Promise<{ path?: string; error?: string }> {
   const own = defaultBridge(io.env);
-  const exe = io.env.RUNG_BRIDGE ? own.command : bridgeExecutable(io.env, to);
+  const exe = io.env.RUNG_BRIDGE ? own.command : localTiaBridge(io.env, to);
   // a TIA Portal without window that waits for the "Openness access" answer never comes back
   if (unlistedBridge(exe, !!io.env.RUNG_BRIDGE, await whitelistStatus(exe, `${to.slice(1)}.0`))) throw new BridgeError("ACCESS_DENIED", WHITELIST_HINT);
   // seen on V20: a project carrying device description files (GSD) has TIA Portal install them, which it refuses with a

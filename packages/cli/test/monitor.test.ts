@@ -74,6 +74,13 @@ describe("monitoring an instance or typed DB and constants", () => {
     expect(plan.vars['"Lamp"']).toBe('"Lamp"');
     expect(plan.vars['"BACK"']).toBeUndefined();
   });
+
+  it("finds the tag of a block's name whichever file was read first", () => {
+    const idx = new WorkspaceIndex(), uri = "file:///w/plc/P/blocks/Lamp.scl";
+    idx.set(uri, 'FUNCTION "Lamp" : Void\n   VAR_INPUT \n      dir : Int;\n   END_VAR\n\nBEGIN\n\t"Lamp" := #dir = 1;\nEND_FUNCTION\n', 0);
+    idx.set("file:///w/plc/P/tags/Main.tags.st", "VAR_GLOBAL\n    Lamp AT %Q0.0 : Bool;\nEND_VAR\n", 0);
+    expect(monitorPlan(idx, uri).vars['"Lamp"']).toBe('"Lamp"');
+  });
 });
 
 describe("two PLCs with objects of the same names", () => {

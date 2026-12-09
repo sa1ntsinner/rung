@@ -17,6 +17,15 @@ export function installRoot(env: Record<string, string | undefined> = process.en
   return undefined;
 }
 
+/** How this rung was installed, so a hint can name the way the user got it. */
+export function installKind(env: Record<string, string | undefined> = process.env, argv1 = process.argv[1]): "exe" | "npm" | "vscode" | "source" {
+  const root = installRoot(env, argv1);
+  if (!root) return "source";
+  if (/[\\/]node_modules[\\/]/.test(root)) return "npm";
+  if (/sa1ntsinner\.rung-scl/i.test(root)) return "vscode";
+  return "exe";
+}
+
 function realpathOr(path: string): string {
   try {
     return realpathSync(path);

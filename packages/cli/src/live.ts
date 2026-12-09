@@ -309,7 +309,14 @@ export async function readMonitorValues(read: Reader, plan: Pick<MonitorPlan, "v
 }
 
 async function watchValues(read: Reader, plan: MonitorPlan, io: Io, opts: LiveOptions, reader?: LiveReader): Promise<number> {
-  const labels = plan.table?.rows.map(row => row.key) ?? [...new Set([...Object.keys(plan.vars), ...Object.keys(plan.errors ?? {})])];
+  const seen = new Set<string>();
+  const labels = plan.table?.rows.map(row => row.key) ?? [...new Set([...Object.keys(plan.vars), ...Object.keys(plan.errors ?? {})])].filter(label => {
+    const name = plan.vars[label];
+    if (!name) return true;
+    if (seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
   const labelText = (key: string) => { const row = plan.table?.rows.find(r => r.key === key); return row ? `${key} ${row.name || row.address || "(empty)"}` : key; };
   if (opts.json) io.stdout(JSON.stringify({ plan }) + "\n");
   else io.stdout(`rung live watch: ${plan.block}${plan.instance ? ` through ${plan.instance}` : ""}, ${labels.length} values (Ctrl+C to stop)\n`);

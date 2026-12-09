@@ -4,13 +4,13 @@
 // you confirm. --dry-run shows the plan, -y takes the defaults, --agents/--skills/--editors/--scope skip questions.
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, rm, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import { LINKS, WorkspaceError, realProbes, runChecks, writeFileAtomic, type CheckItem } from "@rung/core";
-import { bridgeExecutable, devPath, installRoot } from "./paths.js";
+import { bridgeExecutable, devPath, installKind, installRoot } from "./paths.js";
 import { whitelistHere } from "./setup.js";
 import type { Io } from "./common.js";
 
@@ -75,11 +75,16 @@ export interface Choices {
 
 export type Action =
   | { kind: "copy-skill"; skill: string; from: string; to: string }
-  | { kind: "json"; file: string; path: string[]; value: unknown; why: string; append?: boolean }
+  /** append: add to the array; an item whose JSON contains `marker` is rung's own and is replaced (and removed by --remove). */
+  | { kind: "json"; file: string; path: string[]; value: unknown; why: string; append?: boolean; marker?: string }
   | { kind: "text"; file: string; content: string; why: string }
   | { kind: "toml-table"; file: string; table: string; body: string; why: string }
-  | { kind: "run"; command: string; args: string[]; why: string }
-  | { kind: "note"; text: string };
+  | { kind: "run"; command: string; args: string[]; why: string; marketplace?: boolean; ignoreFailure?: boolean }
+  | { kind: "note"; text: string }
+  // what rung setup --remove does: the inverse of json, toml-table and copy-skill
+  | { kind: "unset"; file: string; path: string[]; marker?: string; onlyKey?: boolean }
+  | { kind: "drop-table"; file: string; table: string }
+  | { kind: "remove-dir"; dir: string; skill: string };
 
 /** Everything setup would do, without doing it. */
 export function planSetup(c: Choices, env: Record<string, string | undefined>, home = homedir()): Action[] {
@@ -91,13 +96,18 @@ export function planSetup(c: Choices, env: Record<string, string | undefined>, h
   const at = (proj: string, glob: string) => (c.scope === "project" ? join(c.root, proj) : join(home, glob));
   const quote = (word: string) => `"${word.replace(/"/g, '\\"')}"`;
   const hook = (protocol: string) => [mcp.command, ...mcp.args, "guard", `--${protocol}-hook`].map(quote).join(" ");
-  const safety = (file: string, path: string[], value: unknown, why: string, append = true) => actions.push({ kind: "json", file, path, value, why, append });
+  // the guard hook's own flag marks rung's entry: a new setup replaces it, --remove takes it out
+  const safety = (file: string, path: string[], value: unknown, why: string, append = true) => actions.push({ kind: "json", file, path, value, why, append, ...(append ? { marker: /--(claude|cursor|copilot)-hook/.exec(JSON.stringify(value))![0] } : {}) });
   for (const a of c.agents) {
     switch (a) {
       case "claude":
         skillDirs.add(at(".claude/skills", ".claude/skills"));
         if (c.scope === "project") actions.push({ kind: "json", file: join(c.root, ".mcp.json"), path: ["mcpServers", "rung"], value: { command: mcp.command, args: mcpArgs }, why: "Claude Code: rung MCP server for this project" });
-        else actions.push({ kind: "run", command: "claude", args: ["mcp", "add", "--scope", "user", "rung", "--", mcp.command, ...mcpArgs], why: "Claude Code: rung MCP server for all projects" });
+        else {
+          // claude mcp add refuses a name it has: a second setup (or a new rung) replaces the entry
+          actions.push({ kind: "run", command: "claude", args: ["mcp", "remove", "--scope", "user", "rung"], why: "Claude Code: an older rung entry goes first", ignoreFailure: true });
+          actions.push({ kind: "run", command: "claude", args: ["mcp", "add", "--scope", "user", "rung", "--", mcp.command, ...mcpArgs], why: "Claude Code: rung MCP server for all projects" });
+        }
         break;
       case "codex":
         skillDirs.add(at(".agents/skills", ".codex/skills"));
@@ -132,7 +142,7 @@ export function planSetup(c: Choices, env: Record<string, string | undefined>, h
   for (const agent of c.agents) {
     if (agent === "claude") {
       const file = at(".claude/settings.json", ".claude/settings.json");
-      safety(file, ["hooks", "PreToolUse"], [{ matcher: "Bash|PowerShell|Write|Edit", hooks: [{ type: "command", command: hook("claude") }] }], "Claude Code: PLC changes follow the agent mode the person chose");
+      safety(file, ["hooks", "PreToolUse"], [{ matcher: "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit", hooks: [{ type: "command", command: hook("claude") }] }], "Claude Code: PLC changes follow the agent mode the person chose");
     }
     if (agent === "cursor") {
       const file = at(".cursor/hooks.json", ".cursor/hooks.json");
@@ -150,12 +160,40 @@ export function planSetup(c: Choices, env: Record<string, string | undefined>, h
   for (const e of c.editors) {
     if (e === "vscode") {
       const vsix = [installRoot(env) && join(installRoot(env)!, "editors", "rung-scl.vsix"), devPath("../../../editors/vscode/rung-scl.vsix")].find((f): f is string => !!f && existsSync(f));
-      actions.push(vsix ? { kind: "run", command: "code", args: ["--install-extension", vsix, "--force"], why: "VS Code: install the rung extension" } : { kind: "note", text: "VS Code: rung-scl.vsix not found in this installation; see the editors guide." });
+      // npm's rung carries no extension package: the Marketplace has the same one
+      actions.push(vsix
+        ? { kind: "run", command: "code", args: ["--install-extension", vsix, "--force"], why: "VS Code: install the rung extension" }
+        : { kind: "run", command: "code", args: ["--install-extension", "sa1ntsinner.rung-scl"], why: "VS Code: install the rung extension", marketplace: true });
     }
     if (e === "zed") actions.push({ kind: "note", text: "Zed: Extensions → install rung (until it is listed: Install Dev Extension → the rung editors/zed folder, needs Rust via rustup). Guide: " + LINKS.rungEditors });
     if (e === "neovim") actions.push({ kind: "note", text: "Neovim: copy the lspconfig snippet from the editors guide: " + LINKS.rungEditors });
   }
   return actions;
+}
+
+/**
+ * What rung setup --remove would do: each step of the setup plan undone, last first. A config file setup made
+ * and nothing else uses goes; the person's own entries in shared files stay. Editors are left alone.
+ */
+export function planRemove(c: Choices, env: Record<string, string | undefined>, home = homedir()): Action[] {
+  const out: Action[] = [];
+  for (const a of planSetup({ ...c, editors: [] }, env, home).reverse()) {
+    if (a.kind === "json") out.push({ kind: "unset", file: a.file, path: a.path, ...(a.marker ? { marker: a.marker } : {}), ...(a.path.at(-1) === "version" ? { onlyKey: true } : {}) });
+    else if (a.kind === "toml-table") out.push({ kind: "drop-table", file: a.file, table: a.table });
+    else if (a.kind === "copy-skill") out.push({ kind: "remove-dir", dir: a.to, skill: a.skill });
+    else if (a.kind === "run" && a.command === "claude" && a.args[1] === "add") out.push({ kind: "run", command: "claude", args: ["mcp", "remove", "--scope", "user", "rung"], why: "Claude Code: rung MCP server removed", ignoreFailure: true });
+  }
+  return out;
+}
+
+/** Drops empty objects and arrays left on the path; true when the whole document is empty. */
+function prune(node: Record<string, unknown>, path: string[]): boolean {
+  if (path.length) {
+    const child = node[path[0]!];
+    if (child && typeof child === "object" && !Array.isArray(child) && prune(child as Record<string, unknown>, path.slice(1))) delete node[path[0]!];
+    else if (Array.isArray(child) && !child.length) delete node[path[0]!];
+  }
+  return !Object.keys(node).length;
 }
 
 // ------------------------------------------------------------------ applying
@@ -194,7 +232,8 @@ export async function applyAction(a: Action): Promise<string> {
       const key = a.path[a.path.length - 1]!;
       if (a.append) {
         if (node[key] !== undefined && !Array.isArray(node[key])) throw new Error(`${a.file}: ${a.path.join(".")} must be an array`);
-        const values = [...((node[key] ?? []) as unknown[]), ...(a.value as unknown[])];
+        const kept = ((node[key] ?? []) as unknown[]).filter((v) => !a.marker || !JSON.stringify(v).includes(a.marker));
+        const values = [...kept, ...(a.value as unknown[])];
         node[key] = values.filter((v, i) => values.findIndex(other => JSON.stringify(other) === JSON.stringify(v)) === i);
       } else node[key] = a.value;
       await mkdir(dirname(a.file), { recursive: true });
@@ -223,11 +262,49 @@ export async function applyAction(a: Action): Promise<string> {
     }
     case "run": {
       const win = process.platform === "win32";
-      await run(win ? "cmd.exe" : a.command, win ? ["/d", "/c", a.command, ...a.args] : a.args, { windowsHide: true, timeout: 120_000 });
+      try {
+        await run(win ? "cmd.exe" : a.command, win ? ["/d", "/c", a.command, ...a.args] : a.args, { windowsHide: true, timeout: 120_000 });
+      } catch (e) {
+        if (a.ignoreFailure) return a.why;
+        if (!a.marketplace) throw e;
+        // code's own last words name the reason (offline: getaddrinfo ENOTFOUND marketplace.visualstudio.com)
+        const { stderr = "", stdout = "" } = e as { stderr?: string; stdout?: string };
+        const said = `${stderr}\n${stdout}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        const reason = said.find((l) => /ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET|offline|network/i.test(l)) ?? said.at(-1);
+        throw new Error(`VS Code could not download the rung extension from the Visual Studio Marketplace${reason ? ` (${reason})` : ""}. Check the internet connection and run rung setup again.`);
+      }
       return a.why;
     }
     case "note":
       return a.text;
+    case "unset": {
+      if (!existsSync(a.file)) return `nothing to remove in ${a.file}`;
+      const doc = await readJson(a.file);
+      let node: Record<string, unknown> | undefined = doc;
+      for (const k of a.path.slice(0, -1)) node = node?.[k] && typeof node[k] === "object" && !Array.isArray(node[k]) ? node[k] as Record<string, unknown> : undefined;
+      const key = a.path[a.path.length - 1]!;
+      if (!node || node[key] === undefined) return `nothing to remove in ${a.file}`;
+      if (a.marker && Array.isArray(node[key])) node[key] = (node[key] as unknown[]).filter((v) => !JSON.stringify(v).includes(a.marker!));
+      else if (!a.onlyKey || Object.keys(doc).length === 1) delete node[key];
+      if (prune(doc, a.path.slice(0, -1).concat(a.marker ? [key] : []))) await unlink(a.file);
+      else await writeFileAtomic(a.file, JSON.stringify(doc, null, 2) + "\n");
+      return `removed ${a.path.join(".")} from ${a.file}`;
+    }
+    case "drop-table": {
+      if (!existsSync(a.file)) return `nothing to remove in ${a.file}`;
+      const lines = (await readFile(a.file, "utf8")).split(/\r?\n/);
+      const start = lines.findIndex((l) => l.trim().replace(/\s+/g, "") === `[${a.table}]`);
+      if (start < 0) return `nothing to remove in ${a.file}`;
+      let end = start + 1;
+      while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end++;
+      const rest = [...lines.slice(0, start), ...lines.slice(end)].join("\n").replace(/\n{3,}/g, "\n\n").replace(/\s*$/, "\n");
+      if (rest.trim()) await writeFileAtomic(a.file, rest);
+      else await unlink(a.file);
+      return `removed [${a.table}] from ${a.file}`;
+    }
+    case "remove-dir":
+      await rm(a.dir, { recursive: true, force: true });
+      return `removed skill ${a.skill} (${a.dir})`;
   }
 }
 
@@ -242,9 +319,15 @@ export function describeAction(a: Action): string {
     case "toml-table":
       return `set [${a.table}] in ${a.file}`;
     case "run":
-      return `run ${a.command} ${a.args.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(" ")}`;
+      return `run ${a.command} ${a.args.map((x) => (/\s/.test(x) ? JSON.stringify(x) : x)).join(" ")}${a.marketplace ? " (downloads the rung extension from the Visual Studio Marketplace)" : ""}`;
     case "note":
       return a.text;
+    case "unset":
+      return `remove ${a.path.join(".")} from ${a.file}`;
+    case "drop-table":
+      return `remove [${a.table}] from ${a.file}`;
+    case "remove-dir":
+      return `remove skill ${a.skill} (${a.dir})`;
   }
 }
 
@@ -271,10 +354,29 @@ export async function cmdSetupWizard(dir: string, v: Record<string, unknown>, io
   const interactive = !v.yes && !!process.stdin.isTTY && !io.prompt;
   const env = io.env;
   const cancelled = (x: unknown): x is symbol => p.isCancel(x);
+  if (v.remove) {
+    // the undo: every agent (or those named) and every bundled skill, in the scope setup would pick
+    const asked = typeof v.scope === "string" ? v.scope.toLowerCase() : undefined;
+    const scope: Scope = asked === "global" || asked === "project" ? asked : existsSync(join(dir, "rung.toml")) ? "project" : "global";
+    const actions = planRemove({ root: resolve(dir), scope, platforms: [], agents: (list(v.agents) as AgentId[] | undefined) ?? (Object.keys(AGENTS) as AgentId[]), skills: bundledSkills(env).map((s) => s.name), editors: [] }, env);
+    const plan = summarizePlan(actions).map((l) => `• ${l}`).join("\n") || "nothing to do";
+    if (v["dry-run"]) return io.stdout(`rung setup --remove would:\n${plan}\n`), 0;
+    if (interactive) {
+      p.note(plan, "rung setup --remove will");
+      const ok = await p.confirm({ message: "Go ahead?" });
+      if (cancelled(ok) || !ok) return p.cancel("Nothing was changed."), 1;
+    }
+    let failed = 0;
+    for (const a of actions) {
+      try { io.stdout(`✓ ${await applyAction(a)}\n`); }
+      catch (e) { failed++; io.stderr(`✗ ${describeAction(a)}: ${(e as Error).message.split("\n")[0]}\n`); }
+    }
+    return failed ? 2 : 0;
+  }
   if (interactive) p.intro("rung setup");
   const spin = interactive ? p.spinner() : null;
   spin?.start("Checking this PC");
-  const checks: CheckItem[] = await runChecks(realProbes(env, () => whitelistHere(env)));
+  const checks: CheckItem[] = await runChecks(realProbes(env, () => whitelistHere(env), installKind(env)));
   spin?.stop("Checked this PC");
   const has = (id: string) => checks.find((c) => c.id === id)?.status === "ok";
 

@@ -14,7 +14,9 @@ export async function onlineHost(env: Io["env"], policy?: OnlineWriterConfigurat
   if (policy) { assertHuman(env); assertPlcWritable(undefined, undefined, env); }
   const host = onlineExecutable(env);
   const args = ["--stdio", ...(policy ? ["--writer-policy-stdin"] : [])];
-  return BridgeClient.spawn({ command: host.endsWith(".dll") ? "dotnet" : host, args: host.endsWith(".dll") ? [host, ...args] : args, ...(plcReadOnly(undefined, undefined, env) ? { env: { RUNG_READ_ONLY: "1" } } : {}), ...(policy ? { bootstrap: { ...policy } } : {}) });
+  return BridgeClient.spawn({ command: host.endsWith(".dll") ? "dotnet" : host, args: host.endsWith(".dll") ? [host, ...args] : args,
+    env: { RUNG_PLC_PASSWORD: "", ...(plcReadOnly(undefined, undefined, env) ? { RUNG_READ_ONLY: "1" } : {}) },
+    ...(policy ? { bootstrap: { ...policy } } : {}) });
 }
 
 export async function inspectCertificate(address: string, env: Io["env"]): Promise<Certificate> {

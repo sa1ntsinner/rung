@@ -13,6 +13,7 @@ import { WorkspaceIndex, uriOf } from "@rung/lsp";
 import { bridgeFor, type Io } from "./common.js";
 import { monitorPlan } from "./monitor.js";
 import { closePlcLinks } from "./plc.js";
+import { tiaOf } from "./paths.js";
 import { inspectCertificate } from "./liveTrust.js";
 import { brokerReader } from "./liveServer.js";
 import type { LiveReader } from "./live.js";
@@ -65,7 +66,7 @@ export async function cmdPlcBackup(v: Record<string, unknown>, io: Io, steps: Pl
   if (expected !== undefined && !/^[A-F0-9]{64}$/.test(expected)) throw new WorkspaceError("BAD_ARGUMENT", "--expect-sha256 needs the 64 hex digits of the certificate's SHA-256");
   const trust = v["trust-certificate"] === true;
   await mkdir(out, { recursive: true });
-  const ws = join(out, "program"), project = join(out, "project", "upload", "upload.ap20");
+  const ws = join(out, "program"), project = join(out, "project", "upload", `upload.ap${tiaOf(v.tia ?? "V20").slice(1)}`);
   const started = new Date(), log: Step[] = [], files: Record<string, unknown> = {};
   const quiet = (sink: string[]): Io => ({ ...io, stdout: s => { sink.push(s); }, stderr: s => { sink.push(s); } });
   const step = async (name: string, run: () => Promise<string | void>): Promise<boolean> => {

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 // rung why <file> <name>: why a value has the value the PLC (or rung simulate) has now. The block's statements that
 // write it, the branch each stands in, their operands, with values read once, now (read-only). Without a live
-// connection ([live.webapi], or CODESYS), the code alone: who writes it, under which conditions.
+// connection ([live.plc.<PLC>], or CODESYS), the code alone: who writes it, under which conditions.
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { WorkspaceIndex } from "@rung/lsp";
+import { loadConfig } from "@rung/core";
+import { deviceOfUri, WorkspaceIndex } from "@rung/lsp";
 import { explainStatic, type WhyNode } from "@rung/sim";
 import { findWorkspace, type Io } from "./common.js";
 import { liveError, liveReader } from "./live.js";
+import { liveSelection } from "./liveServer.js";
 import { isIecMonitor, monitorPlan, monitorPlanIec } from "./monitor.js";
 
 export interface WhyOptions {
@@ -19,7 +21,7 @@ export interface WhyOptions {
 
 export function whyLines(n: WhyNode, pad = ""): string[] {
   const head =
-    n.kind === "value" ? `${n.text} = ${n.value ?? "?"}` : n.kind === "write" ? `← ${n.text}${n.at ? `   (line ${n.at.line})` : ""}` : n.kind === "condition" ? `because ${n.text}${n.value ? `  → ${n.value}` : ""}` : `· ${n.text}`;
+    n.kind === "value" ? `${n.text} = ${n.value ?? "?"}` : n.kind === "write" ? `← ${n.text}${n.at ? `   (line ${n.at.line}${n.at.tiaLine ? `, TIA line ${n.at.tiaLine}` : ""})` : ""}` : n.kind === "condition" ? `because ${n.text}${n.value ? `  → ${n.value}` : ""}` : `· ${n.text}`;
   return [pad + head, ...n.children.flatMap((c) => whyLines(c, pad + "  "))];
 }
 
@@ -39,7 +41,14 @@ export async function cmdWhy(target: string | undefined, name: string | undefine
   const values = new Map<string, unknown>();
   let source = "values read now";
   try {
-    const plan = (isIecMonitor(uri) ? monitorPlanIec : monitorPlan)(index, uri, opts.instance);
+    let plan;
+    try {
+      plan = (isIecMonitor(uri) ? monitorPlanIec : monitorPlan)(index, uri, opts.instance);
+    } catch (error) {
+      // Check for a live target without connecting before suggesting an instance DB.
+      if ((await loadConfig(ws)).project.tiaVersion !== "CODESYS") await liveSelection(ws, { file, device: deviceOfUri(uri) }, io.env);
+      throw error;
+    }
     const labels = Object.keys(plan.vars);
     const reader = await liveReader(uri, io, ws);
     try {
@@ -54,7 +63,7 @@ export async function cmdWhy(target: string | undefined, name: string | undefine
       await reader.close();
     }
   } catch (e) {
-    source = `the code only (no values: ${liveError(e)})`;
+    source = `code only — ${liveError(e)}`;
   }
   let tree: WhyNode;
   try {

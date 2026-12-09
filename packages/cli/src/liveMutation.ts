@@ -61,7 +61,7 @@ export function liveMutations(root: string, env: Io["env"], select: (options: Ba
     try { await operation.close(); } finally { await operation.approval?.finish(1); }
   }
   return {
-    async prepare(clientId: string, options: BackendOptions, action: MutationAction, credentials: { user?: string; password?: string }, clientAgent?: string, command?: string) {
+    async prepare(clientId: string, options: BackendOptions & { target?: { address: string } }, action: MutationAction, credentials: { user?: string; password?: string }, clientAgent?: string, command?: string) {
       const env = clientAgent ? { ...brokerEnv, [agentMarker({ [clientAgent]: "1" }) ?? "RUNG_AGENT"]: "1" } : brokerEnv;
       const io: Io = { cwd: root, env, stdout: () => {}, stderr: () => {} };
       const permissionAction = commandAction(["live", action.action], [])!;
@@ -71,6 +71,8 @@ export function liveMutations(root: string, env: Io["env"], select: (options: Ba
       assertPlcWritable(await loadConfig(root), options.device, env);
       if (closed || pending.size + preparing >= 128) throw new BridgeError("RESOURCE_LIMIT", "Too many pending confirmations or broker is closed");
       const selected = await select(options);
+      if (credentials.password && selected.target.address !== options.target?.address)
+        throw new BridgeError("CONFIG_INVALID", "The PLC address changed after the password was selected.");
       // rung simulate is no PLC: a value changes there without allow_writes or a certificate, after the same preview
       const sim = selected.transport === "webapi" ? await runningSimulator(root) : undefined;
       if (sim && sim.url === selected.target.webapi?.url) {

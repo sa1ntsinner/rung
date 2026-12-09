@@ -26,9 +26,7 @@ import {
 import { BridgeClient, BridgeError } from "@rung/bridge-client";
 import { WebApiError } from "@rung/live";
 import { OwnerClient, OwnerError, doctor, pull, summarize, writeModelViews, writeTagViews } from "@rung/sync";
-import { HINTS, bridgeEnv, bridgeFor, decodeArgs, defaultBridge, exists, findWorkspace, importFlags, isNotice, openState, printWarnings, remoteBridge, type Io } from "./common.js";
-import { startLsp } from "./lsp.js";
-import { serveStdio } from "@rung/mcp";
+import { HINTS, bridgeEnv, bridgeFor, decodeArgs, defaultBridge, exists, fileErrorText, findWorkspace, importFlags, isNotice, localTiaBridge, openState, printWarnings, remoteBridge, type Io } from "./common.js";
 import { writeAgentsFile } from "./agents.js";
 import { cmdLive, webApiFor } from "./live.js";
 import { cmdReview } from "./review.js";
@@ -37,7 +35,7 @@ import { cmdHardware } from "./hardware.js";
 import { cmdLibrary } from "./library.js";
 import { cmdProjectArtifact,cmdSafety } from "./project-artifact.js";
 import { brokerReader, startLiveServer } from "./liveServer.js";
-import { agentsTemplatePath, bridgeExecutable, tiaOf, tiaOfProject, type TiaVersion } from "./paths.js";
+import { agentsTemplatePath, bridgeExecutable, installKind, tiaOf, tiaOfProject, type TiaVersion } from "./paths.js";
 import { Coverage, requireAssertions, runTests, toJUnit } from "@rung/sim";
 import { commandHelp } from "./help.js";
 import { githubAnnotations } from "./annotate.js";
@@ -45,7 +43,8 @@ import { WorkspaceIndex, assignmentList, nearest } from "@rung/lsp";
 import { cmdBackup, cmdConfirmDelete, cmdRename, cmdResolve, cmdRestore, cmdStatus, cmdSync, cmdWatch, cmdWrites } from "./twoway.js";
 import { cmdBackupDiff, cmdBackupVerify, cmdPlcBackup, realSteps } from "./plcBackup.js";
 import { closePlcLinks, cmdCompare, cmdCompile, cmdConnect, cmdDownload, cmdInterfaces, cmdOnline, cmdOpen, cmdSession, cmdUpload, reportUpload, uploadRequest } from "./plc.js";
-import { WHITELIST_HINT, cmdSetup, whitelistStatus } from "./setup.js";
+import { plcPassword, webApiPrompt } from "./webApiTrust.js";
+import { cmdSetup, whitelistStatus } from "./setup.js";
 import { cmdSimulate } from "./simulate.js";
 import { startDebugAdapter } from "./debug.js";
 import { cmdFormat } from "./format.js";
@@ -68,32 +67,20 @@ import { cmdAgentMode, runAgentCommand } from "./agentMode.js";
 
 export type { Io } from "./common.js";
 
-export const VERSION = "0.3.6";
+export const VERSION = "0.3.7";
 
-export const HELP = `rung ${VERSION} — PLC-as-code for Siemens TIA Portal
+export const HELP = `rung ${VERSION}: PLC code in your editor, with TIA Portal in step
 
-Usage:
-  rung agent-mode [manual|ask|auto|bypass|reset] [--plc <name>] [--actions a,b] [--for 8h] [--json]
-                                       show agent permissions; a person changes them in their terminal
+Usage: rung <command> [options]   (rung <command> --help: its options, an example and its exit codes)
+
+Set up and sync with TIA Portal:
   rung setup [dir] [--dry-run] [-y] [--agents claude,codex,...] [--skills all|a,b] [--editors vscode,zed] [--scope project|global]
              [--platforms tia,twincat,codesys]
                                        set up rung for your agents and editors (asks, shows the plan, then writes)
+  rung setup --remove [--agents ...] [--scope project|global] [--dry-run] [-y]
+                                       take out what setup wrote for agents (MCP entries, hooks, skills); your own settings stay
+  rung setup openness [--grant]        register the bridge in the Openness whitelist (no "Openness access" prompt)
   rung check [--host <ssh-destination>] [--json]  what is installed (TIA, PLCSIM, TwinCAT, CODESYS, editors, agents) and how to get the rest
-  rung report [dir]                    versions, this PC and the workspace's shape for a bug report (no code, names, paths or addresses)
-  rung format [dir|file] [--check]     format SCL code as TIA Portal writes it, so a sync and a pull bring it back unchanged
-  rung xref <file|plc:object-address> [--json] [--fresh]
-                                       TIA Portal's cross-reference of an object: who uses it, HMI and alarms included
-                                       a mirrored file or plc: object address, not a physical I/O address such as %Q0.0
-                                       (kept while nothing mirrored changed; --fresh asks TIA Portal again)
-  rung why <file> <name> [--instance <DB>] [--json]  why a value is what the PLC has now: its writers, their branches and operands
-  rung program-status <file> --capture <cycle.json> --instance <DB> [--why member] [--json]  reconstruct one captured SCL cycle and compare observed results
-  rung impact <file> [--json]         what an interface change breaks: calls, instance DBs reinitialised, tests
-  rung lint [dir] [--file <f>]... [--json] [--max-warnings <n>]  the language server's checks of the files, in the terminal or CI (no TIA Portal); exit 1 on errors or more than n warnings
-  rung new <fb|fc|ob|db|udt|tags> <name> [--plc <PLC>] [--folder <a/b>] [--returns <type>] [--of <FB>] [--dir <workspace>] [--json]
-                                       create an object file offline
-  rung split [file]...                  a source with several objects (TIA's Generate source, a library) into one file per object, where rung keeps it
-  rung review [base..head] [--base <rev>] [--head <rev>] [--json|--md]  offline change report for the person reviewing it; default: working tree against HEAD
-  rung merge-driver %O %A %B %P       git's merge of SCL and tests: declarations and test cases both branches added stay
   rung init [dir] [--project <file.ap20>] [--tia V20] [--device <name>]... [--rebind] [--writes]
   rung init [dir] --from-plc <ip> --project <dir>/<name>/<name>.ap20 [--use <PG/PC interface>] [--mode <mode>] [--number <n>] [--trust-certificate]
                                        a new project from a running PLC (TIA's "Upload device as new station")
@@ -102,56 +89,96 @@ Usage:
   rung init [dir] --host <user@windows-pc> --project <path there>   on Linux or macOS: TIA Portal on another PC, over ssh
   rung bridge [--tia V21] ...          on that Windows PC: the bridge itself (rung starts it over ssh)
   rung pull [dir] [--force] [--verbose]  TIA → files (never overwrites local edits without --force)
+  rung writes [on|off] [--dir <ws>]    let this workspace write into its project (off after rung init), or stop it
+  rung watch [dir]                     keep syncing; serves CLI, editors and agents (Ctrl+C to stop)
   rung sync [dir]                      one two-way pass (your edits go to TIA Portal once writes are on)
   rung sync [dir] --preview [--json]   what the next pass would send and bring in, with the lines; writes nothing
-  rung watch [dir]                     keep syncing; serves CLI, editors and agents (Ctrl+C to stop)
-  rung writes [on|off] [--dir <ws>]    let this workspace write into its project (off after rung init), or stop it
-  rung status [dir]
+  rung status [dir]                    edited files not sent yet, conflicts and compile errors (reads the files only)
   rung backup [dir]                    TIA Portal archives the project now (.zap; rung makes one before the first write of each day)
-  rung backup --from-plc <ip> --out <new folder> [--use <PG/PC interface>] [--trust-certificate | --expect-sha256 <hex>] [--no-values]
+  rung backup --from-plc <ip> --out <new folder> [--tia V21] [--use <PG/PC interface>] [--trust-certificate | --expect-sha256 <hex>] [--no-values]
                                        everything rung can read from a running PLC: upload, archive, text, compare, CPU, alarms, values
   rung backup verify <folder>          the files of a backup still as written (SHA256SUMS); nothing is connected
   rung backup diff <a> <b>             what changed between two backups of a PLC: program files, values, CPU
-  rung resolve <file> --ours|--theirs|--merged
+  rung resolve <file> --ours|--theirs|--merged  finish a conflict: keep your file, take TIA Portal's, or use the one you merged
   rung restore <file>                  TIA Portal's version of one file back (yours is kept in .rung/recovery)
   rung confirm-delete <file|address>... [--force] [--dir <workspace>]   delete in TIA Portal what you deleted here; --force when other blocks still use it
   rung rename <file|name> <new-name> [--dir <workspace>]  rename in TIA Portal; the files that use it follow
-  rung test [dir] [--junit <file>] [--filter <text> | --case <file#n>] [--strict] [--json [--observe]] [--coverage <lcov file>] [--against <git rev>]  run tests/**/*.test.yaml on the offline simulator (SCL, LAD, FBD, STL)
-  rung discover [config.yaml | --file <block>] [--against <rev>] [--fresh] [--out <new directory>] [--json]  find the input sequences on which your change behaves differently (default: every FB/FC changed since HEAD)
-  rung live read <var>... [--dir <ws>] [--device <PLC>] [--transport s7commplus|webapi] [--json]
-                                     read values from the selected PLC backend (read-only)
-  rung live watch --file <block> [--instance <DB>] [--interval 500] [--reconnect-timeout 60] [--json]
-  rung live watch --table plc/<PLC>/watch/<table>.xml [--device <PLC>] [--json]
-  rung live watch <var>... [--interval 500] [--json]  these values every interval (read-only)
-                                       monitor a block like TIA Portal: its values every interval (read-only)
-  rung live diag [--dir <ws>]          PLC diagnostic buffer via the Web API
-  rung live state --device <PLC> [--json]  CPU mode, cycle and memory from the selected backend
-  rung live alarms --device <PLC> [--lcid 1033] [--stream] [--json]  active alarms and live changes
-  rung live trust --device <PLC> [--dir <ws>] [--expect-sha256 <hex>]  inspect and explicitly pin the PLC certificate
-  rung live modify <name> <SCL-literal> --device <PLC>  prepare and confirm one current scalar value
-  rung live run|stop --device <PLC>    prepare and confirm CPU control
-  rung live modify|run|stop --confirm-stdin --json  editor confirmation over private stdin
-  rung live watch <block> --native-capture        explicitly request program-status capture while read-only
-  rung live watch|alarms --json --parent-stdio  editor stream ends when its parent closes stdin (alarms also needs --stream)
-  rung live-server [dir]              shared read-only broker; started automatically by live consumers
-  rung trace record <signal>... --device <PLC> --out <new.json> [--duration 60] [--interval 100] [--dir <ws>] [--json]
-                                     read-only asynchronous subscription recording (not cycle-exact)
-  rung trace inspect <file.json> [--json]  open a portable recording offline
-  rung trace import <TIA-long-term.csv> --out <new.json> [--json]
+  rung compile [dir] [--file <f>]... [--hw | --scratch] [--plc <name>]   compile in TIA Portal; errors point at file lines
+  rung session [dir] [--json]           inspect the existing TIA Portal without opening one
+  rung session [dir] --release [--save | --discard] close rung's background TIA Portal (discard loses unsaved changes)
+  rung open <file> [--save] [--dir <ws>]  open the object's editor in a TIA Portal window
+  rung upgrade <project.ap18> [--tia V20] [--timeout <min>]
+                                       a project of an older TIA Portal upgraded next to it (<folder>_V20; the original stays)
+  rung retrieve <archive.zap20> [--tia V20] [--timeout <min>]
+                                       an archive as a project in a folder next to it (rung init --project <archive> does it too)
+  rung report [dir]                    versions, this PC and the workspace's shape for a bug report (no code, names, paths or addresses)
+
+Code:
+  rung new <fb|fc|ob|db|udt|tags> <name> [--plc <PLC>] [--folder <a/b>] [--returns <type>] [--of <FB>] [--dir <workspace>] [--json]
+                                       create an object file offline
+  rung split [file]...                  a source with several objects (TIA's Generate source, a library) into one file per object, where rung keeps it
+  rung format [dir|file] [--check]     format SCL code as TIA Portal writes it, so a sync and a pull bring it back unchanged
+  rung lint [dir] [--file <f>]... [--json] [--max-warnings <n>]  the language server's checks of the files, in the terminal or CI (no TIA Portal); exit 1 on errors or more than n warnings
   rung who <name> [--file <f>] [--json]  who writes and who reads a tag, DB member or variable; where the writer is called from
+  rung why <file> <name> [--instance <DB>] [--json]  why a value is what the PLC has now: its writers, their branches and operands
+  rung impact <file> [--json]         what an interface change breaks: calls, instance DBs reinitialised, tests
+  rung xref <file|plc:object-address> [--json] [--fresh]
+                                       TIA Portal's cross-reference of an object: who uses it, HMI and alarms included
+                                       a mirrored file or plc: object address, not a physical I/O address such as %Q0.0
+                                       (kept while nothing mirrored changed; --fresh asks TIA Portal again)
   rung assignments [dir] [--json]      the assignment list: used inputs, outputs, bit memory, timers, counters; overlaps
   rung views [dir] [--offline]         read-only YAML views of hardware, HMI, technology objects, the project library, software units and SimaticML tag tables
-  rung hardware [dir] [--file <patch.yaml|json>] [--apply] [--json]  hardware snapshot, preview or guarded annotation apply
-  rung agents [dir]                    regenerate the project summary in AGENTS.md
-  rung mcp [dir]                       MCP server for AI agents (Claude Code, Codex, Cursor)
-  rung lsp [--stdio]                   language server for editors (VS Code, Zed, Neovim)
-  rung debug [--stdio]                 debug adapter (DAP) for editors: step through a test case, also backwards
-  rung doctor [dir] --fixture          round-trip probe; imports over objects (fixture projects only)
+  rung hardware [dir] [--file <patch.yaml|json>] [--apply] [--json]  the device configuration; preview or apply a patch to it
+  rung review [base..head] [--base <rev>] [--head <rev>] [--json|--md]  offline change report for the person reviewing it; default: working tree against HEAD
+  rung merge-driver %O %A %B %P       git's merge of SCL and tests: declarations and test cases both branches added stay
 
-PLC:
-  rung compile [dir] [--file <f>]... [--hw] [--plc <name>]   compile in TIA Portal; errors point at file lines
-  rung library [dir] [--json]                             list native library types and version GUIDs
-  rung library [dir] --file <type.libinfo> [--json]         inspect native V20 library metadata and raw XML hash
+Tests:
+  rung test [dir] [--junit <file>] [--filter <text> | --case <file#n>] [--strict] [--json [--observe]] [--coverage <lcov file>] [--against <git rev>]  run tests/**/*.test.yaml on the offline simulator (SCL, LAD, FBD, STL)
+  rung discover [config.yaml | --file <block>] [--against <rev>] [--fresh] [--out <new directory>] [--json]  find the input sequences on which your change behaves differently (default: every FB/FC changed since HEAD)
+  rung program-status <file> --capture <cycle.json> --instance <DB> [--why member] [--json]  replay one captured cycle of an SCL FB and compare it with what the PLC had
+  rung simulate [dir] [--address 127.0.0.2] [--port 8080] [--cycle 10] [--block <FB/FC>]
+                                       a virtual S7-1500: runs the program and answers the Web API (for rung live)
+
+Online:
+  rung connect [dir] [--pick] [--json] [--use <PG/PC interface>] [--plc <name>]
+                                       find the PLC on the named interface and remember it
+  rung connect [dir] --use <PG/PC interface> [--mode <mode>] [--number <n>] [--target <interface>]
+                                       save a connection you choose (rung interfaces lists them)
+  rung connect [dir] --address <ip> [--plc <name>]          V21: online address in rung.toml; V19/V20: project address in network.yaml
+  rung connect [dir] --address <ip> --project-address      use the address in the project (all TIA versions)
+  rung interfaces [dir] [--scan --use <PG/PC interface> [--number <n>]] [--plc <name>]
+                                       PG/PC interfaces and targets; --scan searches only the named interface
+  rung online [dir] [--off|--state] [--plc <name>] [--trust-certificate]  go online / offline, or show the online state
+  rung compare [dir] [--json] [--plc <name>] [--trust-certificate]       the project against the PLC (read-only); exit 2 if they differ
+  rung download [dir] [--hw|--no-hw] [--no-sw] [--all-blocks] [--allow <q>]... [--no-start] [--yes] [--plc <name>]
+                                       list the changes and ask you to type the PLC name before downloading;
+                                       cancel when TIA asks for a change you have not allowed (e.g. stop-cpu)
+  rung download [dir] --plan [--json] [--plc <name>]        compile and compare without downloading
+  rung upload [dir] --ip <address> [--use <PG/PC interface>] [--trust-certificate]  the PLC as a new station of the project (the PLC is only read)
+  rung live read <var>... [--dir <ws>] [--device <PLC>] [--transport s7commplus|webapi] [--json]
+                                     read values from the PLC (read-only)
+  rung live watch --file <block> [--instance <DB>] [--interval 500] [--reconnect-timeout 60] [--json]
+                                       monitor a block like TIA Portal: its values every interval (read-only)
+  rung live watch --table plc/<PLC>/watch/<table>.xml [--device <PLC>] [--json]  monitor a TIA watch table (read-only)
+  rung live watch <var>... [--interval 500] [--json]  these values every interval (read-only)
+  rung live diag [--dir <ws>] [--device <PLC>]  CPU diagnostics, and the diagnostic buffer through the Web API
+  rung live state --device <PLC> [--json]  CPU mode, cycle time and memory
+  rung live alarms --device <PLC> [--lcid 1033] [--stream] [--json]  active alarms and live changes
+  rung live trust --device <PLC> [--dir <ws>] [--expect-sha256 <hex>]  show the PLC's certificate and pin it
+  rung live modify <name> <SCL-literal> --device <PLC>  change one value on the PLC, after a preview and your confirmation
+  rung live run|stop --device <PLC>    put the CPU in RUN or STOP, after a preview and your confirmation
+  rung live modify|run|stop --confirm-stdin --json  editor confirmation over private stdin
+  rung live watch <block> --native-capture        take program-status samples even under the read-only lock
+  rung live watch|alarms --json --parent-stdio  editor stream ends when its parent closes stdin (alarms also needs --stream)
+  rung live-server [dir]              the shared live connection; the other live commands start it
+  rung trace record <signal>... --device <PLC> --out <new.json> [--duration 60] [--interval 100] [--dir <ws>] [--json]
+                                     record PLC signals (read-only; samples, not every cycle)
+  rung trace inspect <file.json> [--json]  show a recording
+  rung trace import <TIA-long-term.csv> --out <new.json> [--json]  a TIA Portal long-term trace as a recording
+
+Project library, alarm texts, technology objects, safety:
+  rung library [dir] [--json]                             the project library's types, versions and GUIDs
+  rung library [dir] --file <type.libinfo> [--json]         read an exported type version (V20, V21)
   rung library [dir] --file <type.libinfo> --preview [--device <plc>] [--json]
   rung library [dir] --file <type.libinfo> --apply --expected-revision <sha256> --expected-package-revision <sha256> [--device <plc>] [--json]
   rung library [dir] --type-guid <uuid> --version-guid <uuid> --export <new-dir> [--json]
@@ -160,36 +187,26 @@ PLC:
   rung library [dir] --master-copy <name> [--from <block>] --device <plc> (--preview | --apply --expected-revision <sha256>) [--json]
                                                           a master copy of a PLC block (--from), or a new block from a master copy
   rung alarms [dir] --device <plc> (--export <new.xlsx> | --file <edited.xlsx> --preview) [--json]
-  rung safety [dir] --device <plc> [--json]                 read-only offline safety service observation
+  rung safety [dir] --device <plc> [--json]                 the safety signature of the offline project (read-only)
   rung technology [dir] --device <plc> --name <object> (--export <new.xml> | --file <edited.xml> --preview) [--json]
   rung alarms|technology [dir] --device <plc> [--name <object>] --file <artifact> --apply --expected-revision <sha256> --expected-artifact-revision <sha256> [--json]
-  rung online [dir] [--off|--state] [--plc <name>] [--trust-certificate]  go online / offline, or show the online state
-  rung compare [dir] [--json] [--plc <name>] [--trust-certificate]       the project against the PLC (read-only); exit 2 if they differ
-  rung connect [dir] [--pick] [--json] [--plc <name>]       find the PLC on the network and remember it
-  rung connect [dir] --use <PG/PC interface> [--mode <mode>] [--number <n>] [--target <interface>]
-                                       save a connection you choose (rung interfaces lists them)
-  rung connect [dir] --address <ip> [--plc <name>]          V21: online address in rung.toml; V19/V20: project address in network.yaml
-  rung connect [dir] --address <ip> --project-address      use the address in the project (all TIA versions)
-  rung interfaces [dir] [--scan] [--plc <name>]             PG/PC interfaces and targets (+ reachable devices)
-  rung upload [dir] --ip <address> [--use <PG/PC interface>] [--trust-certificate]  the PLC as a new station of the project (the PLC is only read)
-  rung download [dir] [--hw|--no-hw] [--no-sw] [--all-blocks] [--allow <q>]... [--no-start] [--yes] [--plc <name>]
-                                       download to the PLC; asks you to type the PLC name first, and
-                                       cancels whenever TIA asks something not allowed (e.g. stop-cpu)
-  rung open <file> [--save] [--dir <ws>]  open the object's editor in a TIA Portal window
-  rung session [dir] [--json]           inspect the existing TIA Portal without opening one
-  rung session [dir] --release [--save | --discard] close rung's background TIA Portal (discard loses unsaved changes)
-  rung simulate [dir] [--address 127.0.0.2] [--port 8080] [--cycle 10] [--block <FB/FC>]
-                                       a virtual S7-1500: runs the SCL program and answers the Web API (for rung live)
-  rung setup openness [--grant]        register the bridge in the Openness whitelist (no "Openness access" prompt)
-  rung upgrade <project.ap18> [--tia V20] [--timeout <min>]
-                                       a project of an older TIA Portal upgraded next to it (<folder>_V20; the original stays)
-  rung retrieve <archive.zap20> [--tia V20] [--timeout <min>]
-                                       an archive as a project in a folder next to it (rung init --project <archive> does it too)
+
+Editors and agents:
+  rung lsp [--stdio]                   language server for editors (VS Code, Zed, Neovim)
+  rung debug [--stdio]                 debug adapter (DAP) for editors: step through a test case, also backwards
+  rung mcp [dir]                       MCP server for coding agents (Claude Code, Codex, Cursor)
+  rung agents [dir]                    regenerate the project summary in AGENTS.md
+  rung agent-mode [manual|ask|auto|bypass|reset] [--plc <name>] [--actions a,b] [--for 8h] [--json]
+                                       show agent permissions; a person changes them in their terminal
+  rung doctor [dir] --fixture          round-trip probe; imports over objects (fixture projects only)
 
 Environment:
-  RUNG_BRIDGE           path to rung-bridge-v20.exe (default: bundled/dev build)
-  RUNG_WEBAPI_PASSWORD  password of the PLC web server user for rung live
-  RUNG_PLC_PASSWORD     password of a protected CPU for rung download and rung upload
+  RUNG_BRIDGE           path to the bridge, rung-bridge-v<NN>.exe (default: the one that comes with rung)
+  RUNG_READ_ONLY        1: refuse every change to the PLC and the project
+  RUNG_PLC_PASSWORD     password of a protected CPU (online, compare, download, upload, live)
+  RUNG_PLC_HOSTS        approved PLC addresses (and SSH bridge destinations), separated by commas or spaces
+  RUNG_PLC_USER         the PLC user, for a CPU with user management
+  RUNG_WEBAPI_PASSWORD  password of the PLC web server user for rung live over the Web API
   RUNG_WEBAPI_HOSTS     allowed Web API origins for scripts and MCP, separated by commas
   RUNG_WEBAPI_INSECURE  1: skip Web API certificate verification
   RUNG_WEBAPI_ALLOW_HTTP  1: allow approved Web API hosts over plain HTTP
@@ -217,7 +234,7 @@ async function runBridge(args: string[], io: Io): Promise<number> {
     args = args.slice(2);
   }
   const own = defaultBridge(io.env);
-  const exe = io.env.RUNG_BRIDGE ? own.command : bridgeExecutable(io.env, tia);
+  const exe = io.env.RUNG_BRIDGE ? own.command : localTiaBridge(io.env, tia);
   const child = spawn(exe, [...own.args, ...args], { stdio: "inherit", windowsHide: true, env: bridgeEnv(io.env, args.includes("--read-only") ? { RUNG_READ_ONLY: "1" } : {}) });
   return await new Promise<number>((done) => {
     child.on("exit", (code) => done(code ?? 1));
@@ -251,7 +268,7 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
     ? codesysBridgeCommand(resolve(io.cwd, String(v.project)))
     : io.env.RUNG_BRIDGE
       ? defaultBridge(io.env)
-      : { command: bridgeExecutable(io.env, opener), args: [] };
+      : { command: "", args: [] }; // the bridge that comes with rung, looked up below when it starts here
   // with an explicit project the bridge may open it in the background when no TIA Portal has it open
   // --from-plc: a new project, and the running PLC uploaded into it as its station
   const fromPlc = v["from-plc"] === undefined ? undefined : uploadRequest(String(v["from-plc"]), v);
@@ -275,10 +292,11 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
   // --host: TIA Portal runs on another PC (this one is Linux or macOS); the bridge starts there over ssh
   const host = v.host as string | undefined;
   if (host && (codesys || !v.project)) throw new WorkspaceError("BAD_ARGUMENT", "rung init --host needs --project <path of the project on that PC>");
+  const password = fromPlc && await plcPassword(dir, fromPlc.address, io.env, webApiPrompt(io), host);
   const client = host
     ? await remoteBridge(host, "", args.slice(bridge.args.length), opener, io)
     : await BridgeClient.spawn({
-        command: bridge.command,
+        command: bridge.command || localTiaBridge(io.env, opener),
         args,
         env: bridgeEnv(io.env, "env" in bridge ? ((bridge.env ?? {}) as Record<string, string>) : {}),
         ...(codesys ? { closeTimeoutMs: 30_000 } : {}),
@@ -299,7 +317,7 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
     if (!fromPlc) checkDevices();
     if (fromPlc) {
       io.stderr(`reading the station at ${fromPlc.address} into ${info.path} (the PLC is only read) …\n`);
-      const code = reportUpload(io, await client.upload(fromPlc), fromPlc.address);
+      const code = reportUpload(io, await client.upload({ ...fromPlc, ...(password ? { password } : {}) }), fromPlc.address);
       if (code !== 0) return code;
       info = await client.projectInfo();
       checkDevices();
@@ -333,9 +351,6 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
     // setting git merges these files as text, as before
     if (!(await exists(ga))) await writeFile(ga, "* text=auto eol=lf\n*.scl merge=rung\n*.db merge=rung\n*.udt merge=rung\n*.test.yaml merge=rung\n");
     if (!(await exists(join(dir, "AGENTS.md")))) await writeFile(join(dir, "AGENTS.md"), await agentsTemplate(info.path));
-    const bridgeExe = io.env.RUNG_BRIDGE ?? (config.bridge.command || bridge.command);
-    const wl = /rung-bridge-v\d\d\.exe$/i.test(bridgeExe) ? await whitelistStatus(bridgeExe, `${tiaOf(tia).slice(1)}.0`) : "unknown";
-    if (wl === "missing" || wl === "stale") io.stderr(`rung: ${WHITELIST_HINT}\n`);
     io.stdout(`Bound ${dir} to ${info.path} (${tia}, devices: ${(devices.length ? devices : info.devices).join(", ")}).\n`);
     const writing = config.sync.import === "auto" && writesGranted(await readWrites(dir), config);
     if (writing) io.stdout(`Writes to TIA Portal are on for ${config.project.path}; rung writes off stops them.\n`);
@@ -380,9 +395,8 @@ async function cmdPull(dir: string, v: Record<string, unknown>, io: Io): Promise
         },
       });
       if (live) io.stderr("\n");
-      io.stdout(
-        `exported   ${report.exported}\nunchanged  ${report.unchanged}\nremoved    ${report.removed}\nread-only  ${report.readOnly}\nwarnings   ${report.warnings.length}\n`,
-      );
+      // one line, as rung sync prints it
+      io.stdout(`exported ${report.exported}  unchanged ${report.unchanged}  removed ${report.removed}  read-only ${report.readOnly}  warnings ${report.warnings.length}\n`);
       // a notice already shown on the last pull (a block kept as XML, one TIA has not compiled) is counted, not repeated
       const seenFile = join(dir, ".rung", "notices.json");
       // a cache, nothing more: unreadable or cut short, every notice is simply new again
@@ -455,7 +469,7 @@ function initHint(code: string, project: boolean): string | undefined {
 /** Options and positionals (after the command) each command takes: anything else is a typo worth stopping for. */
 export const COMMANDS: Record<string, { options: string[]; positionals: number }> = {
   "agent-mode": { options: ["dir", "plc", "actions", "for", "json"], positionals: 1 },
-  setup: { options: ["dry-run", "yes", "agents", "skills", "editors", "platforms", "scope", "grant"], positionals: 1 },
+  setup: { options: ["dry-run", "yes", "agents", "skills", "editors", "platforms", "scope", "grant", "remove"], positionals: 1 },
   check: { options: ["host", "json"], positionals: 0 },
   report: { options: [], positionals: 1 },
   format: { options: ["check"], positionals: 1 },
@@ -470,7 +484,7 @@ export const COMMANDS: Record<string, { options: string[]; positionals: number }
   "merge-driver": { options: [], positionals: 4 },
   init: { options: ["project", "tia", "device", "rebind", "new", "cpu", "from-plc", "use", "mode", "number", "host", "writes", "trust-certificate"], positionals: 1 },
   writes: { options: ["dir"], positionals: 1 },
-  backup: { options: ["from-plc", "out", "use", "mode", "number", "trust-certificate", "expect-sha256", "no-values", "device"], positionals: 3 },
+  backup: { options: ["from-plc", "out", "tia", "use", "mode", "number", "trust-certificate", "expect-sha256", "no-values", "device"], positionals: 3 },
   pull: { options: ["force", "verbose"], positionals: 1 },
   sync: { options: ["preview", "json"], positionals: 1 },
   watch: { options: [], positionals: 1 },
@@ -490,12 +504,12 @@ export const COMMANDS: Record<string, { options: string[]; positionals: number }
   lsp: { options: ["stdio"], positionals: 0 },
   debug: { options: ["stdio"], positionals: 0 },
   doctor: { options: ["fixture"], positionals: 1 },
-  compile: { options: ["file", "hw", "plc"], positionals: 1 },
+  compile: { options: ["file", "hw", "scratch", "plc"], positionals: 1 },
   online: { options: ["off", "state", "plc", "trust-certificate"], positionals: 1 },
   compare: { options: ["json", "plc", "trust-certificate"], positionals: 1 },
   connect: { options: ["pick", "json", "plc", "use", "mode", "number", "target", "address", "project-address"], positionals: 1 },
-  interfaces: { options: ["scan", "plc"], positionals: 1 },
-  download: { options: ["hw", "no-hw", "no-sw", "all-blocks", "allow", "no-start", "yes", "plc"], positionals: 1 },
+  interfaces: { options: ["scan", "use", "number", "plc"], positionals: 1 },
+  download: { options: ["hw", "no-hw", "no-sw", "all-blocks", "allow", "no-start", "yes", "plc", "plan", "json"], positionals: 1 },
   open: { options: ["dir", "save"], positionals: 1 },
   session: { options: ["release", "save", "discard", "json"], positionals: 1 },
   hardware: { options: ["file", "apply", "json","expected-artifact-revision"], positionals: 1 },
@@ -522,7 +536,7 @@ function misuse(cmd: string, v: Record<string, unknown>, positionals: string[]):
   const extra = positionals.slice(1 + spec.positionals);
   if (extra.length) return `rung ${cmd} takes ${spec.positionals === 0 ? "no arguments" : spec.positionals === 1 ? "one argument" : `${spec.positionals} arguments`}; unexpected: ${extra.join(" ")}`;
   // compile --hw compiles the hardware only: the files it was given would be left out without a word
-  const exclusive = [["ours", "theirs", "merged"], ["hw", "no-hw"], ["off", "state"], ["hw", "file"]].map((g) => g.filter((k) => v[k]));
+  const exclusive = [["ours", "theirs", "merged"], ["hw", "no-hw"], ["off", "state"], ["hw", "file"], ["hw", "scratch"]].map((g) => g.filter((k) => v[k]));
   const both = exclusive.find((g) => g.length > 1);
   if (both) return `${both.map((s) => "--" + s).join(" and ")} exclude each other`;
   return undefined;
@@ -534,6 +548,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
 
 async function mainCommand(argv: string[], io: Io): Promise<number> {
   if (argv[0] === "guard") return cmdGuard(argv.slice(1), io);
+  // git's habit: `rung help [command]` and `rung version`
+  if (argv[0] === "help") argv = [...argv.slice(1, 2), "--help"];
+  else if (argv[0] === "version" && argv.length === 1) argv = ["--version"];
   // the Windows end of a workspace on Linux or macOS (rung over ssh): the bridge itself, its arguments untouched
   if (argv[0] === "bridge") {
     if (argv.includes("--help") || argv.includes("-h")) {
@@ -590,6 +607,7 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
         filter: { type: "string" },
         case: { type: "string" },
         hw: { type: "boolean" },
+        scratch: { type: "boolean" },
         "no-hw": { type: "boolean" },
         "no-sw": { type: "boolean" },
         "all-blocks": { type: "boolean" },
@@ -604,7 +622,9 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
         "trust-certificate": { type: "boolean" },
         state: { type: "boolean" },
         scan: { type: "boolean" },
+        plan: { type: "boolean" },
         grant: { type: "boolean" },
+        remove: { type: "boolean" },
         agents: { type: "string" },
         skills: { type: "string" },
         editors: { type: "string" },
@@ -664,7 +684,7 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
     const cmd = argv.find((a) => !a.startsWith("-"));
     const spec = cmd ? COMMANDS[cmd] : undefined;
     const near = nearest(unknown.replace(/^-+/, "").replace(/=.*$/, ""), new Set([...(spec ? spec.options : Object.values(COMMANDS).flatMap((c) => c.options)), "help", "version"]));
-    io.stderr(`rung: ${spec ? `rung ${cmd} has no ${unknown}` : `unknown option ${unknown}`}${near ? `; did you mean --${near}?` : ""} (rung --help)\n`);
+    io.stderr(`rung: ${spec ? `rung ${cmd} has no ${unknown}` : `unknown option ${unknown}`}${near ? `; did you mean --${near}?` : ""} (rung ${spec ? `${cmd} ` : ""}--help)\n`);
     return 1;
   }
   const { values: v, positionals } = parsed;
@@ -675,7 +695,8 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
   const [cmd, target] = positionals;
   if (v.help || !cmd) {
     if (cmd && !COMMANDS[cmd]) {
-      io.stderr(`rung: unknown command ${cmd}; rung --help lists the commands\n`);
+      const near = nearest(cmd, Object.keys(COMMANDS).filter((c) => c !== "codesys-bridge"));
+      io.stderr(`rung: unknown command ${cmd}${near ? ` (did you mean rung ${near}?)` : ""}; rung --help lists the commands\n`);
       return 1;
     }
     io.stdout(cmd ? commandHelp(cmd, COMMANDS[cmd]!.options, HELP) : HELP);
@@ -683,7 +704,7 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
   }
   const wrong = misuse(cmd, v, positionals);
   if (wrong) {
-    io.stderr(`rung: ${wrong} (rung --help)\n`);
+    io.stderr(`rung: ${wrong} (rung ${cmd} --help)\n`);
     return 1;
   }
   const note = serverNote(cmd, !!process.stdin.isTTY);
@@ -694,8 +715,9 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
     setTimeout(() => process.exit(0), 200).unref(); // and should anything still hold the process, it ends anyway
     return 0;
   }
+  // the language server and the MCP server load their protocol libraries only for their own command
   if (cmd === "lsp") {
-    startLsp(io);
+    (await import("./lsp.js")).startLsp(io);
     await new Promise<void>(() => {}); // runs until the editor closes the connection
   }
   const dir = resolve(io.cwd, cmd === "live"||cmd==="trace" ? ((v.dir as string | undefined) ?? ".") : (target ?? "."));
@@ -728,7 +750,7 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
         return await cmdSafety(dir,v.device[0]!,io,!!v.json);
       case "alarms":
       case "technology":
-        if(v.device?.length!==1)throw new WorkspaceError("BAD_ARGUMENT","Native artifacts require exactly one --device");
+        if(v.device?.length!==1)throw new WorkspaceError("BAD_ARGUMENT","Name one PLC with --device");
         return await cmdProjectArtifact(cmd,dir,io,{device:v.device[0],name:v.name,exportPath:v.export,files:v.file as string[]|undefined,preview:!!v.preview,apply:!!v.apply,expectedRevision:v["expected-revision"],expectedArtifactRevision:v["expected-artifact-revision"],json:!!v.json});
       case "library":
         if ((v.device?.length ?? 0) > 1) throw new WorkspaceError("BAD_ARGUMENT", "Library import preview accepts one --device");
@@ -809,7 +831,8 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
         const failedOf = (f: (typeof results)[number]) => (f.error ? 1 : f.cases.filter((c) => !c.passed).length);
         if (v.json) {
           // for editors (the VS Code test explorer): results with the line of every case and failing step
-          io.stdout(JSON.stringify({ files: results }, null, 2) + "\n");
+          const observedValue = (_key: string, value: unknown) => typeof value === "number" && !Number.isFinite(value) ? String(value) : value;
+          io.stdout(JSON.stringify({ files: results }, v.observe ? observedValue : undefined, 2) + "\n");
           const n = results.reduce((k, f) => k + count(f), 0);
           return n ? (results.some((f) => failedOf(f)) ? 2 : 0) : 3;
         }
@@ -905,15 +928,17 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
         // (rung_check works; workspace tools answer with how to set one up)
         const ws = await findWorkspace(dir).catch(() => null);
         const config = ws ? await loadConfig(ws) : null;
+        const { serveStdio } = await import("@rung/mcp");
         await serveStdio({
           root: ws ?? dir,
           env: io.env,
+          install: installKind(io.env),
           ...(ws ? { liveFactory: (options) => brokerReader(ws, io.env, options), diagnosticFactory: async (options: { device?: string; limit: number }) => {
             const reader = await webApiFor(ws, io.env, { device: options.device, transport: "webapi" });
             try { return { provenance: "Web API diagnostic buffer", observedAt: new Date().toISOString(), entries: await reader.diagnosticBuffer(options.limit) }; }
             finally { await reader.logout().catch(() => undefined); }
           } } : {}),
-          ...(config ? { bridgeFactory: () => bridgeFor(config, io, importFlags(config)) } : {}),
+          ...(config ? { bridgeFactory: (scratch?: boolean) => bridgeFor(config, io, scratch ? ["--transient"] : importFlags(config)) } : {}),
           bridgeWhitelisted: () => whitelistStatus(bridgeExecutable(io.env, tiaOf(config?.project.tiaVersion))),
         });
         await new Promise<void>((r) => process.stdin.once("end", () => r())); // until the agent closes stdin
@@ -996,7 +1021,7 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
           if (next !== area) io.stdout(`${area ? "\n" : ""}${heading[a.area]}${of(a.device)}\n`);
           area = next;
           const tag = a.tags.map((t) => `${t.name} : ${t.dataType} (${t.table})`).join(", ") || "(no tag)";
-          const uses = a.uses.length ? `  used in ${a.uses.slice(0, 3).map(where).join(", ")}${a.uses.length > 3 ? ` and ${a.uses.length - 3} more` : ""}` : "";
+          const uses = a.uses.length ? `  used in ${a.uses.slice(0, 3).map((u) => where(u) + (u.tiaLine ? ` (TIA line ${u.tiaLine})` : "")).join(", ")}${a.uses.length > 3 ? ` and ${a.uses.length - 3} more` : ""}` : "";
           io.stdout(`  ${(a.address + (a.peripheral ? ":P" : "")).padEnd(10)} ${tag}${uses}\n`);
         }
         if (!r.items.length) io.stdout("no input, output or bit memory address is used\n");
@@ -1080,6 +1105,11 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
       const slow = e.code === "TIMEOUT" && (await whitelistStatus(bridgeExecutable(io.env)).catch(() => "unknown")) === "ok";
       const hint = slow ? "TIA Portal took longer than rung waited. Opening a project in a TIA Portal without window can take minutes after a reboot or for a new project; run the command again." : ((cmd === "init" ? initHint(String(e.code), !!v.project) : undefined) ?? HINTS[e.code]);
       if (hint) io.stderr(`hint: ${hint}\n`);
+      return 1;
+    }
+    const file = fileErrorText(e);
+    if (file) {
+      io.stderr(file);
       return 1;
     }
     throw e;

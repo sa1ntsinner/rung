@@ -30,7 +30,7 @@ export async function cmdProgramStatus(target: string | undefined, opts: { captu
     }) + "\n");
     else {
       io.stdout(`Reconstructed ${block.name} through ${scope.instance} from a historical capture; PLC execution is unverified.\n`);
-      for (const entry of result.trace) if (entry.kind === "statement") io.stdout(`  ${entry.line}: ${entry.statement}\n`);
+      for (const entry of result.trace) if (entry.kind === "statement") io.stdout(`  ${entry.line}: ${entry.statement}${entry.tiaLine ? ` (TIA line ${entry.tiaLine})` : ""}\n`);
       for (const difference of result.divergences) io.stdout(`  ${difference.path}: reconstructed ${JSON.stringify(difference.reconstructed)}, observed ${JSON.stringify(difference.observed)}\n`);
       if (result.why) io.stdout(whyLines(result.why).join("\n") + "\n");
     }

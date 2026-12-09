@@ -100,6 +100,28 @@ describe("rung setup", () => {
   });
 });
 
+describe("setup for VS Code", () => {
+  it("installs the rung extension from the Marketplace when this rung carries no rung-scl.vsix (npm)", () => {
+    const root = tmp();
+    const [a] = planSetup({ root, scope: "project", platforms: [], agents: [], skills: [], editors: ["vscode"] }, { RUNG_HOME: root }, root);
+    expect(a).toMatchObject({ kind: "run", command: "code", why: "VS Code: install the rung extension" });
+    if (a?.kind === "run" && !a.args[1]!.endsWith(".vsix")) {
+      expect(a.args).toEqual(["--install-extension", "sa1ntsinner.rung-scl"]);
+      // the plan says where it comes from, in one line
+      expect(summarizePlan([a])).toEqual(["run code --install-extension sa1ntsinner.rung-scl (downloads the rung extension from the Visual Studio Marketplace)"]);
+    }
+  });
+
+  it("says plainly when the Marketplace cannot be reached", async () => {
+    const script = join(tmp(), "offline.cjs");
+    writeFileSync(script, "console.error('Failed Installing Extensions: sa1ntsinner.rung-scl');\nconsole.error('getaddrinfo ENOTFOUND marketplace.visualstudio.com');\nprocess.exit(1);\n");
+    const offline = { kind: "run" as const, command: "node", args: [script], why: "VS Code: install the rung extension", marketplace: true };
+    await expect(applyAction(offline)).rejects.toThrow(
+      /^VS Code could not download the rung extension from the Visual Studio Marketplace \(getaddrinfo ENOTFOUND marketplace\.visualstudio\.com\)\. Check the internet connection and run rung setup again\.$/,
+    );
+  });
+});
+
 describe("setup and agent restrictions", () => {
   it("writes no deny rules: only hooks that follow the agent mode the person chose", () => {
     const root = tmp();

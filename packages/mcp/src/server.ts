@@ -10,12 +10,12 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { z } from "zod";
 import { diffIndices } from "node-diff3";
 import { AGENT_ACTIONS, BlobStore, isContained, loadConfig, normalizeText, parseAddress, plcReadOnly, realProbes, runChecks, StateStore, workspaceAgentModes, type ObjectState, type Probes } from "@rung/core";
-import { OwnerClient, cachedXref, confirmDelete, placeCompileMessages, renameObject, resolveConflict, syncOnce, type Diagnostic, type RenameReport, type SyncBridge, type SyncReport } from "@rung/sync";
+import { OwnerClient, cachedXref, confirmDelete, placeCompileMessages, renameObject, resolveConflict, scratchInputs, syncOnce, type Diagnostic, type RenameReport, type SyncBridge, type SyncReport } from "@rung/sync";
 import { WorkspaceIndex, sourceStamp, assignmentList, baseText, interfaceImpact, nearest, diagnostics as parseDiagnostics, uriOf, workspaceTests } from "@rung/lsp";
 import { CodeGraph } from "@rung/graph";
 import { WebApiClient, webApiHostAllowed, webApiHostRefusal, webApiTransport, type OnlineReadResult, type OnlineStateResult, type OnlineAlarmResult } from "@rung/live";
 import { explainStatic, requireAssertions, runTests } from "@rung/sim";
-import type { CompareOutcome, ConnectionTarget, XRefEntry } from "@rung/bridge-client";
+import type { BridgeClient, CompareOutcome, ConnectionTarget, ScratchCompileResult, XRefEntry } from "@rung/bridge-client";
 import { handover } from "./handover.js";
 import { reviewChanges } from "./review.js";
 
@@ -26,13 +26,14 @@ export interface McpContext {
   diagnosticFactory?: (options: { device?: string; limit: number }) => Promise<unknown>;
   liveFactory?: (options: { device?: string; transport?: string }) => Promise<{ readFrame?(names: string[]): Promise<OnlineReadResult>; read?(names: string[]): Promise<unknown>; state?(): Promise<OnlineStateResult>; alarms?(lcid: number): Promise<OnlineAlarmResult>; close(): Promise<void> }>;
   /** Starts a bridge for one-off operations when no `rung watch` owner is running. */
-  bridgeFactory?: () => Promise<
-    SyncBridge & { close(): Promise<void>; deleteObject?(a: string, e: string, o: string): Promise<unknown>; compare?(device: string, target?: ConnectionTarget): Promise<CompareOutcome>; xref?(address: string): Promise<XRefEntry[]> }
+  bridgeFactory?: (scratch?: boolean) => Promise<
+    SyncBridge & Partial<Pick<BridgeClient, "compileScratch">> & { close(): Promise<void>; deleteObject?(a: string, e: string, o: string): Promise<unknown>; compare?(device: string, target?: ConnectionTarget): Promise<CompareOutcome>; xref?(address: string): Promise<XRefEntry[]> }
   >;
   /** Whether the bridge is in the Openness whitelist (the CLI knows where the bridge is). */
   bridgeWhitelisted?: () => Promise<"ok" | "missing" | "stale" | "unknown">;
   /** What rung_check looks at; the real PC unless a test gives its own. */
   probes?: Probes;
+  install?: Probes["install"];
 }
 
 type Text = { content: ({ type: "text"; text: string } | { type: "resource_link"; name: string; uri: string; description: string })[]; structuredContent?: { result: unknown }; isError?: boolean };
@@ -48,6 +49,9 @@ function page<T>(items: T[], offset = 0, limit = 50) {
 
 /** Secondary collections share the tool's offset/limit; errors and conflicts are deliberately never shortened. */
 function details(value: unknown, offset = 0, limit = 50, key = ""): unknown {
+  // a sync of a large project can bring hundreds: 100 a page, and rung_diagnostics has them all
+  if (["warnings", "diagnostics"].includes(key) && Array.isArray(value) && (value.length > 100 || offset > 0))
+    return { ...page(value, offset, 100), rest: "rung_diagnostics pages every problem; rung://sync/{offset} pages this report" };
   if (["errors", "warnings", "diagnostics", "failures", "conflicts", "conflicted", "recoveryRequired", "crossing"].includes(key)) return value;
   if (Array.isArray(value)) {
     const items = value.map((item) => details(item, offset, limit));
@@ -57,11 +61,10 @@ function details(value: unknown, offset = 0, limit = 50, key = ""): unknown {
   return value;
 }
 
+/** Errors first, then the rest, one page at a time: a flood of errors pages too, errorCount stays complete. */
 function diagnosticPage<T extends { severity: string }>(items: T[], offset?: number, limit?: number) {
   const errors = items.filter((d) => d.severity === "error");
-  const other = page(items.filter((d) => d.severity !== "error"), offset, limit);
-  return { items: [...errors, ...other.items], total: items.length, errorCount: errors.length,
-    offset: other.offset, limit: other.limit, ...(other.nextOffset === undefined ? {} : { nextOffset: other.nextOffset }) };
+  return { ...page([...errors, ...items.filter((d) => d.severity !== "error")], offset, limit), errorCount: errors.length };
 }
 
 /** Hints describe the operation, never grant permission to write. The result envelope also supports text and arrays on older SDKs. */
@@ -175,8 +178,10 @@ const sourceHash = async (root: string, index: WorkspaceIndex) => {
   return "sha256:" + h.digest("hex").slice(0, 16);
 };
 
+const NO_WORKSPACE = (root: string) => `No rung workspace here (${root} has no rung.toml). Open the agent in one, or start rung mcp <workspace folder>. A person makes one with rung init --project <the .ap20 or .project>, then rung pull.`;
+
 export function createMcpServer(ctx: McpContext): McpServer {
-  const server = new McpServer({ name: "rung", version: "0.3.6" }, { instructions: SAFETY_RULES });
+  const server = new McpServer({ name: "rung", version: "0.3.7" }, { instructions: SAFETY_RULES });
   let lastSync: SyncReport | undefined;
   const syncResult = (report: SyncReport) => {
     lastSync = report;
@@ -187,6 +192,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
   let cache: { stamp: string; index: WorkspaceIndex; graph: CodeGraph; source: string } | undefined;
   /** The workspace as the files are now: reloaded whenever a source changed on disk since the last load. */
   const model = async () => {
+    // outside a workspace the folder may be a whole home directory: never walk it
+    if (!existsSync(join(ctx.root, "rung.toml"))) throw new Error(NO_WORKSPACE(ctx.root));
     const stamp = await sourceStamp(ctx.root);
     if (cache?.stamp !== stamp) {
       const index = new WorkspaceIndex();
@@ -207,7 +214,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   };
   /** Tools that sync, compile or change a workspace need one: the answer says how a person makes it. */
   const noWorkspace = (): Text | undefined =>
-    existsSync(join(ctx.root, "rung.toml")) ? undefined : fail(`${ctx.root} is not a rung workspace (no rung.toml). A person binds a folder to a project with rung init --project <path to the .ap20 or .project>, then rung pull.`);
+    existsSync(join(ctx.root, "rung.toml")) ? undefined : fail(NO_WORKSPACE(ctx.root));
   /** The mirrored object an address or a workspace path names. */
   const objectOf = async (addressOrPath: string) => {
     const p = workspacePath(ctx.root, addressOrPath);
@@ -307,7 +314,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     const none = noWorkspace(); if (none) return none;
     const planned = await withOwner((o) => o.request<SyncReport>("preview"));
     if (planned !== undefined) return json(previewResult(planned, offset, limit));
-    if (!ctx.bridgeFactory) return fail("No rung watch is running and no bridge is configured. Ask the human to start `rung watch`.");
+    if (!ctx.bridgeFactory) return fail("No rung watch is running and no bridge is configured. Ask the person to start `rung watch`.");
     const config = await loadConfig(ctx.root);
     const bridge = await ctx.bridgeFactory();
     try {
@@ -334,7 +341,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       if (none) return none;
       const viaOwner = await withOwner((o) => o.request<SyncReport | null>("syncNow"));
       if (viaOwner !== undefined) return viaOwner ? syncResult(viaOwner) : fail("rung watch is backing off after a bridge error; check rung_status");
-      if (!ctx.bridgeFactory) return fail("No rung watch is running and no bridge is configured. Ask the human to start `rung watch`.");
+      if (!ctx.bridgeFactory) return fail("No rung watch is running and no bridge is configured. Ask the person to start `rung watch`.");
       const config = await loadConfig(ctx.root);
       const bridge = await ctx.bridgeFactory();
       try {
@@ -354,6 +361,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "rung_diagnostics",
     { ...toolInfo("rung_diagnostics"), description: "Problems for one file or the whole workspace: SCL syntax/semantic checks plus TIA Portal compile errors and sync conflicts from the last sync.", inputSchema: { ...paging, path: z.string().optional().describe("workspace-relative file, e.g. plc/PLC_1/blocks/Fx_Motor.scl") } },
     async ({ path: given, offset, limit }) => {
+    const none = noWorkspace(); if (none) return none;
       const { index, source } = await model();
       const path = given === undefined ? undefined : await inside(given);
       if (given !== undefined && path === undefined) return outside(given);
@@ -376,10 +384,10 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool(
     "rung_compile",
     { ...toolInfo("rung_compile"),
-      description: "Compile objects in TIA Portal (needs rung watch or a bridge) and return compiler messages.",
-      inputSchema: { addresses: z.array(z.string()).optional().describe("addresses (plc:PLC_1/blocks/Fx_Motor) or workspace paths of the objects; none: the whole PLC"), device: z.string().optional() },
+      description: "Compile objects in TIA Portal. With scratch, apply local edits to a disposable project copy, compile the PLC, and report start-value changes.",
+      inputSchema: { addresses: z.array(z.string()).optional().describe("addresses (plc:PLC_1/blocks/Fx_Motor) or workspace paths; in scratch mode, omit to apply edited mirrored program files"), device: z.string().optional(), scratch: z.boolean().optional() },
     },
-    async ({ addresses: given, device }) => {
+    async ({ addresses: given, device, scratch }) => {
     const none = noWorkspace();
     if (none) return none;
     const addresses: string[] = [];
@@ -388,16 +396,25 @@ export function createMcpServer(ctx: McpContext): McpServer {
       if (!s && !a.startsWith("plc:")) return fail(`${a} is not a mirrored object${await meantObject(a)} (rung_list lists them)`);
       addresses.push(s?.address ?? a);
     }
-    const r = await withOwner((o) => o.request("compile", { addresses, device }));
-    if (r !== undefined) return json(r);
+    const formatScratch = async (result: ScratchCompileResult) => {
+      const states = await stateSnapshot(ctx.root);
+      return json({ ...result, messages: await placeCompileMessages(ctx.root, (a) => states.find((s) => s.address === a)?.path, result.messages, (f) => readFile(f, "utf8")) });
+    };
+    const r = await withOwner((o) => o.request(scratch ? "compileScratch" : "compile", { addresses, device }));
+    if (r !== undefined) return scratch ? formatScratch(r as ScratchCompileResult) : json(r);
     if (!ctx.bridgeFactory) return fail("No rung watch is running; start it to compile from the agent.");
     const config = await loadConfig(ctx.root).catch(() => undefined);
-    const b = await ctx.bridgeFactory();
+    if (scratch && config?.project.tiaVersion === "CODESYS") return fail("Scratch compile requires a TIA Portal project");
+    const b = await ctx.bridgeFactory(scratch);
     try {
       const dev = device ?? (await onlyDevice(b, config?.devices ?? []));
       if (!dev) return fail(`The project has several PLCs (${(await b.projectInfo()).devices.join(", ")}); pass device.`);
-      const msgs = await b.compile(dev, addresses);
       const states = await stateSnapshot(ctx.root);
+      if (scratch) {
+        if (!b.compileScratch) return fail("This bridge does not support scratch compile");
+        return formatScratch(await b.compileScratch(dev, await scratchInputs(ctx.root, states, dev, addresses)));
+      }
+      const msgs = await b.compile(dev, addresses);
       return json(await placeCompileMessages(ctx.root, (a) => states.find((s) => s.address === a)?.path, msgs, (f) => readFile(f, "utf8")));
     } finally {
       await b.close();
@@ -443,6 +460,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     { ...toolInfo("rung_assignments"), description: "Paged assignment list: input, output, bit memory, timer and counter addresses. Filter by area or address prefix. Summary includes tag/use counts; summary:false includes tags and uses, paged independently with detailOffset/detailLimit (default 10). Crossing overlaps are always reported. Read before choosing a free address.",
       inputSchema: { ...paging, area: z.enum(["I", "Q", "M", "T", "C"]).optional(), prefix: z.string().optional(), summary: z.boolean().optional(), device: z.string().optional(), detailOffset: z.number().int().min(0).optional(), detailLimit: z.number().int().min(1).max(50).optional() } },
     async ({ offset, limit, area, prefix, summary, device, detailOffset, detailLimit }) => {
+    const none = noWorkspace(); if (none) return none;
       const { index } = await model();
       const r = assignmentList(index, device);
       const rel = (u: { uri: string; line: number }) => `${relative(ctx.root, fileURLToPath(u.uri)).split(sep).join("/")}:${u.line + 1}`;
@@ -454,6 +472,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
 
   server.registerTool("rung_find_usages", { ...toolInfo("rung_find_usages"), description: "Every block that calls, instantiates, reads or writes a block, DB, UDT or tag (with the members touched).", inputSchema: { ...paging, name: z.string().describe("object name, e.g. Fx_Global, or a workspace path") } }, async ({ name, offset, limit }) => {
+    const none = noWorkspace(); if (none) return none;
     const { index, graph } = await model();
     const r = await resolveNode(graph, name);
     if ("error" in r) return fail(r.error);
@@ -500,6 +519,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "rung_graph",
     { ...toolInfo("rung_graph"), description: "Dependency queries over the code graph: callers, callees, impact (transitive dependants) or path (from name to `to`).", inputSchema: { ...paging, query: z.enum(["callers", "callees", "impact", "path"]), name: z.string(), to: z.string().optional() } },
     async ({ query, name, to, offset, limit }) => {
+    const none = noWorkspace(); if (none) return none;
       const { index, graph } = await model();
       const r = await resolveNode(graph, name);
       if ("error" in r) return fail(r.error);
@@ -524,6 +544,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
 
   server.registerTool("rung_explain", { ...toolInfo("rung_explain"), description: "What an object is: file, kind, interface (inputs/outputs/statics), read-only flag, sync status and who uses it.", inputSchema: { ...paging, name: z.string().describe("object name, address or workspace path") } }, async ({ name, offset, limit }) => {
+    const none = noWorkspace(); if (none) return none;
     const { index, graph } = await model();
     const r = await resolveNode(graph, name);
     if ("error" in r) return fail(r.error);
@@ -573,7 +594,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
 
   server.registerTool(
     "rung_resolve",
-    { ...toolInfo("rung_resolve"), description: "Resolve a sync conflict: 'theirs' takes TIA's version, 'ours'/'merged' keeps the current file (edit it first to merge) and sends it on the next sync.", inputSchema: { path: z.string(), mode: z.enum(["ours", "theirs", "merged"]) } },
+    { ...toolInfo("rung_resolve"), description: "Resolve a sync conflict. 'theirs' takes TIA Portal's version. 'merged' takes <file>.conflict once its <<<<<<< markers are gone (or the file itself, merged there, when the .conflict file was deleted). 'ours' keeps the file as it is. The next sync sends the result; replaced files go to .rung/recovery.", inputSchema: { path: z.string(), mode: z.enum(["ours", "theirs", "merged"]) } },
     async ({ path: given, mode }) => {
       const none = noWorkspace();
       if (none) return none;
@@ -599,7 +620,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     { ...toolInfo("rung_rename"),
       description:
         "Rename a block, PLC data type or tag table in TIA Portal. TIA keeps every call, instance DB and access pointing at it; rung moves the file and brings back every file and unit test that used the old name. Never rename by editing a block header: that creates a second block. The file must be synced first.",
-      inputSchema: { address: z.string().describe("address or workspace path of the object"), newName: z.string() },
+      inputSchema: { address: z.string().describe("address or workspace path of the object"), newName: z.string().min(1).describe("the new name, e.g. FB_Conveyor2") },
     },
     async ({ address, newName }) => {
       const none = noWorkspace();
@@ -718,6 +739,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "rung_test",
     { ...toolInfo("rung_test"), description: "Run the workspace unit tests (tests/**/*.test.yaml: set inputs, run cycles, advance virtual time, expect outputs; { within: 2s, expect: … }, always, never for timing) on rung's offline simulator (SCL, LAD, FBD, STL, structured text). Not a PLCSIM run: good for logic, not for timing-exact or system-instruction behaviour. A file's stubs: map stands in for what the simulator does not model (communication, diagnostics, motion, missing blocks, technology objects); results list what was stubbed. observe: true adds the block's outputs and statics after every step that runs cycles (to write expectations from; check them with the person before they become a test).", inputSchema: { ...paging, case: z.string().optional().describe("One case as tests/motor.test.yaml#0 (case number from 0), same as rung test --case"), strict: z.boolean().optional().describe("Fail cases that check nothing"), filter: z.string().optional(), observe: z.boolean().optional(), verbose: z.boolean().optional(), stepOffset: z.number().int().min(0).optional(), observationLimit: z.number().int().min(1).max(10).optional(), valueOffset: z.number().int().min(0).optional(), valueLimit: z.number().int().min(1).max(50).optional() } },
     async ({ case: selectedCase, strict, filter, observe, verbose, offset, limit, stepOffset, observationLimit, valueOffset, valueLimit }) => {
+    const none = noWorkspace(); if (none) return none;
       const { index, source } = await model();
       const selector = selectedCase ? /^(.+)#(\d+)$/.exec(selectedCase) : undefined;
       if (selectedCase && filter) return fail("give case or filter, not both");
@@ -744,7 +766,9 @@ export function createMcpServer(ctx: McpContext): McpServer {
       return json({ sourceHash: source, files: results.length, totalCases: cases.length, passed: cases.filter((c) => c.passed).length, failed: failures.length,
         // a pass with no expect: only ran; the person should know which passes checked nothing
         assertions: cases.reduce((n, c) => n + (c.assertions ?? 0), 0), passedWithoutChecks: cases.filter((c) => c.passed && !c.assertions).map((c) => `${c.file}: ${c.name}`),
-        errors: results.filter((f) => f.error).map(({ cases: _cases, ...f }) => f), failures,
+        errors: results.filter((f) => f.error).map(({ cases: _cases, ...f }) => f),
+        // the first failures at a glance; the pages below list every failing case
+        failures: failures.slice(0, 10), ...(failures.length > 10 ? { moreFailures: failures.length - 10 } : {}),
         ...page(selected, offset, limit ?? 5),
         stubs: page(results.flatMap((f) => (f.stubbed ?? []).map((s) => ({ file: f.file, ...s }))), offset, limit ?? 10) });
     },
@@ -810,7 +834,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool(
     "rung_check",
     { ...toolInfo("rung_check"), description: "What is installed on this PC (TIA Portal, Openness, PLCSIM, TwinCAT, CODESYS, editors, agents), what each enables, and what the person must install for a task. Call it before telling someone to use a tool they may not have.", inputSchema: {} },
-    async () => json(await runChecks(ctx.probes ?? realProbes(ctx.env ?? process.env, ctx.bridgeWhitelisted ?? (async () => "unknown")))),
+    async () => json(await runChecks(ctx.probes ?? realProbes(ctx.env ?? process.env, ctx.bridgeWhitelisted ?? (async () => "unknown"), ctx.install))),
   );
 
   server.registerTool(
@@ -865,12 +889,12 @@ export function createMcpServer(ctx: McpContext): McpServer {
     contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(diagnosticPage(await syncDiagnostics(ctx.root))) }],
   }));
   server.registerResource("diagnostics-page", new ResourceTemplate("rung://diagnostics/{offset}", { list: undefined }),
-    { description: "Last-sync diagnostics: every error plus 50 other messages from offset. Errors are never shortened.", mimeType: "application/json" }, async (uri, variables) => {
+    { description: "Last-sync diagnostics, 50 from offset, errors first; errorCount counts them all.", mimeType: "application/json" }, async (uri, variables) => {
       const offset = z.coerce.number().int().min(0).parse(variables.offset);
       return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(diagnosticPage(await syncDiagnostics(ctx.root), offset)) }] };
     });
   server.registerResource("sync-page", new ResourceTemplate("rung://sync/{offset}", { list: undefined }),
-    { description: "Last sync in this server session, paged without sending anything. Every warning and diagnostic stays complete.", mimeType: "application/json" }, async (uri, variables) => {
+    { description: "Last sync in this server session, paged without sending anything: 100 warnings and diagnostics a page.", mimeType: "application/json" }, async (uri, variables) => {
       if (!lastSync) throw new Error("No sync has run in this server session.");
       const offset = z.coerce.number().int().min(0).parse(variables.offset);
       return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(details(lastSync, offset)) }] };

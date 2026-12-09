@@ -11,7 +11,7 @@ import { WebApiClient } from "@rung/live";
 import { startVirtualPlc } from "../src/simulate.js";
 import { main } from "../src/main.js";
 import { liveMutations } from "../src/liveMutation.js";
-import { liveSelection } from "../src/liveServer.js";
+import { liveSelection, startLiveServer } from "../src/liveServer.js";
 
 const MAIN = `ORGANIZATION_BLOCK "Main"
 VERSION : 0.1
@@ -173,8 +173,10 @@ describe("rung simulate (virtual S7-1500)", () => {
   it("rung live read works against it end to end", async () => {
     const dir = workspace();
     const plc = await startVirtualPlc(dir, { host: "127.0.0.1", port: 0, cycleMs: 5 });
+    let closeBroker: (() => Promise<void>) | undefined;
     try {
       writeFileSync(join(dir, "rung.toml"), `format = 1\ndevices = []\n[project]\npath = "C:\\\\x.ap20"\ntiaVersion = "V20"\n[bridge]\ncommand = "x"\n[live.webapi]\nurl = "${plc.url}"\nuser = "any"\n`);
+      closeBroker = (await startLiveServer(dir, {})).close;
       const out: string[] = [];
       const err: string[] = [];
       const code = await main(["live", "read", '"Plant".speed'], { cwd: dir, stdout: (s) => out.push(s), stderr: (s) => err.push(s), env: { RUNG_WEBAPI_PASSWORD: "x" } });
@@ -182,7 +184,7 @@ describe("rung simulate (virtual S7-1500)", () => {
       expect(code).toBe(0);
       expect(out.join("")).toContain('"Plant".speed  10');
     } finally {
-      await plc.close();
+      try { await closeBroker?.(); } finally { await plc.close(); }
     }
   });
 
@@ -211,8 +213,10 @@ describe("rung simulate (virtual S7-1500)", () => {
     writeFileSync(join(blocks, "Lamp_DB.db"), 'DATA_BLOCK "Lamp_DB"\nVERSION : 0.1\nNON_RETAIN\n"Fx_Lamp"\n\nBEGIN\n\nEND_DATA_BLOCK\n');
     writeFileSync(join(blocks, "Main.scl"), MAIN.replace("END_ORGANIZATION_BLOCK", '\t"Lamp_DB"(On := TRUE);\nEND_ORGANIZATION_BLOCK'));
     const plc = await startVirtualPlc(dir, { host: "127.0.0.1", port: 0, cycleMs: 5 });
+    let closeBroker: (() => Promise<void>) | undefined;
     try {
       writeFileSync(join(dir, "rung.toml"), `format = 1\ndevices = []\n[project]\npath = "C:\\\\x.ap20"\ntiaVersion = "V20"\n[live.webapi]\nurl = "${plc.url}"\nuser = "any"\n`);
+      closeBroker = (await startLiveServer(dir, {})).close;
       const out: string[] = [];
       const err: string[] = [];
       let stop!: () => void;
@@ -234,8 +238,16 @@ describe("rung simulate (virtual S7-1500)", () => {
       const last = reads.at(-1)!.values!;
       expect(last["#On"]).toBe(true);
       expect(Number(last["#Count"])).toBeGreaterThan(0);
+      const text: string[] = [];
+      const textStop = Promise.withResolvers<void>();
+      expect(await main(["live", "watch", "--file", "plc/PLC_1/blocks/Fx_Lamp.scl"], {
+        ...io, stopSignal: textStop.promise,
+        stdout: s => { text.push(s); if (text.length === 2) textStop.resolve(); },
+      })).toBe(0);
+      expect(text[0]).toContain("3 values");
+      expect(text[1]!.trim().split("\n").map(row => row.trim().split(/\s+/)[0])).toEqual(["On", "Lit", "Count"]);
     } finally {
-      await plc.close();
+      try { await closeBroker?.(); } finally { await plc.close(); }
     }
   });
 

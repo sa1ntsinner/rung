@@ -4,7 +4,7 @@
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { WorkspaceError } from "@rung/core";
-import { LineIndex, WorkspaceIndex, nearest, parseAbsolute, scopedTo, usagesAt, usagesOfPath, type UsageSite, type Usages } from "@rung/lsp";
+import { LineIndex, WorkspaceIndex, nearest, parseAbsolute, scopedTo, tiaBodyLine, usagesAt, usagesOfPath, type UsageSite, type Usages } from "@rung/lsp";
 import { findWorkspace, type Io } from "./common.js";
 
 /** `"Line_DB".Pump.Running`, `Line_DB.Speed`, `#Speed`, `Levels[2]`: the names without quotes, # or index (any element counts). */
@@ -79,10 +79,13 @@ export async function cmdWho(dir: string, name: string | undefined, v: Record<st
   const hmiMirrored = index.hmi.tags.length > 0;
   const file = v.file ? pathToFileURL(resolve(io.cwd, String(v.file))).href : undefined;
   const where = (uri: string, start: number) => {
-    const text = index.docs.get(uri)?.text ?? "";
-    const pos = new LineIndex(text).position(start);
-    return { path: relative(ws, fileURLToPath(uri)).split(sep).join("/"), line: pos.line + 1, text: text.split("\n")[pos.line]?.trim() ?? "" };
+    const doc = index.docs.get(uri);
+    const text = doc?.text ?? "";
+    const pos = (doc?.lines ?? new LineIndex(text)).position(start);
+    const tiaLine = doc && tiaBodyLine(doc, start);
+    return { path: relative(ws, fileURLToPath(uri)).split(sep).join("/"), line: pos.line + 1, text: text.split("\n")[pos.line]?.trim() ?? "", ...(tiaLine ? { tiaLine } : {}) };
   };
+  const tia = (site: { tiaLine?: number }) => site.tiaLine ? ` (TIA line ${site.tiaLine})` : "";
   const scoped = file ? scopedTo(index, file) : index;
   // an address (%I0.0) means the tag at it, as TIA Portal's cross-reference reads it; without a tag, its uses in the code
   const key = /^%/.test(name.trim()) ? parseAbsolute(name.trim())?.address : undefined;
@@ -162,10 +165,10 @@ export async function cmdWho(dir: string, name: string | undefined, v: Record<st
   }
   const line = (s: UsageSite) => {
     const w = where(s.uri, s.start);
-    io.stdout(`  ${(s.block ?? "").padEnd(20)} ${w.path}:${w.line}  ${w.text}${s.whole ? "   (the whole structure)" : ""}\n`);
+    io.stdout(`  ${(s.block ?? "").padEnd(20)} ${w.path}:${w.line}  ${w.text}${s.whole ? "   (the whole structure)" : ""}${tia(w)}\n`);
     if (s.through) {
       const f = where(s.through.uri, s.through.start);
-      io.stdout(`  ${"".padEnd(20)}   as ${s.through.param}, from ${s.through.block} (${f.path}:${f.line})  ${f.text}\n`);
+      io.stdout(`  ${"".padEnd(20)}   as ${s.through.param}, from ${s.through.block} (${f.path}:${f.line})  ${f.text}${tia(f)}\n`);
     }
   };
   io.stdout(`${name}: ${r.writes.length} write${r.writes.length === 1 ? "" : "s"}, ${r.reads.length} read${r.reads.length === 1 ? "" : "s"}\n`);
@@ -176,7 +179,7 @@ export async function cmdWho(dir: string, name: string | undefined, v: Record<st
     line(s);
     for (const c of s.calledFrom ?? []) {
       const f = where(c.uri, c.start);
-      io.stdout(`  ${"".padEnd(20)}   called from ${c.block} (${f.path}:${f.line})\n`);
+      io.stdout(`  ${"".padEnd(20)}   called from ${c.block} (${f.path}:${f.line})${tia(f)}\n`);
     }
   }
   if (r.reads.length) io.stdout("reads\n");

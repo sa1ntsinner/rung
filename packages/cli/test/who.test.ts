@@ -29,6 +29,7 @@ describe("rung who", () => {
     expect(r.text).toContain('"Line_DB".Speed: 1 write, 1 read');
     expect(r.text).toMatch(/Set_Speed\s+plc\/PLC_1\/blocks\/Set_Speed\.scl:6 {2}"Line_DB"\.Speed := #v;/);
     expect(r.text).toMatch(/called from Main \(plc\/PLC_1\/blocks\/Main\.scl:3\)/);
+    expect(r.text).toContain('"Line_DB".Speed := #v; (TIA line 1)');
     expect(r.text).toMatch(/Fx_Drive\s+plc\/PLC_1\/blocks\/Fx_Drive\.scl:6/);
     expect(r.text).toContain("not seen: HMI");
   });
@@ -36,7 +37,7 @@ describe("rung who", () => {
   it("answers in JSON and says when a name is used nowhere", async () => {
     const r = await run("who", "Line_DB.Speed", "--json");
     const j = JSON.parse(r.text) as { writes: { block: string; calledFrom: { block: string }[] }[]; reads: unknown[] };
-    expect(j.writes).toEqual([expect.objectContaining({ block: "Set_Speed", calledFrom: [expect.objectContaining({ block: "Main" })] })]);
+    expect(j.writes).toEqual([expect.objectContaining({ block: "Set_Speed", tiaLine: 1, calledFrom: [expect.objectContaining({ block: "Main", tiaLine: 1 })] })]);
     expect(j.reads).toHaveLength(1);
     expect((await run("who", "Nowhere")).code).toBe(1);
   });

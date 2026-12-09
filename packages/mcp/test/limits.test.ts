@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { StateStore, defaultConfig, saveConfig } from "@rung/core";
-import { pull } from "@rung/sync";
+import { BlobStore, StateStore, bundleHash, defaultConfig, saveConfig, sha256 } from "@rung/core";
+import { OwnerServer, pull } from "@rung/sync";
 import { createMcpServer } from "../src/index.js";
 import { FakeBridge } from "../../sync/test/fake-bridge.js";
 
@@ -15,14 +15,35 @@ const BLOCKS = 240; // more than two pages of the largest limit (100)
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "rung-mcp-limits-"));
   const bridge = new FakeBridge();
-  for (let i = 0; i < BLOCKS; i++) bridge.add(`plc:PLC_1/blocks/FB_Mixing${i}`, {
-    content: `FUNCTION_BLOCK "FB_Mixing${i}"\nVAR_OUTPUT\n${Array.from({ length: 24 }, (_, n) => `Done${n} : Bool;`).join("\n")}\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n`,
-  });
   const config = defaultConfig(bridge.info.path, "V20", "fake");
   await saveConfig(root, config);
+  const dir = "plc/PLC_1/blocks";
+  mkdirSync(join(root, dir), { recursive: true });
+  const blobs = new BlobStore(root);
+  // This fixture starts with a mirrored workspace. The pagination tests don't need to publish each block.
+  const put = (text: string) => {
+    const hash = sha256(text);
+    const folder = join(blobs.dir, hash.slice(0, 2));
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, hash), text);
+    return hash;
+  };
   const state = await StateStore.open(root, { projectPath: bridge.info.path, tiaVersion: "V20", devices: [] });
-  await pull(root, bridge, state, { config });
-  await state.close();
+  try {
+    for (let i = 0; i < BLOCKS; i++) {
+      const name = `FB_Mixing${i}`;
+      const address = `plc:PLC_1/blocks/${name}`;
+      const path = `${dir}/${name}.scl`;
+      const content = `FUNCTION_BLOCK "${name}"\nVAR_OUTPUT\n${Array.from({ length: 24 }, (_, n) => `Done${n} : Bool;`).join("\n")}\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n`;
+      bridge.add(address, { content });
+      writeFileSync(join(root, path), content);
+      const files = [{ role: "primary", path, hash: put(content) }];
+      const { entry, id } = bridge.objects.get(address)!;
+      state.upsert({ address, path, form: "scl", files, fileHash: bundleHash(files), baseId: put(JSON.stringify(files)), tiaFingerprint: entry.fingerprint, tiaId: id, readOnly: false, warnings: [], status: "synced" });
+    }
+  } finally {
+    await state.close();
+  }
   const [a, b] = InMemoryTransport.createLinkedPair();
   await createMcpServer({ root, bridgeFactory: async () => Object.assign(bridge, { close: async () => {} }) }).connect(a);
   const client = new Client({ name: "limits", version: "1" });
@@ -154,5 +175,48 @@ describe("MCP result contracts", () => {
     expect(second.items[0].uses.items).toHaveLength(4);
     expect(second.items[0].tags.items[0]).not.toEqual(first.items[0].tags.items[0]);
     await reader.close();
+  });
+
+  it("pages a flood of errors and failing tests too: errors first, every count complete", async () => {
+    writeFileSync(join(root, ".rung", "diagnostics.json"), JSON.stringify({ items: Array.from({ length: 800 }, (_, n) => ({ severity: "error", code: "COMPILE", path: `plc/PLC_1/blocks/FB_Mixing${n % BLOCKS}.scl`, message: `compile error ${n}: the tag #undeclared_${n} is not defined` })) }));
+    const answer = (r: unknown) => (r as { content: { text: string }[] }).content[0]!.text;
+    const diagnostics = answer(await client.callTool({ name: "rung_diagnostics", arguments: {} }));
+    expect(diagnostics.length).toBeLessThan(25_000);
+    expect(JSON.parse(diagnostics)).toMatchObject({ counts: { sync: 800 }, syncPaging: { total: 800, errorCount: 800, nextOffset: 50 } });
+    mkdirSync(join(root, "tests"), { recursive: true });
+    const cases = Array.from({ length: 120 }, (_, n) => [`  - name: case ${n} expects what the block never does`, "    steps:", "      - cycle: 1", "      - expect: { Done0: true, Done1: true, Done2: true }"]);
+    writeFileSync(join(root, "tests", "flood.test.yaml"), ["block: FB_Mixing0", "cases:", ...cases.flat(), ""].join("\n"));
+    const tests = answer(await client.callTool({ name: "rung_test", arguments: { filter: "flood" } }));
+    expect(tests.length).toBeLessThan(25_000);
+    expect(JSON.parse(tests)).toMatchObject({ totalCases: 120, failed: 120, total: 120, nextOffset: 5 });
+  });
+});
+
+
+describe("rung_sync answers", () => {
+  it("cap warnings and diagnostics like every other list, and say where the rest is", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rung-mcp-syncflood-"));
+    await saveConfig(root, defaultConfig("C:\\fx\\Flood.ap20", "V20", "fake"));
+    // a rung watch whose pass found 300 uncompiled blocks and 300 compile errors
+    const many = (kind: string) => Array.from({ length: 300 }, (_, n) => ({ address: `plc:PLC_1/blocks/FB_Stale${n}`, path: `plc/PLC_1/blocks/FB_Stale${n}.scl`, severity: "error", code: kind, message: `${kind} ${n}: not compiled in TIA Portal since its last change` }));
+    const report = { exported: 300, imported: 0, created: 0, merged: 0, unchanged: 0, conflicts: 0, removed: 0, pendingDeletes: 0, warnings: many("INCONSISTENT"), diagnostics: many("COMPILE") };
+    const owner = await OwnerServer.start(root, { syncNow: async () => report });
+    try {
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await createMcpServer({ root }).connect(a);
+      const client = new Client({ name: "sync-flood", version: "1" });
+      await client.connect(b);
+      const text = ((await client.callTool({ name: "rung_sync", arguments: {} })) as { content: { text: string }[] }).content[0]!.text;
+      expect(text.length).toBeLessThan(40_000);
+      const answer = JSON.parse(text);
+      for (const key of ["warnings", "diagnostics"]) {
+        expect(answer[key]).toMatchObject({ total: 300, nextOffset: 100, rest: expect.stringContaining("rung_diagnostics") });
+        expect(answer[key].items).toHaveLength(100);
+      }
+      const page2 = JSON.parse(((await client.readResource({ uri: "rung://sync/100" })).contents[0] as { text: string }).text);
+      expect(page2.warnings).toMatchObject({ total: 300, offset: 100, nextOffset: 200 });
+    } finally {
+      await owner.close();
+    }
   });
 });

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 // The MCP tools do what their descriptions promise, and when they cannot, say what to do next.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StateStore, defaultConfig, saveConfig, type RungConfig } from "@rung/core";
+import * as core from "@rung/core";
 import { pull } from "@rung/sync";
 import { createMcpServer, type McpContext } from "../src/index.js";
 import { FakeBridge } from "../../sync/test/fake-bridge.js";
@@ -39,19 +40,59 @@ async function workspace(cfg: (c: RungConfig) => void = () => {}) {
 }
 
 describe("rung mcp outside a workspace", () => {
+  it("uses the CLI installation kind when checking the bridge", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rung-mcp-install-"));
+    const windows = async () => ({ installed: [{ name: "Totally Integrated Automation Portal V21", version: "21" }], opennessApis: ["V21"], opennessRegistered: [], inOpennessGroup: true, codesys: [], twincatDir: null });
+    const realProbes = core.realProbes;
+    const probes = vi.spyOn(core, "realProbes").mockImplementation((env, bridge, install) => ({
+      ...realProbes(env, bridge, install),
+      platform: "win32", windows, which: () => null, exists: () => false,
+    }));
+    try {
+      const call = await connect(root, { install: "npm" });
+      expect((await call("rung_check")).text).toContain("npm install -g @rung-plc/cli");
+    } finally { probes.mockRestore(); }
+  });
   it("tools that need one say how a person makes one, instead of reporting an empty workspace", async () => {
     // a PC with nothing installed: what rung_check finds is not the point here, and probing a real one can take long
     const probes = { platform: "linux" as const, nodeVersion: "v22.0.0", windows: async () => null, which: () => null, vscodeExtensions: async () => null, zedExtensions: () => null, exists: () => false, home: tmpdir(), bridgeWhitelisted: async () => "unknown" as const };
-    const call = await connect(mkdtempSync(join(tmpdir(), "rung-mcp-none-")), { probes });
-    for (const tool of ["rung_status", "rung_sync", "rung_list", "rung_compile", "rung_download_request"]) {
-      const r = await call(tool);
-      expect([tool, r.isError, r.text]).toEqual([tool, true, expect.stringMatching(/is not a rung workspace \(no rung\.toml\)\. A person binds a folder to a project with rung init --project <path to the \.ap20 or \.project>, then rung pull\.$/)]);
+    // a folder full of sources that is no workspace (a home folder, a TwinCAT tree): nothing in it is scanned
+    const dir = mkdtempSync(join(tmpdir(), "rung-mcp-none-"));
+    mkdirSync(join(dir, "deep", "er"), { recursive: true });
+    writeFileSync(join(dir, "deep", "er", "FB_Stray.scl"), MOTOR.replace("Fx_Motor", "FB_Stray"));
+    const call = await connect(dir, { probes });
+    const args: Record<string, Record<string, unknown>> = { rung_find_usages: { name: "FB_Stray" }, rung_explain: { name: "FB_Stray" }, rung_graph: { query: "callers", name: "FB_Stray" }, rung_why: { path: "deep/er/FB_Stray.scl", name: "nope" }, rung_impact: { path: "deep/er/FB_Stray.scl" } };
+    for (const tool of ["rung_status", "rung_sync", "rung_list", "rung_compile", "rung_download_request", "rung_diagnostics", "rung_assignments", "rung_find_usages", "rung_explain", "rung_graph", "rung_test", "rung_why", "rung_impact"]) {
+      const r = await call(tool, args[tool] ?? {});
+      expect([tool, r.isError, r.text]).toEqual([tool, true, `No rung workspace here (${dir} has no rung.toml). Open the agent in one, or start rung mcp <workspace folder>. A person makes one with rung init --project <the .ap20 or .project>, then rung pull.`]);
     }
     expect((await call("rung_check")).isError).toBe(false);
   });
 });
 
 describe("rung mcp tools", () => {
+  it("scratch compile sends the local source and returns start-value changes", async () => {
+    const { root, bridge } = await workspace();
+    const file = "plc/PLC_1/blocks/Fx_Motor.scl";
+    const edited = MOTOR.replace("#nope := 1;", "#nope := 4;");
+    writeFileSync(join(root, file), edited);
+    const asked: unknown[] = [];
+    const bridgeFactory: McpContext["bridgeFactory"] = async (scratch) => Object.assign(bridge, {
+      close: async () => {},
+      compileScratch: async (device: string, inputs: unknown) => {
+        asked.push({ scratch, device, inputs });
+        return { messages: [], unchecked: [], startValues: [{ address: "plc:PLC_1/blocks/Fx_Motor", member: "Filter.Lag", before: "0.5", after: "25.0" }] };
+      },
+    });
+    const call = await connect(root, { bridgeFactory });
+    const result = await call("rung_compile", { scratch: true, addresses: [file] });
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.text).startValues).toMatchObject([{ member: "Filter.Lag", before: "0.5", after: "25.0" }]);
+    expect(asked).toEqual([{ scratch: true, device: "PLC_1", inputs: [
+      { address: "plc:PLC_1/blocks/Fx_Motor", form: "scl", primary: "obj.scl", files: [{ name: "obj.scl", content: edited }] },
+    ] }]);
+  });
+
   it("refuses the old sync preview argument before opening a bridge", async () => {
     const { root } = await workspace();
     let opened = false;

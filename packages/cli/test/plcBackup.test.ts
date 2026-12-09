@@ -63,6 +63,14 @@ describe("rung backup --from-plc", () => {
     await writeFile(join(r.dir, "cpu.json"), "{}");
     expect(await cmdBackupVerify(r.dir, r.io)).toBe(1);
   });
+  it("uploads into a project of the TIA Portal --tia names (V21: .ap21)", async () => {
+    const { steps } = fakes();
+    const projects: string[] = [];
+    const init = steps.init;
+    steps.init = async (dir, v, io) => { projects.push(String(v.project)); return init(dir, v, io); };
+    expect((await run(steps, { tia: "V21" })).code).toBe(0);
+    expect(projects[0]).toMatch(/upload[\\/]upload\.ap21$/);
+  });
   it("refuses a folder that is not empty before reading anything", async () => {
     const root = await mkdtemp(join(tmpdir(), "rung-plcbackup-"));
     await mkdir(join(root, "b")); await writeFile(join(root, "b", "x"), "");

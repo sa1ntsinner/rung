@@ -8,18 +8,19 @@ import { isIPv4 } from "node:net";
 import { createInterface } from "node:readline/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { addressChange, candidates, describe, notFoundMessage, reachable, saveTarget, targetOf, withNetworkAddress, type Candidate } from "./connect.js";
-import { WorkspaceError, assertPlcWritable, loadConfig, parseAddress, writeFileAtomic, type RungConfig } from "@rung/core";
-import type { BridgeClient, CompareOutcome, CompileMessage, ConnectionOptions, ConnectionTarget, DownloadOutcome, OnlineCredentials, OnlineStatus, ProjectInfo, UploadOutcome, UploadRequest } from "@rung/bridge-client";
-import { OwnerClient, placeCompileMessages, recordCompile } from "@rung/sync";
+import { WorkspaceError, assertPlcWritable, loadConfig, parseAddress, writeFileAtomic, type ObjectState, type RungConfig } from "@rung/core";
+import type { BridgeClient, CompareOutcome, CompileMessage, ConnectionOptions, ConnectionTarget, DownloadOutcome, OnlineCredentials, OnlineStatus, ProjectInfo, ScratchCompileResult, UploadOutcome, UploadRequest } from "@rung/bridge-client";
+import { plcPassword, webApiPrompt } from "./webApiTrust.js";
+import { OwnerClient, placeCompileMessages, recordCompile, scratchInputs } from "@rung/sync";
 import { bridgeFor, findWorkspace, importFlags, type Io } from "./common.js";
 
 /**
  * Read-only view of .rung/state.json. These commands only look up paths and addresses, so they must not take
  * the state lock: rung watch holds it while it runs.
  */
-async function snapshot(ws: string): Promise<{ address: string; path: string }[]> {
+async function snapshot(ws: string): Promise<ObjectState[]> {
   try {
-    const doc = JSON.parse(await readFile(join(ws, ".rung", "state.json"), "utf8")) as { objects?: Record<string, { address: string; path: string }> };
+    const doc = JSON.parse(await readFile(join(ws, ".rung", "state.json"), "utf8")) as { objects?: Record<string, ObjectState> };
     return Object.values(doc.objects ?? {});
   } catch {
     return [];
@@ -46,6 +47,7 @@ class PlcLink {
     private readonly headless = true,
     /** Its own bridge opens the project in a TIA Portal with window when none has it (rung open). */
     private readonly window = false,
+    private readonly scratch = false,
   ) {
     PlcLink.open.add(this);
   }
@@ -55,9 +57,9 @@ class PlcLink {
     if (this.owner) return this.owner.request<T>(method, params);
     // a compile in a TIA Portal rung opened without a window is kept only if the project is saved when it closes;
     // that is a write into the project, so only where this workspace may write
-    const save = this.config.sync.import === "auto" && !this.config.writesOff && this.config.sync.save !== "never";
+    const save = !this.scratch && this.config.sync.import === "auto" && !this.config.writesOff && this.config.sync.save !== "never";
     const config = this.headless ? this.config : { ...this.config, tia: { ...this.config.tia, start: "never" as const } };
-    this.bridge ??= bridgeFor(config, this.io, [...(this.download && this.config.download.enabled ? ["--allow-download"] : []), ...(save ? ["--save-after-import"] : []), ...(this.window ? ["--open-window"] : [])]);
+    this.bridge ??= bridgeFor(config, this.io, [...(this.download && this.config.download.enabled ? ["--allow-download"] : []), ...(save ? ["--save-after-import"] : []), ...(this.window ? ["--open-window"] : []), ...(this.scratch ? ["--transient"] : [])]);
     return direct(await this.bridge);
   }
 
@@ -71,8 +73,8 @@ class PlcLink {
 }
 
 /** The PLC's password and user come from the environment; certificate consent belongs to this run only. */
-function plcCredentials(io: Io, trustCertificate: boolean): OnlineCredentials | undefined {
-  const password = io.env.RUNG_PLC_PASSWORD;
+async function plcCredentials(root: string, address: string | undefined, io: Io, trustCertificate: boolean, nonInteractive?: boolean, bridgeHost?: string): Promise<OnlineCredentials | undefined> {
+  const password = await plcPassword(root, address, io.env, webApiPrompt(io, nonInteractive), bridgeHost);
   return password || trustCertificate ? {
     ...(password ? { password, ...(io.env.RUNG_PLC_USER ? { user: io.env.RUNG_PLC_USER } : {}) } : {}),
     ...(trustCertificate ? { trustCertificate: true } : {}),
@@ -104,21 +106,34 @@ const canPrompt = (io: Io) => !!io.prompt || !!process.stdin.isTTY;
  * PLC found on the network by its project address, which is then saved to rung.toml. Returns undefined when
  * TIA Portal's own remembered connection applies.
  */
-async function ensureTarget(link: PlcLink, ws: string, config: RungConfig, io: Io, device: string, purpose: "online" | "connect" | "download", force = false, json = false): Promise<ConnectionTarget | undefined> {
+async function ensureTarget(link: PlcLink, ws: string, config: RungConfig, io: Io, device: string, purpose: "online" | "connect" | "download", force = false, json = false, searchOn?: { name: string; number: number }): Promise<ConnectionTarget | undefined> {
   // a command's --json output is JSON only: what finding the PLC has to say goes to stderr
   const say = json ? io.stderr : io.stdout;
   const saved = targetOf(config, device);
   if (saved && !force) return saved;
-  if (purpose === "online" && !force) {
-    const quick = await link.call<ConnectionOptions>("connections", { device, scan: false }, (b) => b.connections(device, false));
-    if (quick.configured) return undefined;
-  }
+  const listed = await link.call<ConnectionOptions>("connections", { device }, (b) => b.connections(device));
+  if (purpose === "online" && !force && listed.configured) return undefined;
   // Factory addresses repeat on every network (192.168.0.1, 192.168.1.1): another machine can answer at the
   // project's address. Going online only reads, but a download target is always chosen by a person.
   const auto = purpose !== "download";
-  io.stderr(`rung: looking for ${device} on the network (up to half a minute)…\n`);
-  const options = await link.call<ConnectionOptions>("connections", { device, scan: true }, (b) => b.connections(device, true));
-  const all = candidates(options);
+  // TIA Portal's search sends to the network: rung searches only the PG/PC interface the person names (as TIA
+  // Portal's own Go online dialog does), never every one this PC has (a VPN to a machine is one of them)
+  let on = searchOn ? namedInterface(listed, searchOn) : undefined;
+  if (!on) {
+    const pcs = interfacesOf(listed);
+    if (!pcs.length) throw new WorkspaceError("NO_TARGET", notFoundMessage(device, listed));
+    const how = `rung searches only a PG/PC interface you name: rung connect --pick --use "${pcs[0]!.name}" (TIA Portal offers ${pcs.map((p) => `"${p.name}"`).join(", ")})`;
+    if (!canPrompt(io)) throw new WorkspaceError("NO_TARGET", auto ? how : `rung never picks a PLC to download to by itself, and ${device} has no saved connection. ${how}`);
+    say(`${device} has no saved connection. PG/PC interfaces TIA Portal offers:\n`);
+    pcs.forEach((p, i) => say(`  ${i + 1}) ${p.name}${p.number > 1 ? ` (${p.number})` : ""}\n`));
+    const chosen = pcs[Number((await ask(io, `Search which PG/PC interface for ${device}? rung sends nothing to the others. Number (1-${pcs.length}): `)).trim()) - 1];
+    if (!chosen) throw new WorkspaceError("NO_TARGET", "no PG/PC interface chosen; nothing was searched");
+    on = chosen;
+  }
+  io.stderr(`rung: looking for ${device} on ${on.name} (up to half a minute)…\n`);
+  const scan = on;
+  const options = await link.call<ConnectionOptions>("connections", { device, scan }, (b) => b.connections(device, scan));
+  const all = candidates(options).filter((c) => c.target.pcInterface === scan.name && (c.target.pcInterfaceNumber ?? 1) === scan.number);
   const matches = all.filter((c) => c.reason === "address-match");
   const sims = all.filter((c) => c.reason === "simulation");
   let pick: Candidate | undefined = !auto || force ? undefined : matches.length === 1 ? matches[0] : matches.length === 0 && sims.length === 1 ? sims[0] : undefined;
@@ -175,6 +190,21 @@ function interfaceNumber(v: Record<string, unknown>): number {
   return n;
 }
 
+/** The PG/PC interfaces TIA Portal offers for going online, each once. */
+function interfacesOf(c: ConnectionOptions): { name: string; number: number }[] {
+  const out = new Map<string, { name: string; number: number }>();
+  for (const m of c.modes) for (const p of m.pcInterfaces) if (p.targetInterfaces.length) out.set(`${p.name}\0${p.number}`, { name: p.name, number: p.number });
+  return [...out.values()];
+}
+
+/** The PG/PC interface named with --use, in TIA Portal's spelling; one it does not offer is refused before anything is searched. */
+function namedInterface(c: ConnectionOptions, use: { name: string; number: number }): { name: string; number: number } {
+  const pcs = interfacesOf(c);
+  const found = pcs.find((p) => p.name.toUpperCase() === use.name.toUpperCase() && p.number === use.number);
+  if (!found) throw new WorkspaceError("BAD_ARGUMENT", `TIA Portal has no PG/PC interface "${use.name}"${use.number > 1 ? ` (${use.number})` : ""} for ${c.device}; it has ${pcs.map((p) => `"${p.name}"`).join(", ") || "none"}. Nothing was searched.`);
+  return found;
+}
+
 /** A connection typed on the command line, as TIA Portal spells it; one TIA Portal does not offer is refused with what it does offer. */
 function offeredTarget(t: ConnectionTarget, c: ConnectionOptions): ConnectionTarget {
   const same = (a: string, b: string) => a.toUpperCase() === b.toUpperCase();
@@ -194,14 +224,16 @@ export async function cmdConnect(dir: string, v: Record<string, unknown>, io: Io
   const { ws, config, link } = await workspace(dir, io);
   if (v.address) assertPlcWritable(config, v.plc as string | undefined, io.env);
   const device = await deviceOf(config, v, ws, link);
-  if (v.use) {
+  // --use with --pick or --json names the PG/PC interface to search; alone it is the connection itself
+  const use = v.use ? { name: String(v.use), number: interfaceNumber(v) } : undefined;
+  if (v.use && !v.pick && !v.json) {
     const typed: ConnectionTarget = { mode: (v.mode as string | undefined) ?? "PN/IE", pcInterface: String(v.use), pcInterfaceNumber: interfaceNumber(v), ...(v.target ? { targetInterface: String(v.target) } : {}) };
     // checked against what TIA Portal offers now, not at the first online command; without TIA Portal, saved as typed
     // (CODESYS takes any gateway address: --use 192.168.1.10 --mode TCP)
     const offered =
       config.project.tiaVersion === "CODESYS"
         ? undefined
-        : await link.call<ConnectionOptions>("connections", { device, scan: false }, (b) => b.connections(device, false)).catch((e: { code?: string }) => {
+        : await link.call<ConnectionOptions>("connections", { device }, (b) => b.connections(device)).catch((e: { code?: string }) => {
             if (["TIA_NOT_RUNNING", "NO_PROJECT"].includes(e.code ?? "")) return undefined;
             throw e;
           });
@@ -221,7 +253,7 @@ export async function cmdConnect(dir: string, v: Record<string, unknown>, io: Io
       io.stdout(`${device}: go online at ${ip}; saved in rung.toml, the project stays unchanged\n`);
       return 0;
     }
-    const options = await link.call<ConnectionOptions>("connections", { device, scan: false }, (b) => b.connections(device, false));
+    const options = await link.call<ConnectionOptions>("connections", { device }, (b) => b.connections(device));
     const change = addressChange(options, ip);
     if (!change) {
       io.stdout(`${device} already has ${ip} in the project\n`);
@@ -231,28 +263,32 @@ export async function cmdConnect(dir: string, v: Record<string, unknown>, io: Io
     return 0;
   }
   if (v.json) {
-    const options = await link.call<ConnectionOptions>("connections", { device, scan: true }, (b) => b.connections(device, true));
-    const all = candidates(options);
+    const listed = await link.call<ConnectionOptions>("connections", { device }, (b) => b.connections(device));
+    const on = use ? namedInterface(listed, use) : undefined;
+    const options = on ? await link.call<ConnectionOptions>("connections", { device, scan: on }, (b) => b.connections(device, on)) : listed;
+    const all = candidates(options).filter((c) => !on || (c.target.pcInterface === on.name && (c.target.pcInterfaceNumber ?? 1) === on.number));
+    const pcs = interfacesOf(listed);
+    const notFound = all.length ? null : on ? notFoundMessage(device, options) : `Nothing was searched: rung searches only a PG/PC interface you name (--use). TIA Portal offers ${pcs.map((p) => `"${p.name}"`).join(", ") || "none"}.`;
     const choice = (c: Candidate) => ({ ...c, label: describe(c), ...(c.found && addressChange(options, c.found.address) ? { addressChange: addressChange(options, c.found.address) } : {}) });
-    io.stdout(JSON.stringify({ device, saved: targetOf(config, device) ?? null, configuredInTia: options.configured, plcAddresses: options.plcAddresses, candidates: all.map(choice), reachable: reachable(options).map(choice), notFound: all.length ? null : notFoundMessage(device, options) }, null, 2) + "\n");
+    io.stdout(JSON.stringify({ device, saved: targetOf(config, device) ?? null, configuredInTia: options.configured, plcAddresses: options.plcAddresses, interfaces: pcs, searched: on ?? null, candidates: all.map(choice), reachable: reachable(options).map(choice), notFound }, null, 2) + "\n");
     return 0;
   }
-  await ensureTarget(link, ws, config, io, device, "connect", !!v.pick || !!targetOf(config, device));
+  await ensureTarget(link, ws, config, io, device, "connect", !!v.pick || !!targetOf(config, device), false, use);
   return 0;
 }
 
-async function workspace(dir: string, io: Io, download = false, headless = true, window = false) {
+async function workspace(dir: string, io: Io, download = false, headless = true, window = false, scratch = false) {
   const ws = await findWorkspace(dir);
   const config = await loadConfig(ws);
-  return { ws, config, link: new PlcLink(ws, config, io, download, headless, window) };
+  return { ws, config, link: new PlcLink(ws, config, io, download, headless, window, scratch) };
 }
 
-async function printCompile(ws: string, _config: RungConfig, io: Io, raw: CompileMessage[], device: string, scope: string[] | "all" = "all"): Promise<number> {
+async function printCompile(ws: string, io: Io, raw: CompileMessage[], device: string, scope: string[] | "all" | "scratch" = "all"): Promise<number> {
   const objects = await snapshot(ws);
   const msgs: (CompileMessage & { file?: string })[] = await placeCompileMessages(ws, (a) => objects.find((o) => o.address === a)?.path, raw, (f) => readFile(f, "utf8"));
   // rung status, the editors and the next sync see what TIA Portal said (a forced delete's broken users too)
-  const of = (a: string) => objects.find((o) => o.address === a) as { tiaFingerprint?: string; fileHash?: string } | undefined;
-  await recordCompile(ws, device, scope, msgs, (a) => of(a)?.tiaFingerprint, (a) => of(a)?.fileHash).catch(() => undefined);
+  const of = (a: string) => objects.find((o) => o.address === a);
+  if (scope !== "scratch") await recordCompile(ws, device, scope, msgs, (a) => of(a)?.tiaFingerprint, (a) => of(a)?.fileHash).catch(() => undefined);
   let errors = 0;
   let warnings = 0;
   for (const m of msgs) {
@@ -260,31 +296,43 @@ async function printCompile(ws: string, _config: RungConfig, io: Io, raw: Compil
     if (m.severity === "error") errors++;
     if (m.severity === "warning") warnings++;
     const where = m.file ? `${m.file}${m.line ? `:${m.line}` : ""}` : m.address ?? `PLC ${device}`;
-    io.stdout(`  ${m.severity.padEnd(8)} ${where}${where ? " — " : ""}${m.description.replace(/\s*\n\s*/g, " ")}\n`);
+    const tia = m.section === "body" && m.bodyLine ? ` (TIA line ${m.bodyLine})` : "";
+    io.stdout(`  ${m.severity.padEnd(8)} ${where}${where ? " — " : ""}${m.description.replace(/\s*\n\s*/g, " ")}${tia}\n`);
   }
   io.stdout(errors ? `compile: ${errors} error(s)${warnings ? `, ${warnings} warning(s)` : ""}\n` : `compile: ok${warnings ? ` (${warnings} warning(s))` : ""}\n`);
   return errors ? 2 : 0;
 }
 
 export async function cmdCompile(dir: string, v: Record<string, unknown>, io: Io): Promise<number> {
-  const { ws, config, link } = await workspace(dir, io);
+  const { ws, config, link } = await workspace(dir, io, false, true, false, !!v.scratch);
+  if (v.scratch && config.project.tiaVersion === "CODESYS")
+    throw new WorkspaceError("BAD_ARGUMENT", "Scratch compile requires a TIA Portal project");
   const device = await deviceOf(config, v, ws, link);
   if (v.hw) {
     const msgs = await link.call<CompileMessage[]>("compileHardware", { device }, (b) => b.compileHardware(device));
-    return printCompile(ws, config, io, msgs, device, []);
+    return printCompile(ws, io, msgs, device, []);
   }
   const files = ((v.file as string[] | undefined) ?? []).map((f) => relative(ws, resolve(io.cwd, f)).split(sep).join("/"));
-  let addresses: string[] = [];
-  if (files.length) {
-    const objects = await snapshot(ws);
-    addresses = files.map((f) => {
-      const s = objects.find((x) => x.path === f);
-      if (!s) throw new WorkspaceError("NOT_MIRRORED", `${f} is not a mirrored object (run rung sync first)`);
-      return s.address;
-    });
+  const objects = files.length || v.scratch ? await snapshot(ws) : [];
+  const addresses = files.map((f) => {
+    const s = objects.find((x) => x.path === f);
+    if (!s) throw new WorkspaceError("NOT_MIRRORED", `${f} is not a mirrored object (run rung sync first)`);
+    return s.address;
+  });
+  if (v.scratch) {
+    const result = await link.call<ScratchCompileResult>("compileScratch", { device, addresses },
+      async (b) => b.compileScratch(device, await scratchInputs(ws, objects, device, addresses)));
+    const code = await printCompile(ws, io, result.messages, device, "scratch");
+    const label = (address?: string) => objects.find(o => o.address === address)?.path ?? address ?? device;
+    const value = (text?: string) => text == null ? "(unset)" : JSON.stringify(text);
+    for (const change of result.startValues)
+      io.stdout(`  start value ${label(change.address)} ${change.member}: ${value(change.before)} → ${value(change.after)}${change.typeChanged ? " (data type changed)" : ""}\n`);
+    // a know-how protected block's note is information: only what could not be checked fails the run
+    for (const note of result.unchecked) io.stdout(`  ${note.severity === "info" ? "info   " : "warning"}  ${label(note.address)} — ${note.description}\n`);
+    return code || (result.startValues.length || result.unchecked.some((u) => u.severity !== "info") ? 2 : 0);
   }
   const msgs = await link.call<CompileMessage[]>("compile", { device, addresses }, (b) => b.compile(device, addresses));
-  return printCompile(ws, config, io, msgs, device, addresses.length ? addresses : "all");
+  return printCompile(ws, io, msgs, device, addresses.length ? addresses : "all");
 }
 
 export async function cmdOnline(dir: string, v: Record<string, unknown>, io: Io): Promise<number> {
@@ -292,7 +340,9 @@ export async function cmdOnline(dir: string, v: Record<string, unknown>, io: Io)
   const device = await deviceOf(config, v, ws, link);
   const action = v.off ? "offline" : v.state ? "state" : "online";
   const target = action === "online" ? await ensureTarget(link, ws, config, io, device, "online") : targetOf(config, device);
-  const credentials = plcCredentials(io, v["trust-certificate"] === true);
+  const credentials = action === "online" && config.project.tiaVersion !== "CODESYS"
+    ? await plcCredentials(ws, target?.address, io, v["trust-certificate"] === true, false, config.bridge.host)
+    : undefined;
   const s = await link.call<OnlineStatus>("online", { device, action, ...(target ? { target } : {}), ...(credentials ? { credentials } : {}) }, (b) => b.online(device, action, target, credentials));
   io.stdout(`${s.device}: ${s.state}\n`);
   return action === "online" && s.state !== "Online" ? 2 : 0;
@@ -305,7 +355,9 @@ export async function cmdCompare(dir: string, v: Record<string, unknown>, io: Io
   const { ws, config, link } = await workspace(dir, io);
   const device = await deviceOf(config, v, ws, link);
   const target = await ensureTarget(link, ws, config, io, device, "online", false, !!v.json);
-  const credentials = plcCredentials(io, v["trust-certificate"] === true);
+  const credentials = config.project.tiaVersion !== "CODESYS"
+    ? await plcCredentials(ws, target?.address, io, v["trust-certificate"] === true, !!v.json, config.bridge.host)
+    : undefined;
   const r = await link.call<CompareOutcome>("compare", { device, ...(target ? { target } : {}), ...(credentials ? { credentials } : {}) }, (b) => b.compare(device, target, credentials));
   const objects = await snapshot(ws);
   const items = r.items.map((i) => ({ ...i, file: i.address ? objects.find((o) => o.address === i.address)?.path : undefined }));
@@ -328,8 +380,11 @@ export async function cmdCompare(dir: string, v: Record<string, unknown>, io: Io
 export async function cmdInterfaces(dir: string, v: Record<string, unknown>, io: Io): Promise<number> {
   const { ws, config, link } = await workspace(dir, io);
   const device = await deviceOf(config, v, ws, link);
-  const scan = !!v.scan;
-  const c = await link.call<ConnectionOptions>("connections", { device, scan }, (b) => b.connections(device, scan));
+  // TIA Portal's search sends to the network: only the PG/PC interface named with --use is searched, the others
+  // are only listed
+  const listed = await link.call<ConnectionOptions>("connections", { device }, (b) => b.connections(device));
+  const scan = v.scan && v.use ? namedInterface(listed, { name: String(v.use), number: interfaceNumber(v) }) : undefined;
+  const c = scan ? await link.call<ConnectionOptions>("connections", { device, scan }, (b) => b.connections(device, scan)) : listed;
   io.stdout(`${c.device}: ${c.configured ? "a connection is configured in TIA Portal" : "no connection configured in TIA Portal yet"}\n`);
   for (const m of c.modes) {
     io.stdout(`\nmode "${m.name}"\n`);
@@ -343,6 +398,10 @@ export async function cmdInterfaces(dir: string, v: Record<string, unknown>, io:
   const first = all.find(({ p }) => p.accessible?.length) ?? all.find(({ m }) => m.name === "PN/IE") ?? all[0];
   if (first) {
     io.stdout(`\nPut the one you use into rung.toml, for example:\n\n[plc.${device}]\nmode = "${first.m.name}"\npc_interface = "${first.p.name}"\npc_interface_number = ${first.p.number}\ntarget_interface = "${first.p.targetInterfaces[0]}"\n`);
+  }
+  if (v.scan && !scan) {
+    io.stderr(`rung: --scan searches only the PG/PC interface you name: rung interfaces --scan --use "${first?.p.name ?? "<interface>"}". Nothing was searched.\n`);
+    return 1;
   }
   return 0;
 }
@@ -374,18 +433,61 @@ async function download(dir: string, v: Record<string, unknown>, io: Io): Promis
   const device = await deviceOf(config, v, ws, link);
   const target = await ensureTarget(link, ws, config, io, device, "download");
   if (!target) throw new WorkspaceError("NO_TARGET", `no connection for ${device}: run rung connect`);
+  const credentials = config.project.tiaVersion !== "CODESYS"
+    ? await plcCredentials(ws, target.address, io, false, !!v.json, config.bridge.host)
+    : undefined;
   const onlyChanges = v["all-blocks"] ? false : config.download.onlyChanges;
   const allow = [...config.download.allow, ...((v.allow as string[] | undefined) ?? []).flatMap((a) => a.split(","))].map((a) => a.trim()).filter(Boolean);
   const startAfter = v["no-start"] ? false : config.download.startAfter;
 
+  // --plan --json: stdout is the JSON only
+  const say = v.plan && v.json ? io.stderr : io.stdout;
   if (config.download.compileFirst && software) {
     const msgs = await link.call<CompileMessage[]>("compile", { device, addresses: [] }, (b) => b.compile(device, []));
-    if ((await printCompile(ws, config, io, msgs, device)) !== 0) {
+    if ((await printCompile(ws, { ...io, stdout: say }, msgs, device)) !== 0) {
       io.stderr("rung download: the program has compile errors; nothing was downloaded\n");
       return 2;
     }
   }
 
+  // What goes is what TIA Portal's own compare finds different (after the compile above: Main and every other block
+  // TIA Portal compiled count too): the confirmation lists it, so what the person confirms is what is loaded
+  let differs: CompareOutcome | undefined;
+  let notCompared: string | undefined;
+  if (software) {
+    try {
+      differs = await link.call<CompareOutcome>("compare", { device, target, ...(credentials ? { credentials } : {}) }, (b) => b.compare(device, target, credentials));
+    } catch (e) {
+      // a new PLC (or PLCSIM instance) has nothing to compare with: with its hardware the whole program goes
+      if (!hardware) {
+        io.stderr(`rung download: cannot list what would be loaded into ${device} (${(e as { code?: string }).code ?? "ERROR"}: ${(e as Error).message}); nothing was downloaded\n`);
+        return 1;
+      }
+      notCompared = (e as Error).message;
+    }
+  }
+  const objects = differs ? await snapshot(ws) : [];
+  const label: Record<string, string> = { ...COMPARE_LABEL, OnlyOnPlc: "removed from the PLC" };
+  const loads = (differs?.items ?? []).map((i) => ({ state: i.state, label: label[i.state] ?? i.state, path: (i.address && objects.find((o) => o.address === i.address)?.path) || i.path }));
+  if (v.plan && v.json) {
+    io.stdout(JSON.stringify({ device, hardware, software, onlyChanges, loads, compared: !!differs || !software, ...(notCompared ? { notCompared } : {}), ...(differs ? { identical: differs.identical } : {}) }, null, 2) + "\n");
+    return 0;
+  }
+  if (differs && !loads.length && onlyChanges && !hardware) {
+    io.stdout(`${device} already runs what the project has: nothing was downloaded (${differs.identical} objects compared)\n`);
+    return 0;
+  }
+  if (notCompared) io.stdout(`\nLoads into ${device}: the hardware configuration and the whole program (TIA Portal could not compare: ${notCompared})\n`);
+  if (differs) {
+    io.stdout(`\nLoads into ${device} (what differs from the PLC now, by TIA Portal's compare):\n`);
+    for (const l of loads) io.stdout(`  ${l.label.padEnd(16)} ${l.path}\n`);
+    if (!loads.length) io.stdout("  nothing differs\n");
+    if (!onlyChanges) io.stdout(`  and every other block of the program (--all-blocks; ${differs.identical} identical now)\n`);
+  }
+  if (v.plan) {
+    io.stdout("Nothing was downloaded (--plan).\n");
+    return 0;
+  }
   const what = [hardware ? "hardware" : "", software ? (onlyChanges ? "software (changes)" : "software (all blocks)") : ""].filter(Boolean).join(" + ");
   io.stdout(`\nDownload ${what} to ${device}${target.address ? ` at ${target.address}` : ""} via ${target.pcInterface}${target.targetInterface ? ` / ${target.targetInterface}` : ""}.\n`);
   if (allow.length) io.stdout(`Allowed answers: ${allow.join(", ")}\n`);
@@ -398,7 +500,7 @@ async function download(dir: string, v: Record<string, unknown>, io: Io): Promis
     }
   }
 
-  const request = { device, hardware, software, onlyChanges, allow, startAfter, target };
+  const request = { device, hardware, software, onlyChanges, allow, startAfter, target, ...(credentials?.password ? { password: credentials.password } : {}) };
   // confirmed: the PLC the person typed (or passed --yes for); rung watch refuses a download without it
   let r: DownloadOutcome;
   try {
@@ -427,6 +529,15 @@ async function download(dir: string, v: Record<string, unknown>, io: Io): Promis
     return 3;
   }
   io.stdout(`\ndownload: ${r.state} (errors ${r.errors}, warnings ${r.warnings})\n`);
+  // TIA Portal gives no list before it loads: what it says it loaded beyond the compare's list is named here
+  // (measured on V21: the default tag table, identical by the compare, goes with every consistent download).
+  // After --all-blocks the list already said every other block goes.
+  if (differs && onlyChanges) {
+    // the compare names "Main [OB1]", the download "'Main' was loaded"
+    const shown = new Set(differs.items.map((i) => i.name.replace(/ \[[^\]]*\]$/, "")));
+    const extra = r.messages.map((m) => /'(.+)' was loaded successfully/.exec(m)?.[1]).filter((n): n is string => !!n && !shown.has(n));
+    if (extra.length) io.stdout(`TIA Portal also loaded ${extra.join(", ")}, which the compare before found unchanged.\n`);
+  }
   // a new PLCSIM instance (or a new CPU) has no hardware configuration yet: its software cannot run without one
   if (!hardware && r.messages.some((m) => /Failed to start CPU/i.test(m))) io.stdout(`${device} did not start. A new PLCSIM instance or CPU needs its hardware configuration first: rung download --hw\n`);
   if (r.state === "Error" && afterTransfer) io.stdout(`The transfer had started: ${device} may hold part of the download. rung compare shows what it runs now.\n`);
@@ -509,16 +620,24 @@ export function reportUpload(io: Io, r: UploadOutcome, address: string): number 
  */
 export async function cmdUpload(dir: string, v: Record<string, unknown>, io: Io): Promise<number> {
   if (!v.ip) throw new WorkspaceError("BAD_ARGUMENT", "rung upload needs --ip <address of the PLC>");
-  const request = uploadRequest(String(v.ip), v);
+  const upload = uploadRequest(String(v.ip), v);
   const ws = await findWorkspace(dir);
   const config = await loadConfig(ws);
   // the project gains a station: allowed where the workspace may write into it (sync.import = "auto", writes on)
   assertPlcWritable(config, undefined, io.env);
   if (config.writesOff) throw new WorkspaceError("WRITES_OFF", "rung upload adds a station to the project, and writes to TIA Portal are off in this workspace: rung writes on first");
+  const password = await plcPassword(ws, upload.address, io.env, webApiPrompt(io), config.bridge.host);
+  const request = { ...upload, ...(password ? { password } : {}) };
   const client = await bridgeFor(config, io, importFlags(config));
   try {
     io.stderr(`reading the station at ${request.address} into the project (the PLC is only read) …\n`);
-    const code = reportUpload(io, await client.upload(request), request.address);
+    const r = await client.upload(request).catch((e: Error & { code?: string }) => {
+      // TIA Portal went online fine: the PLC's device name is taken in this project (it is the PLC this project has)
+      const taken = e.code === "ONLINE_FAILED" ? /name of the device "([^"]+)" is already in use in the project/.exec(e.message) : null;
+      if (!taken) throw e;
+      throw new WorkspaceError("NAME_IN_USE", `the project already has a device named ${taken[1]}, and rung upload adds the PLC as a new station under that name. Nothing was changed. To compare the PLC with this project: rung compare. To keep a copy of the PLC: rung backup --from-plc ${request.address} --out <new folder>.`);
+    });
+    const code = reportUpload(io, r, request.address);
     if (code === 0) io.stdout("Next: rung pull\n");
     return code;
   } finally {

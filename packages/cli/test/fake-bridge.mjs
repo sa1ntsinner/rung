@@ -44,10 +44,15 @@ rl.on("close", () => {
 });
 rl.on("line", (line) => {
   const req = JSON.parse(line);
-  const reply = (result) => out({ id: req.id, result });
-  const fail = (code, message) => out({ id: req.id, error: { code, message } });
   const p = req.params ?? {};
   const db = load();
+  // db.chaos (the VS Code UI monkey): { fail, die } are chances per request, slowMs a delay before each answer
+  const chaos = db.chaos ?? {};
+  const send = (o) => (chaos.slowMs ? setTimeout(() => out(o), chaos.slowMs) : out(o));
+  const reply = (result) => send({ id: req.id, result });
+  const fail = (code, message) => send({ id: req.id, error: { code, message } });
+  if (chaos.die && Math.random() < chaos.die) return process.stderr.write("fixture bridge stopped (chaos)\n", () => process.exit(3));
+  if (chaos.fail && req.method !== "bridge.hello" && Math.random() < chaos.fail) return fail("INTERNAL", "TIA Portal answered with an error (chaos)");
   if (logging) {
     db.methods = [...(db.methods ?? []), req.method === "plc.online" ? `plc.online ${p.action}` : req.method];
     save(db);
@@ -92,7 +97,9 @@ rl.on("line", (line) => {
         save(db);
         return reply(inline(exportTo(o, mkdtempSync(join(tmpdir(), "fake-bridge-")))));
       }
-      return reply(exportTo(o, p.dir));
+      const exported = exportTo(o, p.dir);
+      if (db.exitDuringExport) return process.stderr.write("fixture bridge stopped during export\n", () => process.exit(3));
+      return reply(exported);
     }
     case "objects.import": {
       if (!allowImport) return fail("READ_ONLY", "imports need --allow-import");
@@ -159,6 +166,7 @@ rl.on("line", (line) => {
       if (db.online !== "Online") return fail("NOT_ONLINE", `${p.device} is not online; rung online first`);
       return reply(p.expressions.map((name) => (name in (db.values ?? {}) ? { name, value: db.values[name] } : { name, error: `${name} is unknown` })));
     case "plc.compare": {
+      if (db.compareError) return fail("ONLINE_FAILED", db.compareError);
       if (db.plcCertificate && p.credentials?.trustCertificate !== true)
         return fail("TLS_UNTRUSTED", db.plcCertificate);
       if (db.plcUser && p.credentials?.user !== db.plcUser)
@@ -176,13 +184,17 @@ rl.on("line", (line) => {
       // db.reach: [{ pc, address }] = what each PG/PC interface can see; default: the PLC at its project address on "Ethernet"
       const reach = db.reach ?? [{ pc: "Ethernet", address: "192.168.0.1" }];
       const pcs = [...new Set(["Ethernet", "Wi-Fi", ...reach.map((r) => r.pc)])];
-      db.scans = (db.scans ?? 0) + (p.scan ? 1 : 0);
+      // like the real bridge: p.scan names the one interface to search ({ name, number }); no other is searched
+      const only = p.scan && typeof p.scan === "object" ? p.scan : null;
+      const searched = (pc) => !!only && only.name === pc && (only.number ?? 1) === 1;
+      db.scans = (db.scans ?? 0) + (only ? 1 : 0);
+      if (only && pcs.some(searched)) db.scanned = [...(db.scanned ?? []), only.name];
       save(db);
       return reply({
         device: p.device,
         configured: !!db.tiaConfigured,
         plcAddresses: [{ interface: "PROFINET interface_1", address: "192.168.0.1" }, { interface: "PROFINET interface_2", address: "192.168.1.1" }],
-        modes: [{ name: "PN/IE", pcInterfaces: pcs.map((pc) => ({ name: pc, number: 1, targetInterfaces: ["1 X1", "1 X2"], subnets: [], ...(p.scan ? { accessible: reach.filter((r) => r.pc === pc).map((r) => ({ name: "plc_1", address: r.address, deviceSeries: "S7-1500", macAddress: "00-00" })) } : {}) })) }],
+        modes: [{ name: "PN/IE", pcInterfaces: pcs.map((pc) => ({ name: pc, number: 1, targetInterfaces: ["1 X1", "1 X2"], subnets: [], ...(searched(pc) ? { accessible: reach.filter((r) => r.pc === pc).map((r) => ({ name: "plc_1", address: r.address, deviceSeries: "S7-1500", macAddress: "00-00" })) } : {}) })) }],
       });
     }
     case "plc.download": {
@@ -199,7 +211,9 @@ rl.on("line", (line) => {
     }
     case "plc.upload": {
       if (!allowImport) return fail("IMPORT_DISABLED", "imports are off");
+      if (db.uploadError) return fail("ONLINE_FAILED", db.uploadError);
       db.uploads = [...(db.uploads ?? []), { request: p.request, argv }];
+      db.inheritedPlcPassword = Boolean(process.env.RUNG_PLC_PASSWORD);
       if (!db.project.devices.includes("PLC_2")) db.project.devices.push("PLC_2");
       save(db);
       return reply({ state: "Success", station: "S7-1500 station_2", plcs: ["PLC_2"], messages: ["Upload completed"], ...(process.env.FAKE_SAVE_ERROR ? { saveError: process.env.FAKE_SAVE_ERROR, stationRemoved: true } : {}) });
@@ -218,6 +232,10 @@ rl.on("line", (line) => {
       save(db);
       return reply({ path, bytes: 4096, savedFirst: false, removed: [] });
     }
+    case "plc.compileScratch":
+      db.scratchInputs = p.inputs;
+      save(db);
+      return reply({ messages: [], startValues: db.scratchStartValues ?? [], unchecked: db.scratchUnchecked ?? [] });
     case "plc.compile":
       if (p.hardware) return reply([{ severity: "info", description: "Hardware compiled" }]);
       if (db.compileMessages) return reply(db.compileMessages);

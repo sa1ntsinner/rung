@@ -16,7 +16,7 @@ import { runningSimulator } from "./simulate.js";
 import { agentMarker, agentPermission, assertHuman } from "./guard.js";
 import { commandAction } from "./guard.js";
 import { withAgentPreparation } from "./agentMode.js";
-import { authorizeWebApi } from "./webApiTrust.js";
+import { authorizeWebApi, plcPassword } from "./webApiTrust.js";
 
 // rung simulate takes any password; this one only fills the field
 const SIMULATOR_LOGIN = "simulator";
@@ -28,7 +28,7 @@ export async function liveSelection(root: string, options: BackendOptions, env: 
     // no PLC named: the workspace's own rung simulate, while it runs (any user and password)
     const sim = config.live?.webapi ? undefined : await runningSimulator(root);
     const w = config.live?.webapi ?? (sim ? { url: sim.url, user: "any" } : undefined);
-    if (!w) throw new WorkspaceError("CONFIG_INVALID", 'no [live.webapi] in rung.toml or [live.plc.<device>] live target, and no rung simulate running');
+    if (!w) throw new WorkspaceError("CONFIG_INVALID", `no live connection: add [live.plc.${options.device ?? (config.devices.length === 1 ? config.devices[0] : "<PLC>")}] to rung.toml (transport and address, docs/online.md), or start rung simulate`);
     const devices = [...new Set([...config.devices, ...Object.keys(config.plc), ...(await readdir(resolve(root, "plc")).catch(() => []))])];
     if (devices.length > 1) throw new WorkspaceError("CONFIG_INVALID", "Legacy [live.webapi] is ambiguous; configure [live.plc.<device>] for each PLC");
     const device = devices[0] ?? options.device;
@@ -164,7 +164,9 @@ export async function brokerReader(root: string, env: Io["env"], options: Backen
   if (selected.transport === "webapi" && !env.RUNG_WEBAPI_PASSWORD && (await runningSimulator(root))?.url === selected.target.webapi?.url) env = { ...env, RUNG_WEBAPI_PASSWORD: SIMULATOR_LOGIN };
   if (selected.transport === "webapi" && !env.RUNG_WEBAPI_PASSWORD) throw new WorkspaceError("CONFIG_INVALID", "set RUNG_WEBAPI_PASSWORD for the PLC web server user");
   const webApi = selected.transport === "webapi" ? await authorizeWebApi(root, selected.target.webapi!.url, env, selected.target.readOnly, prompt) : undefined;
-  const credentials = selected.transport === "s7commplus" ? { user: env.RUNG_PLC_USER ?? selected.target.user, password: env.RUNG_PLC_PASSWORD } : { password: env.RUNG_WEBAPI_PASSWORD };
+  const credentials = selected.transport === "s7commplus"
+    ? { user: env.RUNG_PLC_USER ?? selected.target.user, password: await plcPassword(root, selected.target.address, env, prompt) }
+    : { password: env.RUNG_WEBAPI_PASSWORD };
   const key = liveKey(selected, credentials.user, webApi);
   let owner = await OwnerClient.connect(root, { service: "live" });
   if (!owner) {

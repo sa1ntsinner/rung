@@ -8,7 +8,6 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { WorkspaceIndex } from "@rung/lsp";
-import { gitBlobs } from "@rung/mcp";
 import { OBSERVATION, runTests, type FileResult } from "@rung/sim";
 
 const run = promisify(execFile);
@@ -48,6 +47,7 @@ export async function indexAt(ws: string, current: WorkspaceIndex, rev: string):
   const realWs = real(ws);
   const now = [...current.docs.keys()].filter((uri) => uri.startsWith("file:")).map((uri) => ({ uri, rel: relative(realTop, real(fileURLToPath(uri))).split("\\").join("/") })).filter((f) => !f.rel.startsWith(".."));
   // a file that did not exist then is not part of the code then (one git process for all of them)
+  const { gitBlobs } = await import("@rung/mcp"); // not the MCP server's libraries for every command
   const then = await gitBlobs(top, now.map((f) => `${rev}:${f.rel}`));
   now.forEach((f, i) => {
     if (then[i] !== undefined) base.set(f.uri, then[i]!, 0);

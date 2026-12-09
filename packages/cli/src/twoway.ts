@@ -4,7 +4,7 @@ import { withAgentPermission } from "./agentMode.js";
 // Two-way commands: sync, watch (the workspace owner), status, resolve, confirm-delete, compile.
 import { join, relative, resolve, sep } from "node:path";
 import { StateStore, WorkspaceError, assertPlcWritable, plcReadOnly, grantWrites, loadConfig, parseAddress, readWrites, revokeWrites, shellPath, writesGranted, type RungConfig } from "@rung/core";
-import { OwnerClient, OwnerServer, Watcher, confirmDelete, localStatus, recordBackup, placeCompileMessages, renameObject, resolveConflict, restoreFile, syncOnce, unifiedDiff, type PlanEntry, type RenameReport, type SyncReport } from "@rung/sync";
+import { OwnerClient, OwnerServer, Watcher, confirmDelete, localStatus, recordBackup, placeCompileMessages, renameObject, resolveConflict, restoreFile, scratchInputs, syncOnce, unifiedDiff, type PlanEntry, type RenameReport, type SyncReport } from "@rung/sync";
 import { WorkspaceIndex, diagnostics, nearest, uriOf } from "@rung/lsp";
 import { readFile } from "node:fs/promises";
 import { HINTS, bridgeFor, findWorkspace, importFlags, isNotice, openState, printWarnings, type Io } from "./common.js";
@@ -19,6 +19,8 @@ export function validateTags(path: string, text: string) {
 }
 
 const diagnosticTarget = (d: { path?: string; address?: string }) => d.path || (d.address?.startsWith("plc:") && !d.address.includes("/") ? `PLC ${d.address.slice(4)}` : d.address ?? "");
+const diagnosticText = (d: { path?: string; address?: string; line?: number; tiaLine?: number; message: string }) =>
+  `${diagnosticTarget(d)}${d.line ? `:${d.line}` : ""} — ${d.message}${d.tiaLine ? ` (TIA line ${d.tiaLine})` : ""}`;
 
 export function printReport(io: Io, r: SyncReport) {
   if (r.backup) io.stdout(`archived the project before writing into it: ${r.backup.path} (${Math.max(1, Math.round(r.backup.bytes / 1024))} KB; TIA Portal's Project → Retrieve opens it)\n`);
@@ -35,7 +37,7 @@ export function printReport(io: Io, r: SyncReport) {
   const relaid = changes.filter((c) => c.relaid);
   if (relaid.length) io.stdout(`note: TIA Portal wrote ${relaid.length === 1 ? relaid[0]!.path : `${relaid.length} new files`} back in its own layout; rung format lays out a new file that way before its first sync, so its diff shows only your changes\n`);
   printWarnings(io, r.warnings.filter((w) => !r.diagnostics.some((d) => d.address === w.address && d.code === w.code && d.message === w.message)));
-  for (const d of r.diagnostics) io.stdout(`  ${d.severity.padEnd(8)} ${d.code.padEnd(18)} ${diagnosticTarget(d)}${d.line ? `:${d.line}` : ""} — ${d.message}\n`);
+  for (const d of r.diagnostics) io.stdout(`  ${d.severity.padEnd(8)} ${d.code.padEnd(18)} ${diagnosticText(d)}\n`);
   if (r.diagnostics.some((d) => /a file holds exactly that one object/.test(d.message))) io.stdout("hint: rung split puts each object of such a file in a file of its own, named as the object\n");
   const compiled = r.diagnostics.filter((d) => d.code === "COMPILE");
   if (compiled.length) io.stdout(`compile: ${compiled.filter((d) => d.severity === "error").length} error(s), ${compiled.filter((d) => d.severity === "warning").length} warning(s)\n`);
@@ -75,7 +77,7 @@ function printPlan(io: Io, r: SyncReport, writesOff: boolean) {
     if (lines.length > 30) io.stdout(`            … ${lines.length - 30} more lines (rung sync --preview --json has them all)\n`);
   }
   printWarnings(io, r.warnings);
-  for (const d of r.diagnostics) io.stdout(`  ${d.severity.padEnd(8)} ${d.code.padEnd(18)} ${diagnosticTarget(d)}${d.line ? `:${d.line}` : ""} — ${d.message}\n`);
+  for (const d of r.diagnostics) io.stdout(`  ${d.severity.padEnd(8)} ${d.code.padEnd(18)} ${diagnosticText(d)}\n`);
   if (plan.compile.length) io.stdout(`compiled afterwards: ${plan.compile.map((a) => (a.startsWith("plc:") ? parseAddress(a).name : a)).join(", ")}\n`);
   if (writesOff && plan.entries.some((e) => e.action === "create" || e.action === "update" || e.action === "merge"))
     io.stdout("writes to TIA Portal are off in this workspace: what goes to TIA Portal waits until rung writes on\n");
@@ -228,13 +230,23 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
       return renameObject(dir, b as never, state, config, String(p.address), String(p.newName));
     },
     compileHardware: async (p) => tools().compileHardware(String(p.device)),
+    compileScratch: async (p) => {
+      if (config.project.tiaVersion === "CODESYS") throw new WorkspaceError("BAD_ARGUMENT", "Scratch compile requires a TIA Portal project");
+      const b = await bridgeFor(await readConfig(), io, ["--transient"]);
+      try {
+        const devices = config.devices.length ? config.devices : (await b.projectInfo()).devices;
+        if (!p.device && devices.length !== 1) throw new WorkspaceError("BAD_ARGUMENT", `the project has several PLCs (${devices.join(", ")}); name one`);
+        const device = String(p.device ?? devices[0]);
+        return await b.compileScratch(device, await scratchInputs(dir, state.all(), device, (p.addresses as string[] | undefined) ?? []));
+      } finally { await b.close(); }
+    },
     archive: async () => {
       const b = await tools().archive(config.sync.backupDir);
       if (b) await recordBackup(dir, config, b.path, Date.now());
       return b;
     },
     online: async (p) => tools().online(String(p.device), p.action as "state" | "online" | "offline", p.target as never, p.credentials as never),
-    connections: async (p) => tools().connections(String(p.device), !!p.scan),
+    connections: async (p) => tools().connections(String(p.device), p.scan && typeof p.scan === "object" ? (p.scan as { name: string; number?: number }) : undefined),
     compare: async (p) => tools().compare(String(p.device), p.target as never, p.credentials as never),
     projectInfo: async () => tools().projectInfo(),
     sessionState: async () => tools().sessionState(),
@@ -332,7 +344,15 @@ export async function cmdStatus(dir: string, io: Io): Promise<number> {
   } catch {
     /* no pass yet */
   }
-  for (const d of compileErrors) io.stdout(`  ${"compile error".padEnd(16)} ${diagnosticTarget(d)}${d.line ? `:${d.line}` : ""} — ${d.message}\n`);
+  for (const d of compileErrors) io.stdout(`  ${"compile error".padEnd(16)} ${diagnosticText(d)}\n`);
+  // blocks TIA Portal holds uncompiled that no compile error above names (a caller after an interface change, an empty Main)
+  try {
+    const named = new Set(compileErrors.map((d) => d.address));
+    for (const d of ((JSON.parse(await readFile(join(dir, ".rung", "diagnostics.json"), "utf8")) as { items?: typeof compileErrors }).items ?? []).filter((d) => d.code === "INCONSISTENT" && !named.has(d.address)))
+      io.stdout(`  ${"not compiled".padEnd(16)} ${diagnosticTarget(d)} — ${d.message}\n`);
+  } catch {
+    /* no pass yet */
+  }
   // what the last pass held back that no line above names yet: a block renamed by hand, a new file TIA Portal refused
   let held: typeof compileErrors = [];
   try {

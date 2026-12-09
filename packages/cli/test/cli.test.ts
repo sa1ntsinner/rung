@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS, HELP, main, serverNote } from "../src/main.js";
-import { decodeArgs } from "../src/common.js";
+import { HINTS, decodeArgs, fileErrorText, localTiaBridge } from "../src/common.js";
 import { StateStore } from "@rung/core";
 import { OwnerServer } from "@rung/sync";
+import { BridgeClient } from "@rung/bridge-client";
+import * as setupCommands from "../src/setup.js";
 
 const fakeScript = fileURLToPath(new URL("./fake-bridge.mjs", import.meta.url));
 const PROJECT = "C:\\fx\\RungFixture\\RungFixture.ap20";
@@ -56,6 +58,16 @@ describe("rung CLI from inside a workspace", () => {
     t.out.length = 0;
     await t.run("pull", "--verbose");
     expect(t.out.join("")).toMatch(/INCONSISTENT\s+plc/);
+  });
+
+  it("a pull reports on one line, as sync does, whether it changed something or not", async () => {
+    const t = setup();
+    expect(await t.run("init")).toBe(0);
+    await t.run("pull");
+    expect(t.out.join("")).toContain("exported 2  unchanged 0  removed 0  read-only 0  warnings 0\n");
+    t.out.length = 0;
+    await t.run("pull");
+    expect(t.out.join("")).toBe("exported 0  unchanged 2  removed 0  read-only 0  warnings 0\n");
   });
 
   it("pull, status and sync find rung.toml in a parent folder", async () => {
@@ -124,7 +136,8 @@ describe("TIA Portal on another PC (Linux, macOS): the bridge over ssh", () => {
     expect(readFileSync(motor, "utf8")).toContain("BEGIN"); // TIA's form came back across the connection
     const db = JSON.parse(readFileSync(t.objects, "utf8"));
     expect(db.inline).toContain("export");
-    expect(db.inline).toContain("import obj.scl");
+    // with the text TIA Portal last exported beside it, for the start-value check of a block it holds uncompiled
+    expect(db.inline).toContain("import obj.scl,obj.scl.rung-base");
   });
 
   it("a project path cmd.exe would expand or run arrives as it is; a host ssh would read as an option is refused", async () => {
@@ -172,6 +185,20 @@ describe("upload from a PLC (TIA Portal's Upload device as new station)", () => 
     expect(db.uploads[0].request).toEqual({ address: "192.168.0.9", pcInterface: "Intel(R) Ethernet", pcInterfaceNumber: 1 });
     expect(await t.run("upload", "--ip", "192.168.0")).toBe(1);
     expect(t.err.join("")).toContain("192.168.0 is not an IP address such as 192.168.0.1");
+  });
+
+  it("an upload of a PLC the project already has says so plainly, not that the PLC is unreachable", async () => {
+    const t = setup();
+    expect(await t.run("init")).toBe(0);
+    expect(await t.run("writes", "on")).toBe(0);
+    const db = JSON.parse(readFileSync(t.objects, "utf8"));
+    writeFileSync(t.objects, JSON.stringify({ ...db, uploadError: 'Upload from 192.168.0.9 failed: Download to device was interrupted during download process (reason: The name of the device "PLC_1" is already in use in the project.).' }));
+    t.err.length = 0;
+    expect(await t.run("upload", "--ip", "192.168.0.9", "--use", "Intel(R) Ethernet")).toBe(1);
+    const err = t.err.join("");
+    expect(err).toMatch(/rung: NAME_IN_USE: the project already has a device named PLC_1, and rung upload adds the PLC as a new station under that name\. Nothing was changed\./);
+    expect(err).toMatch(/To compare the PLC with this project: rung compare\. To keep a copy of the PLC: rung backup --from-plc 192\.168\.0\.9 --out <new folder>\./);
+    expect(err).not.toMatch(/could not go online/);
   });
 
   it("rung init --from-plc makes a new project from the PLC and binds it", async () => {
@@ -256,7 +283,32 @@ describe("rung CLI", () => {
     t.out.length = 0;
     await t.run("test", "-h");
     expect(t.out.join("")).toContain("--filter <text>  a part of a test file's path or of a case's name (any letter case), or a block name");
+  });
+
+  it("each command's help says what every option does and shows an example with what the command needs", async () => {
+    const t = setup();
+    const bare: string[] = [], silent: string[] = [];
+    for (const cmd of Object.keys(COMMANDS)) {
+      t.out.length = 0;
+      await t.run(cmd, "--help");
+      const text = t.out.join("");
+      for (const line of text.split("\n")) if (/^ {2}--[a-z0-9-]+( <[^>]+>)?$/.test(line)) silent.push(`${cmd}${line.trim().replace(/^--\S+/, (m) => ` ${m}`)}`);
+      // the first usage line without its optional parts: whatever is left in <…> the example must give
+      const first = text.split("\n")[1] ?? "";
+      let usage = first.replace(/ {2,}\S.*$/, "");
+      while (/\[[^[\]]*\]/.test(usage)) usage = usage.replace(/\[[^[\]]*\]/g, "");
+      const example = /Example:\n {2}(.*)/.exec(text)?.[1] ?? "";
+      if (/<[^>]+>/.test(usage) && example.trim() === `rung ${cmd}`) bare.push(cmd);
+    }
+    expect(silent).toEqual([]);
+    expect(bare).toEqual([]);
     t.out.length = 0;
+    await t.run("connect", "--help");
+    expect(t.out.join("")).not.toContain("address to listen on");
+  });
+
+  it("help of bridge shows its own example", async () => {
+    const t = setup();
     expect(await t.run("bridge", "--help")).toBe(0);
     expect(t.out.join("")).toContain("Example:\n  rung bridge --tia V20\n");
   });
@@ -293,11 +345,48 @@ describe("rung CLI", () => {
     expect(await t.run("setup", "--dry-run", "--agent", "claude")).toBe(1);
     expect(await t.run("--verison")).toBe(1);
     expect(t.err).toEqual([
-      "rung: rung setup has no --dryrun; did you mean --dry-run? (rung --help)\n",
-      "rung: rung test has no --filer; did you mean --filter? (rung --help)\n",
-      "rung: rung setup has no --agent; did you mean --agents? (rung --help)\n",
+      "rung: rung setup has no --dryrun; did you mean --dry-run? (rung setup --help)\n",
+      "rung: rung test has no --filer; did you mean --filter? (rung test --help)\n",
+      "rung: rung setup has no --agent; did you mean --agents? (rung setup --help)\n",
       "rung: unknown option --verison; did you mean --version? (rung --help)\n",
     ]);
+  });
+
+  it("a file rung cannot write is named in one plain line, without a stack trace", async () => {
+    const t = setup();
+    writeFileSync(join(t.dir, "report"), "a file, not a folder");
+    expect(await t.run("test", "--junit", join("report", "junit.xml"))).toBe(1);
+    const err = t.err.join("");
+    expect(err).toMatch(/^rung: cannot write .*report: a file is in the way where a folder should be\n/);
+    expect(err).not.toMatch(/\n\s+at /);
+  });
+
+  it("explains permission errors and hides rung's temporary file names", () => {
+    const denied = Object.assign(new Error("EPERM: operation not permitted, open 'C:\\w\\blocks\\.Fx.scl.rung-tmp-639bb71900c0'"), { code: "EPERM", syscall: "open", path: "C:\\w\\blocks\\.Fx.scl.rung-tmp-639bb71900c0" });
+    expect(fileErrorText(denied)).toBe(
+      "rung: cannot write C:\\w\\blocks\\Fx.scl: permission denied\nhint: The folder may be read-only or your user may not write there, or another program has the file open. Check its permissions, or work in a folder of your own.\n",
+    );
+    expect(fileErrorText(new Error("plain"))).toBeUndefined();
+  });
+
+  it("on Linux or macOS, a TIA Portal command without --host says to use a Windows PC over ssh, not that a .exe is missing", () => {
+    expect(() => localTiaBridge({}, "V20", "linux")).toThrow(expect.objectContaining({ code: "NOT_WINDOWS", message: "TIA Portal runs on Windows only, and this computer runs linux" }));
+    expect(HINTS.NOT_WINDOWS).toContain("rung init --host <user@windows-pc> --project <project path there>");
+    expect(localTiaBridge({}, "V21", "win32")).toMatch(/rung-bridge-v21\.exe$/);
+  });
+
+  it("help and version typed as words do what --help and --version do", async () => {
+    const t = setup();
+    expect(await t.run("help")).toBe(0);
+    expect(t.out.join("")).toContain("Usage:");
+    t.out.length = 0;
+    expect(await t.run("help", "test")).toBe(0);
+    expect(t.out.join("")).toMatch(/^Usage:\n  rung test /);
+    t.out.length = 0;
+    expect(await t.run("version")).toBe(0);
+    expect(t.out.join("")).toMatch(/^rung \d+\.\d+\.\d+/);
+    expect(await t.run("tset", "--help")).toBe(1);
+    expect(t.err.join("")).toBe("rung: unknown command tset (did you mean rung test?); rung --help lists the commands\n");
   });
 
   it("assignments lists each PLC of the workspace on its own; two PLCs' addresses never overlap", async () => {
@@ -442,6 +531,34 @@ describe("rung CLI", () => {
     t.out.length = 0;
     expect(await t.run("test")).toBe(3);
     expect(t.out.join("")).toBe("no tests: rung test runs tests/**/*.test.yaml (docs/testing.md); tests/drives/motor.yaml is not named *.test.yaml\n");
+  });
+
+  it("init does not warn about Openness after the bridge attached successfully", async () => {
+    const t = setup({ RUNG_BRIDGE: "rung-bridge-v20.exe" });
+    const spawn = vi.spyOn(BridgeClient, "spawn").mockResolvedValue({
+      projectInfo: async () => ({ path: PROJECT, tiaVersion: "V20", devices: ["PLC_1"] }),
+      close: async () => {},
+    } as BridgeClient);
+    const whitelist = vi.spyOn(setupCommands, "whitelistStatus").mockResolvedValue("missing");
+    try {
+      expect(await t.run("init")).toBe(0);
+      expect(t.err.join("")).not.toContain("rung setup openness");
+    } finally {
+      spawn.mockRestore();
+      whitelist.mockRestore();
+    }
+  });
+
+  it("compile reports both the file and TIA body line", async () => {
+    const t = setup();
+    const db = JSON.parse(readFileSync(t.objects, "utf8"));
+    db.objects[0].content = 'FUNCTION_BLOCK "Fx_Motor"\nBEGIN\n  #bad := 1;\nEND_FUNCTION_BLOCK\n';
+    db.compileMessages = [{ address: db.objects[0].address, severity: "error", description: "Tag #bad not defined.", bodyLine: 1, section: "body" }];
+    writeFileSync(t.objects, JSON.stringify(db));
+    expect(await t.run("init")).toBe(0);
+    expect(await t.run("pull")).toBe(0);
+    expect(await t.run("compile")).toBe(2);
+    expect(t.out.join("")).toContain("Fx_Motor.scl:3 — Tag #bad not defined. (TIA line 1)");
   });
 
   it("init --tia must match the TIA Portal that has the project open", async () => {

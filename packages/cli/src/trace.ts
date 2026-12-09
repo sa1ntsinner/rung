@@ -7,6 +7,7 @@ import {TraceRecorder,parseTrace,parseTraceCsv,parseTraceCsvFile,TRACE_MAX_BYTES
 import {brokerReader,liveSelection} from "./liveServer.js";
 import {findWorkspace,readBoundedBytes,type Io} from "./common.js";
 import type {LiveReader} from "./live.js";
+import {webApiPrompt} from "./webApiTrust.js";
 
 /** How long the PLC may take to deliver its first live values before a recording gives up. */
 const CONNECT_LIMIT_S=60;
@@ -16,19 +17,19 @@ export async function cmdTrace(dir:string,action:string|undefined,args:string[],
   if(args.length!==1||options.out||options.device||options.duration||options.interval||options.parentStdio)throw new WorkspaceError("BAD_ARGUMENT","trace inspect requires one recording file and optional --json");
   let trace:TraceRecording|TraceCsvView;
   try{const text=new TextDecoder("utf-8",{fatal:true}).decode(await readBoundedBytes(resolve(io.cwd,args[0]!),"Trace",TRACE_MAX_BYTES));trace=JSON.parse(text)?.source==="tia-long-term-csv"?parseTraceCsvFile(text):parseTrace(text);}
-  catch(error){throw new WorkspaceError("BAD_ARGUMENT",`Cannot inspect trace: ${error instanceof Error?error.message:String(error)}`);}
+  catch(error){throw new WorkspaceError("BAD_ARGUMENT",`Cannot inspect trace: ${error instanceof SyntaxError?`${args[0]} is not a trace recording (rung trace record and rung trace import write one)`:error instanceof Error?error.message:String(error)}`);}
   io.stdout(options.json?JSON.stringify(trace)+"\n":`Trace: ${trace.signals.length} signals, ${trace.frames.length} observations, ${trace.stopReason}${"connectMs" in trace&&trace.connectMs!==undefined?`, connected in ${(trace.connectMs/1000).toFixed(1)} s`:""}; ${trace.coherence}; cycle timing not verified\n`);return 0;
  }
  if(action==="import"){
   if(args.length!==1||!options.out||options.device||options.duration||options.interval||options.parentStdio)throw new WorkspaceError("BAD_ARGUMENT","trace import <TIA-long-term.csv> --out <new.json> [--json]");
-  const path=resolve(io.cwd,options.out);
+  const path=resolve(io.cwd,options.out);let created=false;
   try{
    const csv=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(await readBoundedBytes(resolve(io.cwd,args[0]!),"Trace CSV",TRACE_MAX_BYTES)),view=parseTraceCsv(csv);
    const portable:TraceCsvFile={version:1,source:"tia-long-term-csv",sourceSha256:view.sourceSha256,csv},data=JSON.stringify(portable)+"\n";
    if(Buffer.byteLength(data)>TRACE_MAX_BYTES)throw new Error("Portable CSV trace size limit exceeded");
-   const file=await open(path,"wx");try{await file.writeFile(data);}finally{await file.close();}
+   const file=await open(path,"wx");created=true;try{await file.writeFile(data);}finally{await file.close();}
    io.stdout(options.json?JSON.stringify({path,frames:view.frames.length,signals:view.signals.length,sourceSha256:view.sourceSha256,coherence:view.coherence})+"\n":`Imported ${view.frames.length} native CSV rows to ${path}; signal types and cycle timing not verified\n`);return 0;
-  }catch(error){throw new WorkspaceError("BAD_ARGUMENT",`Cannot import trace: ${error instanceof Error?error.message:String(error)}; any newly created output may be incomplete`);}
+  }catch(error){throw new WorkspaceError("BAD_ARGUMENT",`Cannot import trace: ${error instanceof Error?error.message:String(error)}${created?`; ${path} may be incomplete`:""}`);}
  }
  if(action!=="record")throw new WorkspaceError("BAD_ARGUMENT","trace record <signal>... --device <PLC> --out <new.json> --duration <seconds>, trace inspect <file>, or trace import <TIA.csv> --out <new.json>");
  const duration=Number(options.duration??60),interval=Number(options.interval??100);
@@ -47,7 +48,7 @@ export async function cmdTrace(dir:string,action:string|undefined,args:string[],
  if(io.stopSignal)void io.stopSignal.then(interrupt);else process.once("SIGINT",interrupt);
  const input=options.parentStdio?process.stdin:undefined;if(input){input.once("end",interrupt);input.once("close",interrupt);input.resume();if(input.readableEnded||input.destroyed)interrupt();}
  try{
-  if(!stopped){reader=await brokerReader(root,io.env,{device:options.device,transport:"s7commplus"});if(!reader.subscribe)throw new Error("Trace requires subscription support");
+  if(!stopped){reader=await brokerReader(root,io.env,{device:options.device,transport:"s7commplus"},webApiPrompt(io,options.json||options.parentStdio));if(!reader.subscribe)throw new Error("Trace requires subscription support");
    // the recording starts with the first live frame: connecting is not recording time (connectMs says how long it took)
    if(!stopped){const subscribed=performance.now();let live=false;
     timer=setTimeout(()=>{failure??=new Error(`No live values from the PLC within ${CONNECT_LIMIT_S} s`);stop("error");if(opening)void closeReader().catch(error=>failure??=error);},CONNECT_LIMIT_S*1000);

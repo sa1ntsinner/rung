@@ -30,7 +30,10 @@ describe("examples/conveyor", () => {
     writeFileSync(scl, text.replace("OR #Fault OR", "OR"));
     const { code, out } = await test(dir);
     expect(out).toContain("step 7: Motor expected false got true");
-    expect(readFileSync(join(conveyor, "README.md"), "utf8")).toContain("step 7: Motor expected false got true");
+    // the README shows the failure as rung prints it: the FAIL line with its place and every failed step
+    const failed = /^FAIL .*\n(?: {7}step .*\n)+/m.exec(out)?.[0];
+    expect(failed).toBeDefined();
+    expect(readFileSync(join(conveyor, "README.md"), "utf8").replace(/\r\n/g, "\n")).toContain(failed);
     expect(code).not.toBe(0);
   });
 });

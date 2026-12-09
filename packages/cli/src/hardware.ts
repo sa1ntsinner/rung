@@ -17,12 +17,12 @@ export async function cmdHardware(dir: string, files: string[] | undefined, json
   try {
     if(expectedArtifactRevision!==undefined&&(!apply||!/^[0-9a-f]{64}$/.test(expectedArtifactRevision)))throw new Error("Reviewed artifact hash requires apply");
     const bytes=files?.[0]?await readBoundedBytes(resolve(io.cwd,files[0]),"Hardware patch"):undefined;
-    if(expectedArtifactRevision&&createHash("sha256").update(bytes!).digest("hex")!==expectedArtifactRevision)throw new Error("Hardware file differs from the reviewed artifact");
+    if(expectedArtifactRevision&&createHash("sha256").update(bytes!).digest("hex")!==expectedArtifactRevision)throw new Error("The patch file changed after the preview; preview it again");
     patchText=bytes?.toString("utf8");
     if (patchText !== undefined) patchText = hardwarePatchText(patchText);
   } catch (error) { throw new WorkspaceError("BAD_ARGUMENT", error instanceof Error ? error.message : String(error)); }
   if (config.project.tiaVersion === "CODESYS") throw new WorkspaceError("BAD_ARGUMENT", "Hardware snapshots require a TIA project");
-  if (apply && (config.writesOff || config.sync.import !== "auto")) throw new WorkspaceError("WRITES_OFF", "Hardware apply requires rung writes on and sync.import = auto");
+  if (apply && (config.writesOff || config.sync.import !== "auto")) throw new WorkspaceError("WRITES_OFF", "Applying hardware changes needs rung writes on and sync.import = auto in rung.toml");
   const client = await bridgeFor(config, io, apply ? ["--allow-import", ...(config.sync.save === "after-import" ? ["--save-after-import"] : [])] : []);
   try {
     const result = await client.request(apply ? "hardware.apply" : patchText === undefined ? "hardware.snapshot" : "hardware.preview", patchText === undefined ? {} : { patchText, ...(apply ? { operationId: randomUUID() } : {}) });

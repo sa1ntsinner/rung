@@ -42,15 +42,44 @@ export const HINTS: Record<string, string> = {
   TIMEOUT:
     "TIA Portal did not answer. It may be waiting for an \"Openness access\" confirmation (look at the TIA Portal window; a TIA Portal without window cannot show it). Register the bridge once with: rung setup openness",
   NO_PROJECT: "Open the project in TIA Portal, or let rung open it in the background: [tia] start = \"headless\" in rung.toml (the default).",
+  BRIDGE_EXITED: "rung check shows whether TIA Portal, Openness and the bridge are in place; RUNG_DEBUG=1 prints everything the bridge says.",
   AMBIGUOUS_PORTAL: "Several TIA Portal instances match. Close the extra ones or pass --project.",
-  NOT_A_WORKSPACE: "rung init binds a folder to a TIA Portal project; in a clone of a workspace, rung pull is enough.",
+  NOT_WINDOWS:
+    "Reach the TIA Portal of a Windows PC over ssh: rung init --host <user@windows-pc> --project <project path there> (that PC needs OpenSSH Server and rung). rung test, rung lint and the editor work here without it.",
+  NOT_A_WORKSPACE: "Run rung in the workspace folder (where rung.toml is) or below it; rung init --project <your .ap20> makes this folder one.",
   STATE_LOCKED: "Another rung process is using this workspace (is rung watch running?).",
   ONLINE_FAILED:
-    "TIA Portal could not go online with the connection it has for this PLC ([plc.<name>] in rung.toml, or the one configured in TIA Portal). Check that the PLC is on and on that network; rung interfaces --scan shows what TIA Portal can reach, rung connect --pick chooses another connection.",
+    "TIA Portal could not go online with the connection it has for this PLC ([plc.<name>] in rung.toml, or the one configured in TIA Portal). Check that the PLC is on and on that network; rung interfaces --scan --use <PG/PC interface> shows what that interface reaches, rung connect --pick chooses another connection.",
   PASSWORD_REQUIRED: "The PLC asks for a password to go online: set it in RUNG_PLC_PASSWORD (and the user in RUNG_PLC_USER for a PLC with user management) for this command; rung never keeps it in a file. VS Code asks for it and keeps it in its secret storage.",
   TLS_UNTRUSTED: "Check the certificate details above. --trust-certificate trusts the certificate TIA Portal shows for this connection, for this run only; or go online in TIA Portal and trust it there.",
   READ_ONLY: "rung writes into TIA Portal only when writes are on (rung writes on); know-how protected, fail-safe, system and GRAPH blocks and instances of library types it never changes.",
 };
+
+/** A file system error as one line a person can act on (no stack trace), or undefined for any other error. */
+export function fileErrorText(e: unknown): string | undefined {
+  const { code, syscall, path } = (e ?? {}) as NodeJS.ErrnoException;
+  if (!code || !syscall || !path) return undefined;
+  // atomic writes go through .<name>.rung-tmp-<hex>: name the file the person asked for
+  const target = path.replace(/([\\/])\.([^\\/]+)\.rung-tmp-[0-9a-f]+$/, "$1$2");
+  const verb = /^(scandir|opendir|stat|lstat|read|readlink)$/.test(syscall) ? "read" : syscall === "open" && target === path ? "open" : "write";
+  const why: Record<string, [string, string?]> = {
+    EACCES: ["permission denied", "The folder may be read-only or your user may not write there, or another program has the file open. Check its permissions, or work in a folder of your own."],
+    EPERM: ["permission denied", "The folder may be read-only or your user may not write there, or another program has the file open. Check its permissions, or work in a folder of your own."],
+    EROFS: ["the drive is read-only"],
+    ENOSPC: ["the disk is full"],
+    EEXIST: ["a file is in the way where a folder should be"],
+    ENOTDIR: ["a file is in the way where a folder should be"],
+    ENOENT: ["no such file or folder"],
+  };
+  const [reason, hint] = why[code] ?? [(e as Error).message];
+  return `rung: cannot ${verb} ${target}: ${reason}\n${hint ? `hint: ${hint}\n` : ""}`;
+}
+
+/** The TIA Portal bridge that comes with rung; on Linux and macOS there is none to start, TIA Portal is reached over ssh. */
+export function localTiaBridge(env: Io["env"], tia: TiaVersion, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32") throw new WorkspaceError("NOT_WINDOWS", `TIA Portal runs on Windows only, and this computer runs ${platform}`);
+  return bridgeExecutable(env, tia);
+}
 
 export function defaultBridge(env: Io["env"]): { command: string; args: string[] } {
   const args = env.RUNG_BRIDGE_ARGS ? (JSON.parse(env.RUNG_BRIDGE_ARGS) as string[]) : [];
@@ -77,7 +106,7 @@ export function cleanEnv(env: Io["env"]): Record<string, string> {
  */
 export function bridgeEnv(env: Io["env"], extra: Record<string, string> = {}, allowDownload = false, config?: RungConfig): Record<string, string> {
   const locked = plcReadOnly(config, undefined, env) || plcReadOnly(undefined, undefined, extra);
-  return { ...cleanEnv(env), ...extra, ...(locked ? { RUNG_READ_ONLY: "1" } : {}), RUNG_CODESYS_ALLOW_DOWNLOAD: allowDownload && !locked ? "1" : "" };
+  return { ...cleanEnv(env), ...extra, ...(locked ? { RUNG_READ_ONLY: "1" } : {}), RUNG_CODESYS_ALLOW_DOWNLOAD: allowDownload && !locked ? "1" : "", RUNG_PLC_PASSWORD: "" };
 }
 
 /** Bridge flags rung.toml may add: none of them gives the bridge a right (imports, downloads, new projects). */
@@ -128,7 +157,7 @@ export async function bridgeFor(config: RungConfig, io: Io, extra: string[] = []
   }
   // Environment override wins so tests and dev setups can swap the bridge without editing rung.toml.
   const env = defaultBridge(io.env);
-  const command = io.env.RUNG_BRIDGE ? env.command : config.bridge.command || bridgeExecutable(io.env, tiaOf(config.project.tiaVersion));
+  const command = io.env.RUNG_BRIDGE ? env.command : config.bridge.command || localTiaBridge(io.env, tiaOf(config.project.tiaVersion));
   const args = [...(io.env.RUNG_BRIDGE ? env.args : config.bridge.args), "--project", config.project.path, ...(config.tia.start === "headless" ? ["--open-headless"] : []), ...extra];
   // the first request may start TIA Portal without window and open the project: minutes on a cold start
   const client = await BridgeClient.spawn({
@@ -136,6 +165,7 @@ export async function bridgeFor(config: RungConfig, io: Io, extra: string[] = []
     args,
     env: bridgeEnv(io.env, {}, extra.includes("--allow-download"), config),
     firstRequestTimeoutMs: 300_000,
+    ...(extra.includes("--transient") ? { closeTimeoutMs: 30_000 } : {}),
     onSlowStart: () => io.stderr("rung: waiting for TIA Portal: starting it and opening the project can take a minute or two\n"),
   });
   client.onEvent((e) => showBridgeEvent(io, e));
@@ -182,7 +212,8 @@ export async function remoteBridge(host: string, command: string, args: string[]
   const line = `${command || "rung bridge"} --args ${encodeArgs([...(tia !== "V20" ? ["--tia", tia] : []), ...args, ...(plcReadOnly(config, undefined, io.env) ? ["--read-only"] : [])])}`;
   const ssh = sshCommand(host, line, io.env);
   try {
-    return await BridgeClient.spawn({ ...ssh, env: bridgeEnv(io.env, {}, false, config), remote: true, requestTimeoutMs: 300_000 });
+    return await BridgeClient.spawn({ ...ssh, env: bridgeEnv(io.env, {}, false, config), remote: true, requestTimeoutMs: 300_000,
+      ...(args.includes("--transient") ? { closeTimeoutMs: 30_000 } : {}) });
   } catch (e) {
     throw new WorkspaceError(
       "BRIDGE_UNREACHABLE",
@@ -224,7 +255,7 @@ export async function findWorkspace(start: string): Promise<string> {
 
 /** Warnings that describe how an object is mirrored, not a problem: they are printed but do not make the exit code 2. */
 // states the person chose or knows (writes off, a block TIA has not compiled): reported, never a failed run
-const NOTICES = new Set(["UNSUPPORTED_UNIT", "SD_FALLBACK", "TAGS_XML_FALLBACK", "INCONSISTENT", "WRITE_BACK_DROPPED", "WRITES_OFF", "IMPORT_MANUAL", "RENAMED_IN_TIA"]);
+const NOTICES = new Set(["UNSUPPORTED_UNIT", "SD_FALLBACK", "TAGS_XML_FALLBACK", "START_VALUES_XML_FALLBACK", "START_VALUE_CHANGED", "INCONSISTENT", "WRITE_BACK_DROPPED", "WRITES_OFF", "IMPORT_MANUAL", "RENAMED_IN_TIA"]);
 export const isNotice = (code: string) => NOTICES.has(code);
 
 export function printWarnings(io: Io, warnings: readonly { address: string; path?: string; code: string; message?: string }[]) {

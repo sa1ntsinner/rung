@@ -43,10 +43,40 @@ describe("rung check", () => {
     expect(r.plcsim).toMatchObject({ status: "ok", detail: "V20" });
   });
 
+  it("finds Openness where TIA Portal setup registered it, also on another drive (issue #3, V21 on D:)", async () => {
+    const installed = ["V20", "V21"].map((v) => ({ name: `Siemens Totally Integrated Automation Portal ${v} - STEP 7 Single SetupPackage  ${v}.0`, version: `${v.slice(1)}.00.0000` }));
+    const opennessRegistered = [
+      { version: "V20", path: "D:\\Program Files\\Siemens\\Automation\\Portal V20\\PublicAPI\\V20\\Siemens.Engineering.dll" },
+      { version: "V21", path: "D:\\Program Files\\Siemens\\Automation\\Portal V21\\PublicAPI\\V21\\net48\\Siemens.Engineering.Base.dll" },
+      { version: "V19", path: "D:\\gone\\Siemens.Engineering.dll" }, // left behind by an uninstall
+    ];
+    const r = await byId(probes({ inv: { installed, opennessRegistered, inOpennessGroup: true }, exists: (p) => p.startsWith("D:\\Program Files\\") }));
+    expect(r.openness).toMatchObject({ status: "ok", detail: "V20, V21" });
+  });
+
   it("when rung's bridge is not found, says so instead of sending you to rung setup openness, which needs it", async () => {
     const tia = { installed: [{ name: "Siemens Totally Integrated Automation Portal V20 - STEP 7 Single SetupPackage  V20.0", version: "20.00.0000" }], opennessApis: ["V20"], inOpennessGroup: true };
     const r = await byId(probes({ inv: tia, bridgeWhitelisted: async () => "unknown" }));
     expect(r.whitelist).toMatchObject({ status: "warn", detail: "rung's bridge (bridge\\rung-bridge-v20.exe) was not found, so rung cannot tell", fix: "Keep the bridge folder of the release next to rung.exe, then run rung setup openness" });
+  });
+
+  it("names the way back to the bridge the way rung was installed", async () => {
+    const tia = { installed: [{ name: "Siemens Totally Integrated Automation Portal V20 - STEP 7 Single SetupPackage  V20.0", version: "20.00.0000" }], opennessApis: ["V20"], inOpennessGroup: true };
+    const fix = async (install: Probes["install"]) => (await byId(probes({ inv: tia, install, bridgeWhitelisted: async () => "unknown" }))).whitelist!.fix;
+    expect(await fix("npm")).toBe("Reinstall rung (npm install -g @rung-plc/cli), then run rung setup openness");
+    expect(await fix("vscode")).toBe("Reinstall the rung extension in VS Code, then run rung setup openness");
+    expect(await fix("source")).toBe("Build the bridge (dotnet build bridge/src/Rung.Bridge.V20 -c Release), then run rung setup openness");
+  });
+
+  it("lists several TIA Portal versions in order, whatever order Windows lists them in", async () => {
+    const installed = ["V18", "V21", "V19", "V20"].map((v) => ({ name: `Siemens Totally Integrated Automation Portal ${v} - STEP 7 Single SetupPackage  ${v}.0`, version: `${v.slice(1)}.00.0000` }));
+    const r = await byId(probes({ inv: { installed, opennessApis: ["V20"], inOpennessGroup: true } }));
+    expect(r.tia).toMatchObject({ status: "ok", detail: "V18, V19, V20, V21" });
+  });
+
+  it("without the rung extension in VS Code, names the command that installs it from the Marketplace", async () => {
+    const r = await byId(probes({ on: ["code"] }));
+    expect(r.vscode).toMatchObject({ status: "warn", fix: "rung setup, or: code --install-extension sa1ntsinner.rung-scl" });
   });
 
   it("finds editors, rung extensions and agents", async () => {

@@ -70,6 +70,24 @@ const until = async (cond: () => boolean, ms = 15_000) => {
 };
 
 describe("two-way CLI", () => {
+  it("keeps local bytes when the bridge process exits after staging an export", async () => {
+    const t = setup();
+    expect(await t.run(["init"])).toBe(0);
+    expect(await t.run(["pull"])).toBe(0);
+    const user = Buffer.from("\uFEFF// local change\r\n");
+    writeFileSync(t.file(...motorFile), user);
+    const db = t.db();
+    db.objects[0]!.content = db.objects[0]!.content.replace("#a := 1", "#a := 2");
+    writeFileSync(t.objects, JSON.stringify({ ...db, exitDuringExport: true }));
+    expect(await t.run(["pull", "--force"])).toBe(1);
+    expect(t.err.join("")).toMatch(/BRIDGE_EXITED:.*fixture bridge stopped during export/);
+    expect(readFileSync(t.file(...motorFile))).toEqual(user);
+
+    writeFileSync(t.objects, JSON.stringify(db));
+    expect(await t.run(["pull"])).toBe(2); // the pending TIA change still conflicts with the local edit
+    expect(readFileSync(t.file(...motorFile))).toEqual(user);
+  });
+
   it("rename resolves a mirrored relative operand under explicit --dir from another cwd", async () => {
     const t = setup();
     await t.run(["init"]);

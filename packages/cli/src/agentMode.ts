@@ -6,7 +6,7 @@ import { createInterface } from "node:readline/promises";
 import { randomUUID } from "node:crypto";
 import { AGENT_ACTIONS, AGENT_MODES, activeAgentEntry, effectiveAgentMode, agentModesPath, assertPlcWritable, formatAgentModes, loadConfig, readAgentModes, workspaceAgentModes, workspaceModeKey, WorkspaceError, writeFileAtomic,
   type AgentAction, type AgentMode, type AgentModeEntry, type RungConfig } from "@rung/core";
-import { findWorkspace, type Io } from "./common.js";
+import { fileErrorText, findWorkspace, type Io } from "./common.js";
 import { AGENT_REFUSAL, agentRefusal, agentMarker, agentPermission, commandAction, commandTokens, type AgentScope } from "./guard.js";
 
 interface DialogRequest { plc: string; action: AgentAction; agent: string; command: string; timeoutMs: number }
@@ -151,6 +151,8 @@ export async function runAgentCommand(argv: string[], io: Io, run: () => Promise
   const dir = resolve(io.cwd, option(argv, "dir") ?? (["live", "writes", "setup", "bridge", "agent-mode"].includes(cmd ?? "") ? "." : sub ?? "."));
   const plc = action === "bridge" ? undefined : option(argv, "plc") ?? option(argv, "device");
   try {
+    // Lint diagnoses the config itself and needs no PLC policies.
+    if (!action && cmd === "lint") return await run();
     if (action && cmd !== "live") return await withAgentPermission(dir, action, plc, io, run, undefined, "rung " + argv.map(t => JSON.stringify(t)).join(" "));
     const audit = { delegated: false };
     const execute = () => action ? withAgentPreparation(dir, action, plc, io, run, "rung " + argv.map(t => JSON.stringify(t)).join(" "), audit) : run();
@@ -169,7 +171,7 @@ export async function runAgentCommand(argv: string[], io: Io, run: () => Promise
           allowedBy: p.mode === "manual" ? "refused" : (p.mode === "ask" || p.mode === "auto" && !p.actions.includes(action)) ? "dialog" : "mode", outcome, command: "rung " + argv.join(" ") }) + "\n").join(""));
       }
     }
-  } catch (error) { io.stderr(`rung: ${(error as { code?: string }).code ?? "ERROR"}: ${(error as Error).message}\n`); return (error as { code?: string }).code === "PLC_READ_ONLY" ? 2 : 1; }
+  } catch (error) { io.stderr(fileErrorText(error) ?? `rung: ${(error as { code?: string }).code ?? "ERROR"}: ${(error as Error).message}\n`); return (error as { code?: string }).code === "PLC_READ_ONLY" ? 2 : 1; }
 }
 
 export async function cmdAgentMode(dir: string, mode: string | undefined, options: { plc?: string; actions?: string; for?: string; json?: boolean }, io: Io): Promise<number> {
@@ -214,6 +216,10 @@ export async function cmdAgentMode(dir: string, mode: string | undefined, option
     workspace.plcs ??= {};
     if (mode === "reset") delete workspace.plcs[options.plc]; else workspace.plcs[options.plc] = entry;
   } else if (mode === "reset") delete workspace.default; else workspace.default = entry;
+  // a reset leaves no empty tables behind
+  if (workspace.plcs && !Object.keys(workspace.plcs).length) delete workspace.plcs;
+  if (!Object.keys(workspace).length) delete store.workspaces[key];
+  if (!Object.keys(store.workspaces).length) delete store.workspaces;
   await mkdir(dirname(file), { recursive: true });
   await writeFileAtomic(file, formatAgentModes(store));
   return cmdAgentMode(root, undefined, { json: options.json }, io);

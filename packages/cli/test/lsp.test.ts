@@ -99,7 +99,7 @@ describe("rung lsp monitoring wiring", () => {
   });
 
   it.each([
-    [{ webapi: false }, /no \[live.webapi\] in rung.toml/],
+    [{ webapi: false }, /no live connection: add \[live\.plc\./],
     [{ password: false }, /set RUNG_WEBAPI_PASSWORD/],
     [{ url: "http://192.168.0.1" }, /http/i],
   ] as const)("preserves the live reader's configuration refusals: %j", async (options, message) => {

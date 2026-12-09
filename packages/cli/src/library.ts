@@ -47,10 +47,10 @@ export async function cmdLibrary(dir: string, files: string[] | undefined, json:
       || options.number === "0.0.0" || !options.author?.trim() || options.author.length > 128 || /\p{Cc}/u.test(options.author)
       || options.comment === undefined || options.comment.length > 4096 || options.comment.includes("\0")
       || (options.apply ? !/^[0-9a-f]{64}$/.test(options.expectedRevision ?? "") : options.expectedRevision !== undefined))
-      throw new WorkspaceError("BAD_ARGUMENT", "Release requires explicit type/version UUIDs, --number, --author, --comment and preview or apply with a reviewed revision");
+      throw new WorkspaceError("BAD_ARGUMENT", "Release needs --type-guid, --version-guid, --number, --author, --comment and --preview, or --apply with the revision from the preview");
     const config = await loadConfig(await findWorkspace(dir));
-    if (!["V18", "V19", "V20", "V21"].includes(config.project.tiaVersion)) throw new WorkspaceError("BAD_ARGUMENT", "Native library release needs TIA Portal V18, V19, V20 or V21");
-    if (options.apply && (config.writesOff || config.sync.import !== "auto")) throw new WorkspaceError("WRITES_OFF", "Release requires writes on and sync.import = auto");
+    if (!["V18", "V19", "V20", "V21"].includes(config.project.tiaVersion)) throw new WorkspaceError("BAD_ARGUMENT", "Releasing a library version needs TIA Portal V20 or V21");
+    if (options.apply && (config.writesOff || config.sync.import !== "auto")) throw new WorkspaceError("WRITES_OFF", "Release needs rung writes on and sync.import = auto in rung.toml");
     const client = await bridgeFor(config, io, options.apply ? ["--allow-import", ...(config.sync.save === "after-import" ? ["--save-after-import"] : [])] : []);
     try {
       const result = await client.request(options.apply ? "library.release" : "library.release.preview", {

@@ -1,6 +1,6 @@
 {
   "name": "@rung/mcp",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "license": "BUSL-1.1",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,14 +19,14 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.20.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@rung/bridge-client": "workspace:*",
     "@rung/core": "workspace:*",
     "@rung/graph": "workspace:*",
     "@rung/lsp": "workspace:*",
     "@rung/sync": "workspace:*",
     "node-diff3": "^3.1.2",
-    "zod": "^3.25.0",
+    "zod": "^4.6.7",
     "@rung/live": "workspace:*",
     "@rung/sim": "workspace:*"
   }

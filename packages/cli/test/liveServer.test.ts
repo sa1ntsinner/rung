@@ -8,11 +8,34 @@ import type { OnlineNativeCapture } from "@rung/bridge-client";
 import { startLiveServer, brokerReader, liveSelection } from "../src/liveServer.js";
 import { webApiFor } from "../src/live.js";
 import { main } from "../src/main.js";
+import { liveMutations } from "../src/liveMutation.js";
 import { WebApiClient } from "@rung/live";
 import {OwnerClient} from "@rung/sync";
 import * as trust from "../src/liveTrust.js";
 
 const closing: (() => Promise<void>)[] = [];
+it("refuses a password for an unapproved native live target before opening IPC", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rung-plc-trust-"));
+  const config = defaultConfig("fixture.ap21", "V21", "", ["A"]);
+  config.live = { plc: { A: { transport: "s7commplus", address: "192.168.250.10", certificateSha256: "a".repeat(64) } } };
+  await saveConfig(root, config);
+  const owner = vi.spyOn(OwnerClient, "connect").mockRejectedValue(new Error("unexpected IPC"));
+  await expect(brokerReader(root, { RUNG_PLC_PASSWORD: "secret", RUNG_PLC_HOSTS: "192.168.250.1" }, {}))
+    .rejects.toMatchObject({ code: "CONFIG_INVALID", message: expect.stringContaining("RUNG_PLC_HOSTS") });
+  expect(owner).not.toHaveBeenCalled();
+});
+it("refuses to prepare a live mutation if the approved address changes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rung-plc-trust-"));
+  const config = defaultConfig("fixture.ap21", "V21", "", ["A"]);
+  config.live = { plc: { A: { transport: "s7commplus", address: "192.168.250.10", certificateSha256: "a".repeat(64), allowWrites: true } } };
+  await saveConfig(root, config);
+  const host = vi.spyOn(trust, "onlineHost").mockRejectedValue(new Error("unexpected online host"));
+  const writer = liveMutations(root, {}, options => liveSelection(root, options, {}));
+  await expect(writer.prepare("client", {
+    device: "A", target: { address: "192.168.250.1" },
+  }, { action: "run" }, { password: "secret" })).rejects.toMatchObject({ code: "CONFIG_INVALID", message: expect.stringContaining("address changed") });
+  expect(host).not.toHaveBeenCalled();
+});
 it.each(["values","alarms"])("closes IPC after a stalled %s release during reader shutdown",async kind=>{
  const root=await mkdtemp(join(tmpdir(),"rung-release-timeout-")),config=defaultConfig("fixture.ap20","V20","",["A"]);config.live={plc:{A:{transport:"s7commplus",address:"192.168.250.1",certificateSha256:"a".repeat(64)}}};await saveConfig(root,config);
  const close=vi.fn(),owner={subscribe:async()=>{},close,request:async(method:string)=>method==="release"?new Promise(()=>{}):{}};vi.spyOn(OwnerClient,"connect").mockResolvedValue(owner as unknown as OwnerClient);
@@ -84,8 +107,8 @@ it("delivers each selected PLC's credentials through private IPC rather than the
     } } as unknown as Awaited<ReturnType<typeof trust.onlineHost>>;
   });
   const server = await startLiveServer(root, {}); closing.push(() => server.close());
-  const a = await brokerReader(root, { RUNG_PLC_PASSWORD: "alpha" }, { device: "A" }); closing.push(() => a.close());
-  const b = await brokerReader(root, { RUNG_PLC_PASSWORD: "beta" }, { device: "B" }); closing.push(() => b.close());
+  const a = await brokerReader(root, { RUNG_PLC_PASSWORD: "alpha", RUNG_PLC_HOSTS: "192.168.250.1" }, { device: "A" }); closing.push(() => a.close());
+  const b = await brokerReader(root, { RUNG_PLC_PASSWORD: "beta", RUNG_PLC_HOSTS: "192.168.250.2" }, { device: "B" }); closing.push(() => b.close());
   expect(await a.read(["x"])).toEqual([{ name: "x", value: "A" }]);
   expect(await b.read(["x"])).toEqual([{ name: "x", value: "B" }]);
   expect(await readFile(join(root, ".rung", "live-owner.json"), "utf8")).not.toMatch(/alpha|beta/);
@@ -102,7 +125,7 @@ it("uses the PLC user environment for the shared native session", async () => {
     if (method === "online.read") return { at: 1, scope, items: [{ name: "x", value: 0 }] };
     return {};
   } } as unknown as Awaited<ReturnType<typeof trust.onlineHost>>);
-  const env = { RUNG_PLC_USER: "reader", RUNG_PLC_PASSWORD: "secret" };
+  const env = { RUNG_PLC_USER: "reader", RUNG_PLC_PASSWORD: "secret", RUNG_PLC_HOSTS: "192.168.250.1" };
   const server = await startLiveServer(root, env);
   closing.push(() => server.close());
   const reader = await brokerReader(root, env, {});
@@ -166,7 +189,7 @@ it("rejects ambiguous pinned targets before starting a broker", async () => {
   const root = await mkdtemp(join(tmpdir(), "rung-broker-test-"));
   const config = defaultConfig("fixture.ap20", "V20", "", ["A", "B"]);
   await saveConfig(root, config);
-  await expect(brokerReader(root, {}, {})).rejects.toThrow(/device/);
+  await expect(brokerReader(root, {}, {})).rejects.toThrow(/live.plc.<PLC>/);
 });
 it("uses an explicit Web API fallback for the chosen PLC and refuses a conflicting source scope", async () => {
   const root = await mkdtemp(join(tmpdir(), "rung-broker-test-"));
@@ -198,4 +221,10 @@ it("native captures belong to the client's existing value-reader lease", async (
   await lease.close();
   await expect(a.capture!("F", "DB", scope)).rejects.toThrow(/reader/i);
   expect(capture).toHaveBeenCalledOnce();
+});
+
+it("without a live connection says which section of rung.toml to add", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rung-no-live-"));
+  await saveConfig(root, defaultConfig("fixture.ap20", "V20", "", ["PLC_1"]));
+  await expect(liveSelection(root, {})).rejects.toThrow('no live connection: add [live.plc.PLC_1] to rung.toml (transport and address, docs/online.md), or start rung simulate');
 });

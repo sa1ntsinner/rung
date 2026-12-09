@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { bridgeExecutable, installRoot, tiaOf, tiaOfProject, onlineExecutable } from "../src/paths.js";
+import { bridgeExecutable, installKind, installRoot, tiaOf, tiaOfProject, onlineExecutable } from "../src/paths.js";
 
 describe("installRoot", () => {
   it("finds the installed online host and honors its explicit override", () => {
@@ -32,6 +32,13 @@ describe("installRoot", () => {
   it("is none for a script that is not rung's, and RUNG_HOME wins", () => {
     expect(installRoot({}, join(tmpdir(), "vitest.mjs"))).toBeUndefined();
     expect(installRoot({ RUNG_HOME: "/opt/rung" }, "/whatever/rung.cjs")).toBe("/opt/rung");
+  });
+
+  it("tells npm, the VS Code extension, the release and a source checkout apart", () => {
+    expect(installKind({}, "/usr/lib/node_modules/@rung-plc/cli/rung.cjs")).toBe("npm");
+    expect(installKind({}, "/home/me/.config/Code/User/globalStorage/sa1ntsinner.rung-scl/rung-0.3.5/rung.cjs")).toBe("vscode");
+    expect(installKind({}, "/opt/rung/rung.cjs")).toBe("exe");
+    expect(installKind({}, join(tmpdir(), "vitest.mjs"))).toBe("source");
   });
 });
 

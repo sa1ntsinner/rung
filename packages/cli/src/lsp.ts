@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { startServer, type MonitorProvider, type MessageReader, type MessageWriter, type Renamer } from "@rung/lsp";
+import type { MonitorProvider, MessageReader, MessageWriter, Renamer } from "@rung/lsp";
+import { startServer } from "@rung/lsp/server";
 import { findWorkspace, type Io } from "./common.js";
 import { liveError, liveReader, readMonitorValues } from "./live.js";
 import { isIecMonitor, monitorInstances, monitorPlan, monitorPlanIec } from "./monitor.js";

@@ -90,18 +90,19 @@ export function withNetworkAddress(yaml: string, device: string, iface: string, 
 
 export function notFoundMessage(device: string, options: ConnectionOptions): string {
   const addrs = options.plcAddresses.filter((a) => /\d+\.\d+\.\d+\.\d+/.test(a.address));
-  const adapters = options.modes.flatMap((m) => m.pcInterfaces.map((p) => p.name));
+  // only the interfaces searched (accessible or a scan error): the others were only listed
+  const adapters = [...new Set(options.modes.flatMap((m) => m.pcInterfaces.filter((p) => p.accessible || p.scanError).map((p) => p.name)))];
   const failed = options.modes.flatMap((m) => m.pcInterfaces.filter((p) => p.scanError).map((p) => `${p.name} could not be scanned: ${p.scanError}`));
   const seen = reachable(options);
   return [
     `${device} was not found on the network.`,
     addrs.length ? `The project gives it ${addrs.map((a) => `${a.address} (${a.interface})`).join(", ")}.` : "The project gives it no IP address.",
-    adapters.length ? `rung looked on: ${adapters.join(", ")}.` : "TIA Portal offers no PG/PC interface on this PC.",
+    adapters.length ? `rung looked on: ${adapters.join(", ")}.` : options.modes.some((m) => m.pcInterfaces.length) ? "Nothing was searched: name the PG/PC interface with --use." : "TIA Portal offers no PG/PC interface on this PC.",
     ...failed,
     seen.length ? `Found there instead: ${seen.map(describe).join("; ")}. Choose one with: rung connect --pick` : "No Siemens device answered.",
     addrs[0] ? `Check the cable and that this PC has an address in the PLC's subnet (for ${addrs[0].address}, e.g. ${addrs[0].address.replace(/\.\d+$/, ".100")}/24).` : "Check the cable and the PLC's address in the project.",
     // TIA Portal lists the PLCSIM interface only when it started after PLCSIM: every TIA Portal on the PC, not only rung's
-    adapters.some((a) => /plcsim/i.test(a))
+    options.modes.some((m) => m.pcInterfaces.some((p) => /plcsim/i.test(p.name)))
       ? "For a simulation: S7-PLCSIM is listed; check that its instance runs and has the project's address (after the first download it does)."
       : plcsimRunning()
         ? "S7-PLCSIM runs, but TIA Portal does not list its interface: TIA Portal shows it only when it started after PLCSIM. Close every TIA Portal (and stop rung watch), then run this again."

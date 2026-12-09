@@ -18,7 +18,7 @@ function report(r: Impact, where: (uri: string) => string): string {
     );
   if (r.calls.length) {
     out.push(`calls (${r.calls.length}):`);
-    for (const c of r.calls) out.push(`  ${where(c.uri)}:${c.line}  ${c.block}: ${c.problems.length ? c.problems.join("; ") : "compiles again, unchanged"}`);
+    for (const c of r.calls) out.push(`  ${where(c.uri)}:${c.line}  ${c.block}: ${c.problems.length ? c.problems.join("; ") : "compiles again, unchanged"}${c.tiaLine ? ` (TIA line ${c.tiaLine})` : ""}`);
   }
   if (r.instances.length) {
     out.push("instance data that starts over from start values on download (TIA Portal reinitialises it, unless the block has memory reserve for a download without reinitialisation):");
