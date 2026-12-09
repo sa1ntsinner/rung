@@ -57,7 +57,7 @@ const eolOf = (text: string) => (text.includes("\r\n") ? "\r\n" : "\n");
 const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** names SCL reserves: TIA refuses them unquoted ("Timer" is the S5 timer type) */
 export const RESERVED = new Set(
-  [...KEYWORDS, ...ELEMENTARY_TYPES, "TIMER", "COUNTER", "S5TIME", "POINTER", "ANY", "BLOCK_DB", "BLOCK_FB", "BLOCK_FC", "BLOCK_SDB", "DT", "TOD", "LTOD", "DATE_AND_TIME", "STRING", "WSTRING", "VOID", "NULL", "REF_TO", "REF", "DB_ANY", "AT", "VERSION", "TITLE"].map((k) =>
+  [...KEYWORDS, ...ELEMENTARY_TYPES, "TIMER", "COUNTER", "S5TIME", "POINTER", "ANY", "BLOCK_DB", "BLOCK_FB", "BLOCK_FC", "BLOCK_SDB", "DT", "TOD", "LTOD", "DATE_AND_TIME", "STRING", "WSTRING", "VOID", "NULL", "REF_TO", "REF", "DB_ANY", "AT", "VERSION", "TITLE", "NAME", "AUTHOR", "FAMILY"].map((k) =>
     k.toUpperCase(),
   ),
 );

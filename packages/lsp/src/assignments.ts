@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // The assignment list, like TIA Portal's: which inputs, outputs and memory bits the program uses, through which
 // tag and where the code uses an address directly, and which of them overlap (%MW10 and %M10.3 share byte 10).
-import { deviceOfUri, type WorkspaceIndex } from "./workspace.js";
+import { deviceOfUri, tiaBodyLine, type WorkspaceIndex } from "./workspace.js";
 
 /** Inputs, outputs, bit memory, and the S5 timers and counters of older code. */
 export type Area = "I" | "Q" | "M" | "T" | "C";
@@ -22,7 +22,7 @@ export interface Assignment {
   peripheral?: boolean;
   tags: { name: string; table: string; dataType: string }[];
   /** Where the code names the address itself (or the tag): workspace URIs and 0-based lines. */
-  uses: { uri: string; line: number }[];
+  uses: { uri: string; line: number; tiaLine?: number }[];
 }
 
 export interface Overlap {
@@ -107,20 +107,24 @@ export function assignmentList(index: WorkspaceIndex, device?: string): { items:
   }
   for (const doc of index.docs.values()) {
     if (!doc.parsed || !wanted(doc.uri)) continue;
+    const use = (offset: number) => {
+      const tiaLine = tiaBodyLine(doc, offset);
+      return { uri: doc.uri, line: doc.lines.position(offset).line, ...(tiaLine ? { tiaLine } : {}) };
+    };
     const tokens = doc.parsed.tokens;
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i]!;
       // `AT %I0.0` declares where a variable lives; it is not a use
       if (t.kind === "absolute" && tokens[i - 1]?.text.toUpperCase() !== "AT") {
         const a = entry(doc.uri, t.text);
-        if (a) a.uses.push({ uri: doc.uri, line: doc.lines.position(t.start).line });
+        if (a) a.uses.push(use(t.start));
       }
     }
     for (const b of doc.parsed.blocks)
       for (const r of b.refs) {
         if (r.kind !== "global") continue;
         const a = tagAddress.get(tagKey(doc.uri, r.name)) ?? tagAddress.get(tagKey("", r.name));
-        if (a) a.uses.push({ uri: doc.uri, line: doc.lines.position(r.start).line });
+        if (a) a.uses.push(use(r.start));
       }
   }
   const areaOrder: Record<Area, number> = { I: 0, Q: 1, M: 2, T: 3, C: 4 };

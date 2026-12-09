@@ -108,7 +108,8 @@ describe("monitoring through LSP", () => {
     if (reason === "command") await s.execute((await s.actions())[0]!);
     if (reason === "shutdown") await s.client.sendRequest("shutdown");
     await until(() => f.close.mock.calls.length === 1);
-    expect(await s.hints()).toEqual([]);
+    // after shutdown the server answers no request but exit
+    if (reason !== "shutdown") expect(await s.hints()).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 550));
     expect(f.read).toHaveBeenCalledTimes(1);
   });

@@ -67,6 +67,13 @@ export function lex(src: string, opts: LexOptions = {}): { tokens: Token[]; erro
       push("comment", start, i);
       continue;
     }
+    if (!opts.nestedComments && src.startsWith("(/*", i)) {
+      const end = src.indexOf("*/)", i + 3);
+      i = end < 0 ? n : end + 3;
+      if (end < 0) errors.push({ message: "Unterminated comment", start, end: i });
+      push("comment", start, i);
+      continue;
+    }
     if ((c === "(" && src[i + 1] === "*") || (c === "/" && src[i + 1] === "*")) {
       const close = c === "(" ? "*)" : "*/";
       let endAt: number;
@@ -88,7 +95,7 @@ export function lex(src: string, opts: LexOptions = {}): { tokens: Token[]; erro
         errors.push({ message: "Unterminated comment", start, end: n });
         i = n;
       } else i = endAt + 2;
-      // Siemens SCL knows // and (* *) only: TIA Portal turns /* */ into / * … * / and the block stops compiling
+      // Only the parenthesized form is a Siemens multilingual comment.
       if (c === "/" && !opts.nestedComments) errors.push({ message: "TIA Portal's SCL has no /* */ comments: write (* *) or //", start, end: i });
       push("comment", start, i);
       continue;
@@ -260,6 +267,18 @@ export function lex(src: string, opts: LexOptions = {}): { tokens: Token[]; erro
   }
   tokens.push({ kind: "eof", text: "", upper: "", start: n, end: n });
   return { tokens, errors };
+}
+
+/** The index of the first token (or reference) starting at or after `offset` in a list in text order; -1 if none. */
+export function firstFrom(list: readonly { start: number }[], offset: number): number {
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]!.start < offset) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < list.length ? lo : -1;
 }
 
 /** Converts string offsets to LSP line/character positions (UTF-16), honouring CRLF. */

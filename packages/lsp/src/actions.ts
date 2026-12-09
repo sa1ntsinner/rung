@@ -41,7 +41,8 @@ export function codeActions(index: WorkspaceIndex, uri: string, start: number, e
       if (ref.end < start || ref.start > end) continue;
       if (ref.kind === "local" && !scopeDecl(index, uri, block, ref.name, ref.start) && ref.name.toUpperCase() !== block.name.toUpperCase()) out.push(...declareFixes(index, doc.text, uri, block, ref));
       if (calledWithoutInstance(index, ref)) out.push(...instanceFixes(index, doc.text, uri, block, ref));
-      for (const fb of instanceCandidates(index, doc.text, ref))
+      // a new file needs a name a file can have (a lone surrogate, half a character, is none)
+      for (const fb of ref.name.isWellFormed() ? instanceCandidates(index, doc.text, ref) : [])
         out.push({ title: `Create "${ref.name}" as an instance DB of "${fb}"`, code: "NO_INSTANCE_DB", edits: [], create: instanceDb(index, uri, ref.name, fb), preferred: true });
       if (canBeATag(index, ref)) out.push(...tagFixes(index, doc.text, uri, block, ref));
     }
@@ -84,7 +85,7 @@ function instanceFixes(index: WorkspaceIndex, text: string, uri: string, block: 
   const fixes: QuickFix[] = [];
   let db = `${fb}_DB`;
   for (let i = 1; index.global(db); i++) db = `${fb}_DB_${i}`;
-  fixes.push({
+  if (db.isWellFormed()) fixes.push({
     title: `Create the instance DB "${db}" and call "${fb}" through it`,
     code: "NO_INSTANCE",
     preferred: true,

@@ -2,7 +2,7 @@
 // rung test: YAML unit tests for SCL blocks, run on the offline simulator.
 import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { LineCounter, isMap, isSeq, parseDocument } from "yaml";
+import { LineCounter, isMap, isSeq, parseDocument, visit } from "yaml";
 import { KEYWORDS, STANDARD, STANDARD_BY_NAME, SYSTEM_TYPES, deviceOfUri, nearest as nearestSpelling, scopedTo, unscoped, type GlobalSymbol, type Member, type WorkspaceIndex } from "@rung/lsp";
 import { SYSTEM_FUNCTIONS, Simulator, SimError, realText, splitArrayType, toMs, typedInstruction, type ArrayValue, type Instance, type Struct, type Value } from "./runtime.js";
 import { ELEMENTARY_TYPE } from "./system.js";
@@ -538,6 +538,13 @@ export async function runTestFile(index: WorkspaceIndex, file: string, text: str
       const pos = lines.linePos(e.pos[0]);
       return { file, block: "?", cases: [], error: `invalid YAML: ${e.message}`, errorLine: pos.line, errorColumn: pos.col };
     }
+    // an alias (*name) without its anchor parses, and fails only on reading the values: its line is found here
+    let dangling: { source: string; at: number } | undefined;
+    visit(doc, { Alias: (_, node) => { if (!dangling && !node.resolve(doc)) dangling = { source: node.source, at: node.range?.[0] ?? 0 }; } });
+    if (dangling) {
+      const pos = lines.linePos(dangling.at);
+      return { file, block: "?", cases: [], error: `invalid YAML: *${dangling.source} names no anchor (&${dangling.source}) before it; write a value in quotes if that * is part of it`, errorLine: pos.line, errorColumn: pos.col };
+    }
     spec = (doc.toJS() ?? {}) as TestFile;
     const problem = shapeProblem(spec);
     if (problem) return { file, block: typeof spec.block === "string" ? spec.block : "?", cases: [], error: problem, ...problemPosition(text, problem) };
@@ -772,7 +779,8 @@ export async function runTestFile(index: WorkspaceIndex, file: string, text: str
                   throw new SimError(`${k} is ${target.decl?.type ?? "a struct"}: set its members, e.g. '${k}.${first}'`);
                 }
                 // a plain number past 2^53 may have lost digits in YAML already: only 16#... is checked exact
-                if (typeof v === "number" && Number.isInteger(v) && !Number.isSafeInteger(v)) throw new SimError(`${k}: ${v} is past 2^53 and may not be what was written; write it as 16#... so rung can check it is exact`);
+                // (a REAL or LREAL is no integer: 3.0e38 is just a large real)
+                if (typeof v === "number" && Number.isInteger(v) && !Number.isSafeInteger(v) && !/^L?REAL$/i.test(target.decl?.type.trim() ?? "")) throw new SimError(`${k}: ${v} is past 2^53 and may not be what was written; write it as 16#... so rung can check it is exact`);
                 const value = normalizeExpected(v, target.decl?.type) as Value;
                 if (target.decl) checkType(k, target.decl.type, value);
                 else checkKind(k, currentValue, value);
@@ -837,7 +845,10 @@ export async function runTestFile(index: WorkspaceIndex, file: string, text: str
       // an FC input the test misspelt shows when the FC is called
       const input = err instanceof SimError ? /^(\S+) is not an input of (.+)$/.exec(err.message) : null;
       const e = input && input[2] === g.block.name ? hinted(err, index, g, input[1]!, "set") : err;
-      const where = e instanceof SimError && e.block ? ` (in ${e.block}${e.offset !== undefined && !/\(line \d+\)/.test(e.message) ? `, line ${sim.lineOf(e.block, e.offset) ?? "?"}` : ""})` : "";
+      const location = e instanceof SimError && e.block && e.offset !== undefined ? sim.errorLines(e.block, e.offset) : undefined;
+      const fileLine = location && !/\(line \d+\)/.test((e as Error).message) ? `, line ${location.line}` : "";
+      const tiaLine = location?.tiaLine ? `, TIA line ${location.tiaLine}` : "";
+      const where = e instanceof SimError && e.block ? ` (in ${e.block}${fileLine}${tiaLine})` : "";
       results.push({ name: c.name ?? `case ${ci + 1}`, index: ci, passed: false, failures, assertions, error: e instanceof SimError ? `${e.message}${where}` : String(e), ms: Date.now() - t0, ...(current ? { errorStep: current } : {}) });
     }
     for (const [k, n] of sim.stubCalls) stubCalls.set(k, (stubCalls.get(k) ?? 0) + n);

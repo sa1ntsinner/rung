@@ -96,6 +96,8 @@ const RANGE: Record<string, [string, string]> = {
   REAL: ["-3.4028235E38", "3.4028235E38"],
   LREAL: ["-1.7976931348623157E308", "1.7976931348623157E308"],
 };
+/** An integer operand as LREAL, where a sum or product of two of them does not wrap (an ENO check). */
+const wide = (x: string) => `(LREAL#0.0 + ${wrapFlow(x)})`;
 /** Whether every value of `narrow` fits `wide` (a conversion from one to the other never overflows). */
 const contains = (wide: string, narrow: string) => {
   const w = RANGE[wide.toUpperCase()];
@@ -404,9 +406,10 @@ class Network {
           this.guarded(eno, [`${t} := ${v};`]);
           return { eno };
         }
-        // ENO is 0 when the operand leaves its data type (it wraps round)
+        // ENO is 0 when the operand leaves its data type (it wraps round): checked in LREAL, where it cannot wrap
         const flow = en();
-        const ok = this.temp(`${flow === "TRUE" ? "" : `${wrapFlow(flow)} AND `}${range[0]} <= ${v} AND ${v} <= ${range[1]}`);
+        const w = `${wide(t)} ${P === "INC" ? "+" : "-"} 1`;
+        const ok = this.temp(`${flow === "TRUE" ? "" : `${wrapFlow(flow)} AND `}${range[0]} <= ${w} AND ${w} <= ${range[1]}`);
         this.guarded(flow, [`${t} := ${v};`]);
         return { eno: ok };
       }
@@ -449,8 +452,11 @@ class Network {
       return { eno: ok };
     };
     const src = template("SrcType");
-    if (MATH[P]) return box(() => (P === "MOD" ? ["in1", "in2"] : numbered("in")).map((i) => wrapFlow(this.need(uid, i))).join(` ${MATH[P]} `), src, P === "DIV" || P === "MOD" ? () => this.need(uid, "in2") : undefined);
-    if (P === "NEG") return box(() => `-${wrapFlow(this.need(uid, "in"))}`, src);
+    // the result before it wraps, for ENO: integer arithmetic wraps in its type at every step, LREAL does not
+    const unwrapped = !!src && !!RANGE[src.toUpperCase()] && !/REAL$/i.test(src);
+    const math = (operand: (x: string) => string) => (P === "MOD" ? ["in1", "in2"] : numbered("in")).map((i) => operand(this.need(uid, i))).join(` ${MATH[P]} `);
+    if (MATH[P]) return box(() => math(wrapFlow), src, P === "DIV" || P === "MOD" ? () => this.need(uid, "in2") : undefined, unwrapped ? () => math(wide) : undefined);
+    if (P === "NEG") return box(() => `-${wrapFlow(this.need(uid, "in"))}`, src, undefined, unwrapped ? () => `-${wide(this.need(uid, "in"))}` : undefined);
     if (UNARY.has(P)) return box(() => `${P}(${this.need(uid, "in")})`, src);
     if (P === "MIN" || P === "MAX") return box(() => `${P}(${numbered("in").map((i) => `${i.toUpperCase()} := ${this.need(uid, i)}`).join(", ")})`);
     if (P === "LIMIT") return box(() => `LIMIT(MN := ${this.need(uid, "mn")}, IN := ${this.need(uid, "in")}, MX := ${this.need(uid, "mx")})`);

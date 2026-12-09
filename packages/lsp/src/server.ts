@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // rung lsp: Language Server Protocol adapter over the workspace index and the rung sync diagnostics.
 import { watch, type FSWatcher } from "node:fs";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
@@ -19,14 +19,18 @@ import {
   CompletionItemKind,
   DocumentHighlightKind,
   InsertTextFormat,
+  ErrorCodes,
+  Message,
+  ResponseError,
   type Connection,
   type Diagnostic as LspDiagnostic,
   type MessageReader,
   type MessageWriter,
 } from "vscode-languageserver/node.js";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { CONFIG_FILE } from "@rung/core";
 import { OwnerClient, type Diagnostic as SyncDiagnostic } from "@rung/sync";
-import { TAG_TEXT, WorkspaceIndex, deviceOfUri, scopedTo } from "./workspace.js";
+import { TAG_TEXT, WorkspaceIndex, deviceOfUri, scopedTo, uriKey } from "./workspace.js";
 import { ELEMENTARY_TYPES, STANDARD } from "./catalog.js";
 import { declarationModel } from "./declarations.js";
 import { semanticTokens, TOKEN_MODIFIERS, TOKEN_TYPES } from "./semantic.js";
@@ -35,7 +39,7 @@ import { incomingCalls, outgoingCalls, prepareCallHierarchy, type HierarchyItem 
 import { planDeclarationEdit, type DeclOp } from "./declarationEdit.js";
 import { parsePastedRows } from "./declarationPaste.js";
 import { isSimaticMl } from "./simaticml.js";
-import { complete, definition, diagnostics, documentHighlights, hover, outline, references, rename, renameTarget, signatureHelp, usagesAt, type CompletionKind, type OutlineSymbol, type UsageSite } from "./features.js";
+import { complete, definition, diagnostics, documentHighlights, hover, isConfigUri, outline, references, rename, renameTarget, signatureHelp, usagesAt, type CompletionKind, type OutlineSymbol, type UsageSite } from "./features.js";
 import { codeActions, freeMemory } from "./actions.js";
 import { nestedTestKeyEdits, testFilesOf, testKeyEdits } from "./testkeys.js";
 import { baseText, interfaceImpact, workspaceTests } from "./impact.js";
@@ -44,6 +48,10 @@ import { workspaceNewObject, type NewObjectRequest } from "./newObject.js";
 import { testModel, type TestModel } from "./testModel.js";
 import { planTestEdit, type TestOp } from "./testEdit.js";
 import { keyProblem, keyProblems, testSymbols, valueProblem } from "./testSymbols.js";
+
+/** where requests the lifecycle refuses go (see messageStrategy) */
+const NOT_INITIALIZED = "rung/$notInitialized";
+const SHUT_DOWN = "rung/$shutDown";
 
 /** a rung test file: kept as text for the test table, never read as SCL */
 const TEST_FILE = /\.test\.ya?ml$/i;
@@ -90,12 +98,30 @@ export interface Renamer {
 }
 
 export function startServer(reader?: MessageReader, writer?: MessageWriter, options: ServerOptions = {}): ServerHandle {
-  const connection = reader && writer ? createConnection(ProposedFeatures.all, reader, writer) : createConnection(ProposedFeatures.all, process.stdin, process.stdout);
+  // The protocol's order (LSP 3.17, lifecycle messages): before initialize a request is refused as
+  // ServerNotInitialized and a notification dropped, after shutdown a request is refused as InvalidRequest; exit
+  // always goes through. The refused requests are handed on renamed, to the handlers below that refuse them.
+  let lifecycle: "new" | "running" | "shutdown" = "new";
+  const messageStrategy = {
+    handleMessage(m: Message, next: (m: Message) => void) {
+      if (Message.isRequest(m)) {
+        if (lifecycle === "new" && m.method === "initialize") lifecycle = "running";
+        else if (lifecycle !== "running") return next({ ...m, method: lifecycle === "new" ? NOT_INITIALIZED : SHUT_DOWN } as Message);
+        else if (m.method === "shutdown") lifecycle = "shutdown";
+      } else if (Message.isNotification(m) && lifecycle === "new" && m.method !== "exit") return;
+      next(m);
+    },
+  };
+  const connection = reader && writer ? createConnection(ProposedFeatures.all, reader, writer, { messageStrategy }) : createConnection(ProposedFeatures.all, process.stdin, process.stdout, { messageStrategy });
+  connection.onRequest(NOT_INITIALIZED, () => new ResponseError(ErrorCodes.ServerNotInitialized, "rung lsp: initialize first"));
+  connection.onRequest(SHUT_DOWN, () => new ResponseError(ErrorCodes.InvalidRequest, "rung lsp: shut down, exit is all that is left"));
   const documents = new TextDocuments(TextDocument);
   const index = new WorkspaceIndex();
   let root: string | undefined;
-  let syncDiags: SyncDiagnostic[] = [];
+  let syncDiags = new Map<string, SyncDiagnostic[]>();
+  let syncSource: string | undefined;
   let fsWatcher: FSWatcher | undefined;
+  let configWatcher: FSWatcher | undefined;
   let owner: OwnerClient | null = null;
   let pollTimer: NodeJS.Timeout | undefined;
   const timers = new Map<string, NodeJS.Timeout>();
@@ -112,34 +138,71 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   const range = (uri: string, start: number, end: number) => ({ start: pos(uri, start), end: pos(uri, end) });
   const offsetOf = (uri: string, p: { line: number; character: number }) => index.docs.get(uri)?.lines.offset(p.line, p.character) ?? 0;
   const relPath = (uri: string) => (root ? fileURLToPath(uri).slice(root.length + 1).split("\\").join("/") : "");
+  const syncFor = (uri: string) => syncDiags.size && uri.startsWith("file:") ? syncDiags.get(relPath(uri)) : undefined;
 
+  /**
+   * What the editor shows for each file (by uriKey) and the spelling it was sent under, so a recheck that finds the
+   * same says nothing, while a file the editor opens under its own spelling (file:///c%3A/...) still gets its list.
+   */
+  const sent = new Map<string, { uri: string; json: string }>();
   async function publish(uri: string) {
+    const key = uriKey(uri);
     const doc = index.docs.get(uri);
-    if (!doc) return;
-    const items: LspDiagnostic[] = diagnostics(index, uri).map((d) => ({ range: range(uri, d.start, d.end), severity: SEVERITY[d.severity], message: d.message, code: d.code, source: "rung", ...(d.unnecessary ? { tags: [DiagnosticTag.Unnecessary] } : {}) }));
-    // Compile/conflict diagnostics describe the file as synced; hide them while the buffer differs from disk.
-    let onDisk = doc.text;
-    try {
-      onDisk = await readFile(fileURLToPath(uri), "utf8");
-    } catch {
-      /* new buffer */
+    if (!doc) {
+      // a file gone from the workspace takes its problems with it
+      const last = sent.get(key);
+      if (last && sent.delete(key) && !disposed) await connection.sendDiagnostics({ uri: last.uri, diagnostics: [] }).catch(() => undefined);
+      return;
     }
-    if (onDisk === doc.text) {
-      const rel = relPath(uri);
-      for (const d of syncDiags.filter((x) => x.path === rel)) {
+    const items: LspDiagnostic[] = diagnostics(index, uri).map((d) => ({ range: range(uri, d.start, d.end), severity: SEVERITY[d.severity], message: d.message + (d.tiaLine ? ` (TIA line ${d.tiaLine})` : ""), code: d.code, source: "rung", ...(d.unnecessary ? { tags: [DiagnosticTag.Unnecessary] } : {}) }));
+    const synced = syncFor(uri);
+    // Compile/conflict diagnostics describe the saved file, so leave them off unsaved edits.
+    if (synced && (await readFile(fileURLToPath(uri), "utf8").catch(() => undefined)) === doc.text) {
+      for (const d of synced) {
         const line = d.line ? Math.max(0, d.line - 1) : 0;
-        items.push({ range: { start: { line, character: 0 }, end: { line, character: 200 } }, severity: SEVERITY[d.severity], message: d.message, code: d.code, source: "rung sync" });
+        items.push({ range: { start: { line, character: 0 }, end: { line, character: 200 } }, severity: SEVERITY[d.severity], message: d.message + (d.tiaLine ? ` (TIA line ${d.tiaLine})` : ""), code: d.code, source: "rung sync" });
       }
     }
     // a publish already reading the file when the server stopped has no connection left to send to;
     // the client may also close the stream before it says shutdown
-    if (disposed) return;
+    if (disposed || index.docs.get(uri) !== doc || synced !== syncFor(uri)) return;
+    const json = JSON.stringify(items);
+    const last = sent.get(key);
+    if (!last && !items.length && isConfigUri(uri)) return;
+    if (last?.uri === uri && last.json === json) return;
+    sent.set(key, { uri, json });
     await connection.sendDiagnostics({ uri, diagnostics: items }).catch(() => undefined);
   }
 
   function schedule(uri: string) {
-    clearTimeout(timers.get(uri));
-    timers.set(uri, setTimeout(() => void publish(uri), 150));
+    if (disposed) return;
+    const key = uriKey(uri);
+    clearTimeout(timers.get(key));
+    timers.set(key, setTimeout(() => {
+      timers.delete(key);
+      void publish(uri);
+    }, 150));
+    if (!isConfigUri(uri)) scheduleAll();
+  }
+
+  // A file's problems can come from another file (a call missing a new input, an instance DB renamed away, a type),
+  // and the Problems view lists closed files too: every file is checked again once the edits pause, one at a time
+  // and yielding between them, so the editor's requests never wait for the whole workspace. A newer edit starts the
+  // round over.
+  let restTimer: NodeJS.Timeout | undefined;
+  let restRun = 0;
+  function scheduleAll(delay = 400) {
+    if (disposed) return;
+    clearTimeout(restTimer);
+    const run = ++restRun;
+    restTimer = setTimeout(async () => {
+      for (const d of [...index.docs.values()]) {
+        if (run !== restRun || disposed) return;
+        if (!d.parsed) continue;
+        await publish(d.uri);
+        await new Promise((r) => setImmediate(r));
+      }
+    }, delay);
   }
 
   let phaseRun = 0;
@@ -163,12 +226,42 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
 
   async function loadSyncDiagnostics() {
     if (!root) return;
+    let raw: string;
     try {
-      syncDiags = (JSON.parse(await readFile(join(root, ".rung", "diagnostics.json"), "utf8")) as { items: SyncDiagnostic[] }).items ?? [];
-    } catch {
-      syncDiags = [];
+      raw = await readFile(join(root, ".rung", "diagnostics.json"), "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") return;
+      raw = "{}";
     }
-    for (const uri of index.docs.keys()) if (index.docs.get(uri)!.parsed) schedule(uri);
+    // polled every two seconds without rung watch: the same file changes nothing
+    if (raw === syncSource) return;
+    const byPath = new Map<string, SyncDiagnostic[]>();
+    try {
+      const parsed = JSON.parse(raw)?.items;
+      if (Array.isArray(parsed)) for (const item of parsed) {
+        if (typeof item?.path !== "string") continue;
+        const group = byPath.get(item.path);
+        if (group) group.push(item);
+        else byPath.set(item.path, [item]);
+      }
+    } catch {
+      return; // half written: the next poll reads it whole
+    }
+    const first = syncSource === undefined;
+    syncSource = raw;
+    const previous = syncDiags;
+    for (const [path, items] of byPath) {
+      const old = previous.get(path);
+      if (old && JSON.stringify(items) === JSON.stringify(old)) byPath.set(path, old);
+    }
+    syncDiags = byPath;
+    for (const d of index.docs.values()) {
+      if (first && d.parsed) schedule(d.uri);
+      else if (d.uri.startsWith("file:")) {
+        const path = relPath(d.uri);
+        if (byPath.get(path) !== previous.get(path)) schedule(d.uri);
+      }
+    }
   }
 
   connection.onInitialize(async (params) => {
@@ -205,44 +298,90 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
         codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix, ...(monitor ? [CodeActionKind.Empty] : [])] },
         executeCommandProvider: { commands: ["rung.lsp.createFile", ...(monitor ? [MONITOR_COMMAND, STOP_MONITOR_COMMAND] : [])] },
       },
-      serverInfo: { name: "rung", version: "0.3.6" },
+      serverInfo: { name: "rung", version: "0.3.7" },
     };
   });
 
   connection.onInitialized(async () => {
     if (!root) return;
+    const configPath = join(root, CONFIG_FILE);
+    const configUri = pathToFileURL(configPath).href;
+    let configRead = 0;
+    async function refreshConfig() {
+      const read = ++configRead;
+      const text = await readFile(configPath, "utf8").catch((e: NodeJS.ErrnoException) => e.code === "ENOENT" ? null : undefined);
+      if (disposed || read !== configRead || documents.all().some((d) => uriKey(d.uri) === uriKey(configUri))) return;
+      if (text == null) {
+        if (text === undefined) return; // a temporarily locked file keeps its diagnostics
+        index.remove(configUri);
+      } else index.set(configUri, text, 0);
+      schedule(configUri);
+    }
+    // The PLC watcher only sees plc/. The config can also be created or replaced by another process.
+    const watched = index.layout === "rung" ? join(root, "plc") : root;
+    if (watched !== root) {
+      try {
+        configWatcher = watch(root, (_e, file) => {
+          if (!file || String(file) === CONFIG_FILE) void refreshConfig();
+        }).on("error", () => void refreshConfig());
+      } catch { /* the root may have gone away */ }
+    }
     // Files rewritten by rung sync (or edited elsewhere) are re-read; open buffers win.
     try {
       // rung workspaces mirror into plc/; VCI exports and IEC projects are watched from the root
-      const watched = index.layout === "rung" ? join(root, "plc") : root;
       fsWatcher = watch(watched, { recursive: true }, (_e, file) => {
         if (!file || /(^|[\\/])\./.test(String(file))) return;
+        if (watched === root && String(file) === CONFIG_FILE) void refreshConfig();
         // `rung init` in the open folder: from now on it is a rung workspace (system DBs, views and all)
-        if (index.layout !== "rung" && (String(file) === "rung.toml" || String(file) === "plc")) {
+        if (index.layout !== "rung" && (String(file) === CONFIG_FILE || String(file) === "plc")) {
+          const indexedUris = [...index.docs.values()].filter((d) => d.parsed).map((d) => d.uri);
+          const config = index.docs.get(configUri);
           index.docs.clear();
+          if (config) index.set(config.uri, config.text, config.version);
           void index.load(root!).then(() => {
             for (const d of documents.all()) index.set(d.uri, d.getText(), d.version);
             // every file published or waiting to be, again against the new index
-            for (const uri of new Set([...timers.keys(), ...documents.all().map((d) => d.uri)])) schedule(uri);
+            for (const uri of new Set([...indexedUris, ...documents.all().map((d) => d.uri)])) schedule(uri);
           });
           return;
         }
         if (index.layout === "rung" && watched === root && !/^plc[\\/]/i.test(String(file))) return;
         if (index.layout !== "rung" && !/\.(scl|db|udt|awl|st|xml|TcPOU|TcDUT|TcGVL|TcIO)$/i.test(String(file))) return;
         const uri = pathToFileURL(join(watched, String(file))).href;
-        if (documents.get(uri)) return;
+        const currentBuffer = () => documents.all().find((d) => uriKey(d.uri) === uriKey(uri));
+        const open = currentBuffer();
+        // an open buffer wins over the file; saved, its compile problems (which describe the file) show again. A file
+        // deleted under it leaves the workspace all the same: VS Code holds documents open for a while after their tab
+        // closes, and rung lint and the sync no longer see it. Saved again (or edited), the buffer is back.
+        if (open)
+          return void stat(fileURLToPath(uri)).then(
+            () => {
+              if (!index.docs.get(open.uri)) index.set(open.uri, open.getText(), open.version);
+              schedule(open.uri);
+            },
+            (e: NodeJS.ErrnoException) => {
+              if (e.code === "ENOENT" && index.docs.get(open.uri)) index.remove(open.uri);
+              schedule(open.uri);
+            },
+          );
         void readFile(fileURLToPath(uri), "utf8").then(
           (t) => {
+            if (currentBuffer()) return; // the editor may have opened the file while the read was in flight
             if (index.layout !== "rung" && /\.xml$/i.test(String(file)) && !isSimaticMl(t) && !/technology objects/i.test(String(file))) return;
             index.set(uri, t, 0);
             schedule(uri);
           },
-          () => index.remove(uri),
+          (e: NodeJS.ErrnoException) => {
+            if (e.code !== "ENOENT" || currentBuffer()) return;
+            index.remove(uri);
+            schedule(uri);
+          },
         );
       });
     } catch {
       /* no plc folder yet */
     }
+    void refreshConfig();
     owner = await OwnerClient.connect(root);
     if (owner)
       await owner
@@ -257,18 +396,27 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
 
   documents.onDidChangeContent((e) => {
     if (TEST_FILE.test(e.document.uri)) return;
+    if (e.document.languageId === "toml" && !isConfigUri(e.document.uri)) return;
     monitor?.stop(e.document.uri);
     index.set(e.document.uri, e.document.getText(), e.document.version);
     schedule(e.document.uri);
   });
   documents.onDidClose(async (e) => {
-    if (TEST_FILE.test(e.document.uri)) return;
-    monitor?.stop(e.document.uri);
+    const uri = e.document.uri;
+    if (TEST_FILE.test(uri)) return;
+    if (e.document.languageId === "toml" && !isConfigUri(uri)) return;
+    monitor?.stop(uri);
+    const wasOpen = index.docs.get(uri);
     try {
-      index.set(e.document.uri, await readFile(fileURLToPath(e.document.uri), "utf8"), 0);
+      const saved = await readFile(fileURLToPath(uri), "utf8");
+      if (index.docs.get(uri) !== wasOpen) return;
+      index.set(uri, saved, 0);
     } catch {
-      index.remove(e.document.uri);
+      if (index.docs.get(uri) !== wasOpen) return;
+      index.remove(uri);
     }
+    // unsaved edits thrown away: the file's problems are the disk's again
+    schedule(uri);
   });
 
   connection.onCompletion((p) =>
@@ -595,9 +743,12 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     disposed = true;
     monitor?.stop(undefined, false);
     fsWatcher?.close();
+    configWatcher?.close();
     clearInterval(pollTimer);
     owner?.close();
     for (const t of timers.values()) clearTimeout(t);
+    timers.clear();
+    clearTimeout(restTimer);
   }
 
   documents.listen(connection);

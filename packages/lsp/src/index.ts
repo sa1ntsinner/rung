@@ -11,7 +11,8 @@ export * from "./calls.js";
 export * from "./nearest.js";
 export * from "./folding.js";
 export * from "./symbols.js";
-export { startServer, type Renamer, type ServerHandle, type ServerOptions, type MessageReader, type MessageWriter } from "./server.js";
+// the server itself is @rung/lsp/server: it loads the LSP protocol libraries, which a command line needs only for rung lsp
+export type { Renamer, ServerHandle, ServerOptions, MessageReader, MessageWriter } from "./server.js";
 export * from "./twincat.js";
 export * from "./simaticml.js";
 export * from "./simaticsd.js";

@@ -284,7 +284,8 @@ describe("names of a real project that no mirrored file declares", () => {
     const w = new WorkspaceIndex();
     const uri = "file:///w/plc/P/blocks/Fx_Pump_Inst.db";
     w.set(uri, db, 0);
-    expect(diagnostics(w, uri)).toEqual([]);
+    // no word on the members; the missing FB itself stops TIA Portal's compile
+    expect(diagnostics(w, uri).map((d) => d.code)).toEqual(["UNKNOWN_DB_TYPE"]);
   });
 
   it("knows an FC's return value by the FC's name", () => {
@@ -302,6 +303,33 @@ describe("names of a real project that no mirrored file declares", () => {
     expect(definition(w, u("Fx_Scale.scl"), at)).toEqual({ uri: u("Fx_Scale.scl"), start: g.start, end: g.end });
     expect(hover(w, u("Fx_Make.scl"), make.indexOf("Speed") + 1)?.markdown).toMatch(/\*\*Speed\*\* : `Real`/);
     expect(diagnostics(w, u("Fx_Make.scl")).map((d) => [d.code, make.slice(d.start, d.end)])).toEqual([["UNKNOWN_MEMBER", "Nope"]]);
+  });
+
+  it("refuses a member on an elementary type, as TIA Portal does, but not bit access or a system type's members", () => {
+    const db = 'DATA_BLOCK "Fx_Data"\nVERSION : 0.1\n   STRUCT\n      Count : Int;\n   END_STRUCT;\nBEGIN\nEND_DATA_BLOCK\n';
+    const fc = 'FUNCTION "Fx_El" : Void\nVAR_TEMP\n   i : Int;\n   w : Word;\n   t : Time;\n   d : DTL;\n   tm : TON_TIME;\n   arr : Array[0..3] of Real;\nEND_VAR\nBEGIN\n   #i.Foo := 1;\n   #t.Bar := T#1s;\n   #arr[1].Baz := 1.0;\n   "Fx_Data".Count.Speed := 2;\n   #w.%X3 := TRUE;\n   #i := #d.YEAR;\n   #tm(IN := #tm.Q, PT := T#1s);\nEND_FUNCTION\n';
+    const w = new WorkspaceIndex();
+    const u = (n: string) => `file:///w/plc/P/blocks/${n}`;
+    w.set(u("Fx_Data.db"), db, 0);
+    w.set(u("Fx_El.scl"), fc, 0);
+    expect(diagnostics(w, u("Fx_El.scl")).filter((d) => d.code === "UNKNOWN_MEMBER").map((d) => [fc.slice(d.start, d.end), d.message])).toEqual([
+      ["Foo", "Foo is not a member of i: Int has no members"],
+      ["Bar", "Bar is not a member of t: Time has no members"],
+      ["Baz", "Baz is not a member of arr: Real has no members"],
+      ["Speed", "Speed is not a member of Count: Int has no members"],
+    ]);
+  });
+
+  it("refuses a write to a constant, local or from a tag table, and lets it be read", () => {
+    const tags = '<?xml version="1.0" encoding="utf-8"?>\n<Document><SW.Tags.PlcTagTable ID="0"><AttributeList><Name>T</Name></AttributeList><ObjectList>\n<SW.Tags.PlcUserConstant ID="1" CompositionName="UserConstants"><AttributeList><DataTypeName>Int</DataTypeName><Name>MAX_N</Name><Value>10</Value></AttributeList></SW.Tags.PlcUserConstant>\n</ObjectList></SW.Tags.PlcTagTable></Document>\n';
+    const fc = 'FUNCTION "Fx_K" : Void\nVAR_TEMP\n   n : Int;\nEND_VAR\nVAR CONSTANT\n   K : Int := 3;\nEND_VAR\nBEGIN\n   #K := 4;\n   "MAX_N" := 5;\n   #n := #K + "MAX_N";\nEND_FUNCTION\n';
+    const w = new WorkspaceIndex();
+    w.set("file:///w/plc/P/tags/T.tags.xml", tags, 0);
+    w.set("file:///w/plc/P/blocks/Fx_K.scl", fc, 0);
+    expect(diagnostics(w, "file:///w/plc/P/blocks/Fx_K.scl").filter((d) => d.code === "CONSTANT_WRITE").map((d) => [fc.slice(d.start, d.end), d.severity])).toEqual([
+      ["#K", "error"],
+      ['"MAX_N"', "error"],
+    ]);
   });
 
   it("says what a hardware identifier is", () => {

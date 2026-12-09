@@ -88,6 +88,37 @@ export const STANDARD: CatalogEntry[] = [
   fn("ROR", [p("IN", "ANY_BIT"), p("N", "UInt")], "ANY_BIT", "Rotate right by N bits."),
 ];
 
+/**
+ * S7-1200/1500 system instructions an SCL day calls often, for signature help, hover and call templates only:
+ * the simulator keeps its own list (SYSTEM_FUNCTIONS), and the IEC set above stays what it runs as standard.
+ * Parameter names are the ones rung's simulator runs them with; the descriptions are rung's own words.
+ */
+const TIMES = "DTL/DT/LDT/TOD/LTOD";
+/** An instruction without a return value. */
+const proc = (name: string, params: CatalogParam[], doc: string): CatalogEntry => ({ name, kind: "function", params, doc });
+export const INSTRUCTIONS: CatalogEntry[] = [
+  proc("MOVE_BLK", [p("IN", "ANY", "in", "first element to copy"), p("COUNT", "UDInt", "in", "how many elements"), p("OUT", "ANY", "out", "first element written")], "Copies COUNT elements of one array into another, from the elements IN and OUT name."),
+  proc("UMOVE_BLK", [p("IN", "ANY", "in", "first element to copy"), p("COUNT", "UDInt", "in", "how many elements"), p("OUT", "ANY", "out", "first element written")], "MOVE_BLK that an interrupt cannot cut in half."),
+  proc("FILL_BLK", [p("IN", "ANY", "in", "the value"), p("COUNT", "UDInt", "in", "how many elements"), p("OUT", "ANY", "out", "first element written")], "Writes IN into COUNT elements of an array, from the element OUT names."),
+  proc("UFILL_BLK", [p("IN", "ANY", "in", "the value"), p("COUNT", "UDInt", "in", "how many elements"), p("OUT", "ANY", "out", "first element written")], "FILL_BLK that an interrupt cannot cut in half."),
+  fn("MOVE_BLK_VARIANT", [p("SRC", "Variant", "in", "array (or one value) to copy from"), p("COUNT", "UDInt", "in", "how many elements"), p("SRC_INDEX", "DInt", "in", "first element, counted from 0"), p("DEST_INDEX", "DInt", "in", "first element written, counted from 0"), p("DEST", "Variant", "out", "array written")], "Int", "Copies COUNT elements between arrays of one element type, the array bounds known only at run time; returns 0 or an error code."),
+  fn("T_DIFF", [p("IN1", TIMES), p("IN2", TIMES)], "Time/LTime", "IN1 minus IN2 as a duration; both of one kind."),
+  fn("T_ADD", [p("IN1", TIMES), p("IN2", "Time/LTime", "in", "duration to add")], TIMES, "IN1 plus a duration."),
+  fn("T_SUB", [p("IN1", TIMES), p("IN2", "Time/LTime", "in", "duration to take off")], TIMES, "IN1 minus a duration."),
+  fn("RD_SYS_T", [p("OUT", "DTL/DT/LDT", "out", "the time")], "Int", "Reads the CPU's system time (UTC); returns 0 or an error code."),
+  fn("RD_LOC_T", [p("OUT", "DTL/DT/LDT", "out", "the time")], "Int", "Reads the CPU's local time; returns 0 or an error code."),
+  fn("RUNTIME", [p("MEM", "LReal", "inout", "start of the measurement, kept between calls")], "LReal", "Seconds since the previous call with the same MEM: measures how long code takes."),
+  fn("DELETE", [p("IN", "String"), p("L", "Int", "in", "how many characters"), p("P", "Int", "in", "first character, from 1")], "String", "IN without L characters from position P."),
+  fn("INSERT", [p("IN1", "String"), p("IN2", "String", "in", "text to insert"), p("P", "Int", "in", "after this character")], "String", "IN1 with IN2 inserted after position P."),
+  fn("REPLACE", [p("IN1", "String"), p("IN2", "String", "in", "new text"), p("L", "Int", "in", "how many characters"), p("P", "Int", "in", "first character, from 1")], "String", "IN1 with L characters from position P replaced by IN2."),
+  proc("VAL_STRG", [p("IN", "ANY_NUM", "in", "the number"), p("SIZE", "USInt", "in", "characters to write"), p("PREC", "USInt", "in", "decimal places"), p("FORMAT", "Word", "in", "notation, sign and decimal mark"), p("P", "UInt", "inout", "where in OUT, from 1"), p("OUT", "String", "out", "the text")], "Writes a number into a string as text."),
+  proc("STRG_VAL", [p("IN", "String", "in", "the text"), p("FORMAT", "Word", "in", "notation and decimal mark"), p("P", "UInt", "inout", "where in IN, from 1"), p("OUT", "ANY_NUM", "out", "the number")], "Reads a number from text in a string."),
+  fn("SWAP", [p("IN", "Word/DWord/LWord")], "Word/DWord/LWord", "IN with its bytes in reverse order."),
+  fn("LOWER_BOUND", [p("ARR", "Array[*]"), p("DIM", "UDInt", "in", "dimension, from 1")], "DInt", "Low bound of an ARRAY[*] parameter's dimension."),
+  fn("UPPER_BOUND", [p("ARR", "Array[*]"), p("DIM", "UDInt", "in", "dimension, from 1")], "DInt", "High bound of an ARRAY[*] parameter's dimension."),
+];
+export const INSTRUCTION_BY_NAME = new Map(INSTRUCTIONS.map((e) => [e.name.toUpperCase(), e]));
+
 const counterParams = (t: string) => [p("CU", "Bool"), p("CD", "Bool"), p("R", "Bool"), p("LD", "Bool"), p("PV", t), p("QU", "Bool", "out"), p("QD", "Bool", "out"), p("CV", t, "out")];
 for (const [name, t] of [["IEC_TIMER", "Time"], ["IEC_LTIMER", "LTime"]] as const) {
   STANDARD.push({ ...fb(name, [p("IN", "Bool"), p("PT", t), p("Q", "Bool", "out"), p("ET", t, "out")], `Timer instance data (${t}); call #t.TON(...), #t.TOF(...) or #t.TP(...).`), methods: ["TON", "TOF", "TP"] });

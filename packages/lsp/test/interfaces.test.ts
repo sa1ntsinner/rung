@@ -187,6 +187,11 @@ describe("what TIA Portal would refuse, while typing", () => {
     expect(found.filter((d) => d.code === "SYNTAX").map((d) => d.message)).toEqual(["CASE label 3 is already taken on line 10", "CASE label 1 is already taken on line 9"]);
   });
 
+  it("accepts Siemens multilingual comments in regions and in the block body", () => {
+    const { found } = check("   REGION (/*Initialization*/)\n   (/* // and (* are plain text here */)\n   #Count := #Count + 1;\n   END_REGION\n");
+    expect(found.filter((d) => d.code === "SYNTAX")).toEqual([]);
+  });
+
   it("text into a number and a number into text", () => {
     const { found } = check("   #Count := 'hello';\n   #Txt := 42;\n   #Txt := 'ok';\n   #Count := 42;\n");
     expect(found.filter((d) => d.code === "TYPE_MISMATCH").map((d) => d.message)).toEqual(["#Count is Int: 'hello' is text, TIA Portal does not convert it", "#Txt is String[10]: write the text in quotes, '42'"]);

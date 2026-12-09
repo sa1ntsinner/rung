@@ -58,6 +58,22 @@ describe("parseBody", () => {
     expect(lits).toEqual([255, 5, 5, 150, "it's"]);
   });
 
+  it("ignores punctuation in region names and reports it in statements", () => {
+    const region = "REGION What's next?\r\n#x := 1;\r\nEND_REGION Done?\r\n";
+    expect(parseBody(region)).toMatchObject([{ k: "assign", value: { value: 1 } }]);
+    const body = region + "#x := ? 2;";
+    expect(() => parseBody(body)).toThrow(expect.objectContaining({
+      message: 'Unexpected character "?"',
+      offset: body.lastIndexOf("?"),
+    }));
+  });
+
+  it("rejects malformed comments, local names and strings in a region body", () => {
+    expect(() => parseBody("REGION Main\n/* invalid */\nEND_REGION")).toThrow("has no /* */ comments");
+    expect(() => parseBody("REGION Main\n# := 1;\nEND_REGION")).toThrow("Expected a name after #");
+    expect(() => parseBody("REGION Main\n#x := WSTRING#'broken\nEND_REGION")).toThrow("Unterminated string");
+  });
+
   it("reports syntax errors with offsets", () => {
     expect(() => parseBody("IF #a THEN #x := 1;")).toThrow(SclSyntaxError);
     try {

@@ -59,7 +59,7 @@ describe("rung test stubs", () => {
   it("MB_CLIENT: the test expects what the block passed to it; an output the code reads must be named", async () => {
     const run = (stubs: string) => runTestFile(workspace(), "t.yaml", test("Fx_Modbus", stubs, "      - set: { go: true }\n      - cycle: 1\n      - expect: { mb.REQ: true, mb.MB_DATA_ADDR: 40001, mb.MB_DATA_LEN: 2, done: false }\n"));
     expect((await run("  MB_CLIENT: { DONE: false }")).cases[0]).toMatchObject({ passed: true });
-    expect((await run("  MB_CLIENT: {}")).cases[0]!.error).toBe("DONE is not a member of the stub of MB_CLIENT: give it a start value in the test (stubs: { MB_CLIENT: { DONE: … } }) (in Fx_Modbus, line 14)");
+    expect((await run("  MB_CLIENT: {}")).cases[0]!.error).toBe("DONE is not a member of the stub of MB_CLIENT: give it a start value in the test (stubs: { MB_CLIENT: { DONE: … } }) (in Fx_Modbus, line 14, TIA line 2)");
   });
 
   it("stubs a user FB, a block the workspace does not have and an FC; says which of them the simulator could run", async () => {
@@ -94,6 +94,27 @@ describe("rung test stubs", () => {
       { name: '"Fx_Axis"', calls: 1 },
       { name: "MC_POWER", calls: 2 },
     ]);
+  });
+
+  it("records the arguments of a direct technology object call", async () => {
+    const idx = workspace();
+    idx.set("file:///w/plc/P/blocks/Fx_Adjust.scl", fb("Fx_Adjust", "VAR\n  ready : Bool;\nEND_VAR", '  "Fx_Axis"(GAIN := 2.5, Ready => #ready);'), 0);
+    const r = await runTestFile(idx, "t.yaml", test("Fx_Adjust", "  '\"Fx_Axis\"': { Ready: true }", "      - cycle: 1\n      - expect: { '\"Fx_Axis\".GAIN': 2.5, ready: true }\n"));
+    expect(r.cases[0]).toMatchObject({ passed: true, failures: [] });
+    expect(r.stubbed).toEqual([{ name: '"Fx_Axis"', calls: 1 }]);
+  });
+
+  it("records arguments on the stub of an instance DB absent from the export", async () => {
+    const idx = workspace();
+    idx.set("file:///w/plc/P/blocks/Fx_Adjust.scl", fb("Fx_Adjust", "VAR\n  ready : Bool;\nEND_VAR", '  "Pid_Steer"(GAIN := 2.5, Ready => #ready);'), 0);
+    const r = await runTestFile(idx, "t.yaml", test("Fx_Adjust", "  '\"Pid_Steer\"': { Ready: true }", "      - cycle: 1\n      - expect: { '\"Pid_Steer\".GAIN': 2.5, ready: true }\n"));
+    expect(r.cases[0]).toMatchObject({ passed: true, failures: [] });
+    expect(r.stubbed).toEqual([{ name: '"Pid_Steer"', calls: 1 }]);
+  });
+
+  it("creates an opaque instance member on its first assignment in SCL", async () => {
+    const r = await runTestFile(workspace(), "t.yaml", test("Fx_Steer", "  '\"Pid_Steer\"': { ER: -2.0 }", "      - cycle: 1\n      - expect: { forward: true, '\"Pid_Steer\".SP_INT': 5.0 }\n"));
+    expect(r.cases[0]).toMatchObject({ passed: true, failures: [] });
   });
 
   it("stubs a data block the workspace does not have, such as a library PID's instance DB left out of the export", async () => {

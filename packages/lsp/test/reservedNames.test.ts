@@ -14,3 +14,12 @@ describe("a name SCL reserves", () => {
     ]);
   });
 });
+
+describe("a block header word", () => {
+  it("is refused as a member name, as TIA Portal V20 and V21 refuse Name, Author and Family in a source", () => {
+    const i = new WorkspaceIndex();
+    const uri = "file:///w/plc/P/types/T.udt";
+    i.set(uri, 'TYPE "T"\nVERSION : 0.1\n   STRUCT\n      Name : Int;\n      Author : Int;\n      Family : Int;\n      "Title" : Int;\n   END_STRUCT;\n\nEND_TYPE\n', 0);
+    expect(diagnostics(i, uri).filter((x) => x.code === "RESERVED_NAME").map((x) => x.message.split(" ")[0])).toEqual(["Name", "Author", "Family"]);
+  });
+});

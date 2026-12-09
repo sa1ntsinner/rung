@@ -501,3 +501,130 @@ END_TYPE
         (string_type
           (number))
         (string)))))
+
+========================================
+strings without a length, pointers, slices, typed literals, FB start values
+========================================
+
+FUNCTION_BLOCK "Fx_Lit"
+VERSION : 0.1
+   VAR
+      s : String;
+      w : WString[10];
+      p : Pointer;
+      f : "Fx_Filter" := (Lag := 0.5, Gain := 2);
+      b : Block_FB := FB 12;
+      dw : DWord;
+      x : Byte;
+   END_VAR
+
+BEGIN
+	#x := #dw.%B1;
+	#dw.%X3 := TRUE;
+	#x := BYTE#16#81;
+	#s := WCHAR#'ä';
+	#dw := S5T#2H_46M_30S;
+	"Fx_Ptr"(Remote := P#DB987.DBX6.5 BYTE 4321);
+END_FUNCTION_BLOCK
+
+----------------------------------------
+
+(source_file
+  (function_block
+    name: (global_name)
+    (version)
+    (var_section
+      (var_declaration
+        name: (identifier)
+        type: (string_type))
+      (var_declaration
+        name: (identifier)
+        type: (string_type
+          (number)))
+      (var_declaration
+        name: (identifier)
+        type: (pointer_type))
+      (var_declaration
+        name: (identifier)
+        type: (global_name)
+        value: (struct_initializer
+          name: (identifier)
+          value: (number)
+          name: (identifier)
+          value: (number)))
+      (var_declaration
+        name: (identifier)
+        type: (identifier)
+        value: (block_constant))
+      (var_declaration
+        name: (identifier)
+        type: (identifier))
+      (var_declaration
+        name: (identifier)
+        type: (identifier)))
+    (body
+      (assignment_statement
+        left: (local_variable)
+        right: (member_expression
+          object: (local_variable)
+          member: (absolute_address)))
+      (assignment_statement
+        left: (member_expression
+          object: (local_variable)
+          member: (absolute_address))
+        right: (boolean))
+      (assignment_statement
+        left: (local_variable)
+        right: (typed_literal))
+      (assignment_statement
+        left: (local_variable)
+        right: (typed_literal))
+      (assignment_statement
+        left: (local_variable)
+        right: (typed_literal))
+      (call_statement
+        (call_expression
+          function: (global_name)
+          (argument
+            name: (identifier)
+            value: (typed_literal)))))))
+
+========================================
+tag table
+========================================
+
+// PLC tag table Fx Inputs in TIA Portal; rung sync writes changes to TIA Portal.
+VAR_GLOBAL
+    Start AT %I0.0 : Bool;  // start button
+    Level {ExternalWritable := 'false'} AT %IB1005 : Byte;
+    "Speed set" AT %MD10 : Real;
+END_VAR
+
+VAR_GLOBAL CONSTANT
+    MaxSpeed : Int := 1500;
+END_VAR
+
+----------------------------------------
+
+(source_file
+  (line_comment)
+  (var_section
+    (var_declaration
+      name: (identifier)
+      (absolute_address)
+      type: (identifier))
+    (line_comment)
+    (var_declaration
+      name: (identifier)
+      (pragma)
+      (absolute_address)
+      type: (identifier))
+    (var_declaration
+      name: (global_name)
+      (absolute_address)
+      type: (identifier)))
+  (var_section
+    (var_declaration
+      name: (identifier)
+      type: (identifier)
+      value: (number))))

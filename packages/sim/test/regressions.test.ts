@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { WorkspaceIndex } from "@rung/lsp";
 import { Simulator, type Instance, type Struct } from "../src/runtime.js";
 
@@ -24,6 +24,17 @@ const errorOf = (f: () => unknown) => {
 };
 
 describe("Simulator QA regressions", () => {
+  it("looks up properties without resolving an empty block name on each access", () => {
+    const index = new WorkspaceIndex();
+    index.set("file:///w/plc/P/blocks/Counter.scl", fb("Counter", "VAR\n n : Int;\nEND_VAR", "#n := #n + 1;"), 0);
+    const lookup = vi.spyOn(index, "global");
+    const simulator = new Simulator(index);
+    const instance = simulator.newInstance("Counter");
+    for (let i = 0; i < 10; i++) simulator.callBlock(instance);
+    expect(instance.mem.N).toBe(10);
+    expect(lookup).not.toHaveBeenCalledWith("");
+  });
+
   it("RETURN in a called FC or FB ends only that call", () => {
     const s = sim({
       Early: 'FUNCTION "Early" : Int\nVAR_INPUT\n  x : Int;\nEND_VAR\nBEGIN\n  #Early := 1;\n  IF #x > 0 THEN\n    RETURN;\n  END_IF;\n  #Early := 2;\nEND_FUNCTION\n',
@@ -170,7 +181,7 @@ describe("Simulator QA regressions", () => {
     expect([(m.ITEMS as unknown as { items: unknown[] }).items.length, (m.MORE as unknown as { items: unknown[] }).items.length]).toEqual([4, 6]);
   });
 
-  it("rounds half to even like the PLC, divides REAL by zero to ±Inf/NaN, an integer by zero to 0 as an S7 CPU does", () => {
+  it("rounds half to even like the PLC, divides REAL by zero to NaN, an integer by zero to 0 as an S7 CPU does", () => {
     const s = sim({
       M: fb(
         "M",
@@ -179,7 +190,8 @@ describe("Simulator QA regressions", () => {
       ),
     });
     const m = run(s, "M", { z: 0 });
-    expect([m.R1, m.R2, m.R3, m.R4, m.INF, Number.isNaN(m.NAN)]).toEqual([2, 0, -2, 2, -Infinity, true]);
+    // an S7-1500 gives NaN, not -Inf, for -1.0 / 0.0 (PLCSIM Advanced V21, tests/simdiff ereal)
+    expect([m.R1, m.R2, m.R3, m.R4, Number.isNaN(m.INF), Number.isNaN(m.NAN)]).toEqual([2, 0, -2, 2, true, true]);
     // an S7 CPU gives 0 for an integer divided by zero (PLCSIM Advanced, tools/prove); the case goes on
     expect(run(s, "M", { z: 1 }).Q).toBe(0);
   });

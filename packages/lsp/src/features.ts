@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Editor features as pure functions over the workspace index (the LSP server only adapts them).
-import { pathToAddress } from "@rung/core";
+import { CONFIG_FILE, parseConfig, pathToAddress, WorkspaceError } from "@rung/core";
 import type { HmiUse } from "./hmi.js";
-import { CONVERSION, ELEMENTARY_TYPES, KEYWORDS, STANDARD, STANDARD_BY_NAME, SYSTEM_TYPES, TYPE_INFO, type CatalogEntry } from "./catalog.js";
+import { CONVERSION, ELEMENTARY_TYPES, INSTRUCTIONS, INSTRUCTION_BY_NAME, KEYWORDS, STANDARD, STANDARD_BY_NAME, SYSTEM_TYPES, TYPE_INFO, type CatalogEntry } from "./catalog.js";
 import { analyse } from "./analysis.js";
 import { argumentMismatches, timeComparisons, typeMismatches } from "./typecheck.js";
 import { varsAt, type BlockModel, type Ref, type VarDecl } from "./parser.js";
-import type { Token } from "./lexer.js";
+import { firstFrom, type Token } from "./lexer.js";
 import { nearest } from "./nearest.js";
-import { TAG_TEXT, deviceOfUri, scopedTo, tagTableFor, unscoped, type GlobalSymbol, type Member, type WorkspaceIndex } from "./workspace.js";
-import { callSites, missingParams, orderedParams, paramsOf, unknownArgs, type CallSite } from "./calls.js";
+import { TAG_TEXT, deviceOfUri, scopedTo, tagTableFor, tiaBodyLine, unscoped, uriKey, type GlobalSymbol, type Member, type WorkspaceIndex } from "./workspace.js";
+import { callSites, enableDiagnostics, missingParams, orderedParams, paramsOf, unknownArgs, type CallSite } from "./calls.js";
+import { zeroDivisors } from "./constantDivision.js";
 import { TYPE_BITS, parseAbsolute } from "./assignments.js";
 import { RESERVED } from "./declarationEdit.js";
+
+export const isConfigUri = (uri: string): boolean => uri.startsWith("file:") && uri.endsWith("/" + CONFIG_FILE);
 
 export interface Location {
   uri: string;
@@ -27,6 +30,7 @@ export interface FeatureDiagnostic {
   code: string;
   /** Shown faded: code nobody uses. */
   unnecessary?: true;
+  tiaLine?: number;
 }
 
 export type CompletionKind = "variable" | "field" | "function" | "class" | "keyword" | "type" | "constant" | "module";
@@ -55,8 +59,17 @@ const SECTION_LABEL: Record<string, string> = { Input: "VAR_INPUT", Output: "VAR
 /** A variable of `block` by name; with `at`, as the code at that offset sees it (a PROPERTY accessor's own locals). */
 function localDecl(block: BlockModel, name: string, at?: number): VarDecl | undefined {
   const u = name.toUpperCase();
-  return varsAt(block, at).find((v) => v.name.toUpperCase() === u);
+  if (block.property) return varsAt(block, at).find((v) => v.name.toUpperCase() === u);
+  // every reference of a block asks: by name, not a walk over the block's variables (a long FB has thousands)
+  let byName = declsByName.get(block.vars);
+  if (!byName || byName.count !== block.vars.length) {
+    byName = Object.assign(new Map<string, VarDecl>(), { count: block.vars.length });
+    for (const v of block.vars) if (!byName.has(v.name.toUpperCase())) byName.set(v.name.toUpperCase(), v);
+    declsByName.set(block.vars, byName);
+  }
+  return byName.get(u);
 }
+const declsByName = new WeakMap<VarDecl[], Map<string, VarDecl> & { count: number }>();
 
 /**
  * A variable visible without qualification in `block`: its own declarations, the FB's variables for an IEC
@@ -153,19 +166,33 @@ function wordAt(text: string, offset: number): { raw: string; word: string; star
 
 /** The first member of `ref` its type does not have, with the name it most likely meant (only when the type is known completely). */
 export function unknownMember(index: WorkspaceIndex, uri: string, block: BlockModel, ref: Ref): { start: number; end: number; name: string; parent: string; suggestion?: string } | undefined {
+  if (!ref.members.length) return undefined;
   const root = rootMembers(index, block, ref, uri);
-  if (!root.length) return undefined;
+  const decl = ref.kind === "local" ? scopeDecl(index, uri, block, ref.name, ref.start) : index.global(ref.name)?.tag ? { type: index.global(ref.name)!.tag!.dataType } : undefined;
   const chain = index.resolveChain(root, ref.members);
   for (let i = 0; i < chain.length; i++) {
     if (chain[i]) continue;
-    // the parent's type is not known (system type, unmirrored UDT, elementary bit access): no verdict
+    const m = ref.members[i]!;
+    const parent = i === 0 ? ref.name : ref.members[i - 1]!.name;
+    // an Int, a Real, a Time has no members: TIA Portal refuses #count.x (bit access, #w.%X3, is no member)
+    const type = elementary(i > 0 ? chain[i - 1]! : decl);
+    if (type) return { start: m.start, end: m.end, name: m.name, parent: `${parent}: ${type} has no members` };
+    // the parent's type is not known (system type, unmirrored UDT): no verdict
     const scope = i > 0 ? index.membersOf(chain[i - 1]!) : root;
     if (!scope.length) return undefined;
-    const m = ref.members[i]!;
     const suggestion = nearest(m.name, scope.map((s) => s.name));
-    return { start: m.start, end: m.end, name: m.name, parent: i === 0 ? ref.name : ref.members[i - 1]!.name, ...(suggestion ? { suggestion } : {}) };
+    return { start: m.start, end: m.end, name: m.name, parent, ...(suggestion ? { suggestion } : {}) };
   }
   return undefined;
+}
+
+const NO_MEMBERS = /^(BOOL|BYTE|L?D?WORD|U?[SDL]?INT|L?REAL|L?TIME|S5TIME|DATE|L?TOD|L?TIME_OF_DAY|DT|LDT|DATE_AND_TIME|W?CHAR|W?STRING(\[.*\])?)$/i;
+
+/** The declared type, when it is one with no members (an Int, a Real, a String; also an array's element). */
+function elementary(d: { type: string; members?: unknown[] } | undefined): string | undefined {
+  if (!d || d.members?.length) return undefined;
+  const t = d.type.replace(/^\s*array\s*\[.*\]\s*of\s+/i, "").replace(/\s+/g, "");
+  return NO_MEMBERS.test(t) ? t : undefined;
 }
 
 const TEXT_TYPE = /^(W?STRING(\[.*\])?|W?CHAR)$/i;
@@ -221,8 +248,19 @@ function relativePath(from: string, to: string): string {
 }
 
 export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnostic[] {
-  index = scopedTo(index, uri); // names mean the objects of this file's PLC
   const doc = index.docs.get(uri);
+  if (doc && isConfigUri(uri)) {
+    try {
+      parseConfig(doc.text);
+    } catch (e) {
+      if (!(e instanceof WorkspaceError) || e.code !== "CONFIG_INVALID") throw e;
+      const line = typeof e.details?.line === "number" ? e.details.line - 1 : 0;
+      return [{ start: doc.lines.offset(line, 0), end: doc.lines.offset(line, Number.MAX_SAFE_INTEGER),
+        severity: "error", message: e.message, code: e.code }];
+    }
+    return [];
+  }
+  index = scopedTo(index, uri); // names mean the objects of this file's PLC
   if (!doc?.parsed) return [];
   const out: FeatureDiagnostic[] = doc.parsed.diagnostics.map((d) => ({ start: d.start, end: d.end, severity: d.severity, message: d.message, code: "SYNTAX" }));
   // a name SCL reserves (tod, time, date) is no name TIA Portal takes unquoted ("Syntax error: the value tod is invalid")
@@ -248,11 +286,30 @@ export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnost
     out.push({ start: objects[0]!.nameStart, end: objects[0]!.nameEnd, severity: "warning", code: "FILE_NAME", message: `the file says ${at.address.name}, the object is "${objects[0]!.name}": TIA Portal takes the object's name; rung split renames the file` });
   for (const b of doc.parsed.blocks) {
     if (b.owner || b.kind === "GVL") continue;
-    const twin = unscoped(index).definitions(b.name).find((s) => s.block && s.block !== b && !s.block.owner && deviceOfUri(s.uri) === device);
+    // a block is its file and its place in it: the same file under two spellings of its URI is not a twin
+    const twin = unscoped(index).definitions(b.name).find((s) => s.block && !(uriKey(s.uri) === uriKey(uri) && s.start === b.nameStart) && !s.block.owner && deviceOfUri(s.uri) === device);
     if (!twin) continue;
-    const where = twin.uri === uri ? "in this file too" : `in ${relativePath(uri, twin.uri)} too`;
+    const where = uriKey(twin.uri) === uriKey(uri) ? "in this file too" : `in ${relativePath(uri, twin.uri)} too`;
     out.push({ start: b.nameStart, end: b.nameEnd, severity: device ? "error" : "warning", code: "DUPLICATE_BLOCK",
       message: device ? `"${b.name}" is defined ${where}: a PLC has one object of a name` : `"${b.name}" is defined ${where}: if these are separate projects, give each its own rung.toml (rung init) so their names do not meet` });
+  }
+  if (device) {
+    // TIA Portal refuses a PLC tag and a block of one name, in either order ("an object that already exists",
+    // "Type conflict: Object cannot be overwritten"); the lookup still prefers the tag
+    const tags = new Map<string, GlobalSymbol | undefined>(); // by name: a file of many blocks of one name asks once
+    for (const b of objects) {
+      const key = b.name.toUpperCase();
+      if (!tags.has(key)) tags.set(key, unscoped(index).definitions(b.name).find((s) => s.kind === "TAG" && s.tag?.value === undefined && deviceOfUri(s.uri) === device));
+      const tag = tags.get(key);
+      if (tag) out.push({ start: b.nameStart, end: b.nameEnd, severity: "error", code: "DUPLICATE_NAME", message: `"${b.name}" is a PLC tag in ${relativePath(uri, tag.uri)} too: TIA Portal refuses a block and a tag of one name` });
+    }
+    // an instance or typed DB of a block the PLC does not have: TIA Portal's compile stops at "Data type 'X' no longer
+    // exists". Only under plc/<PLC>/, a whole PLC; a loose export may leave the FB out, as with other names
+    for (const b of objects)
+      if (b.kind === "DB" && b.dbOf && /\.db$/i.test(uri) && !index.global(b.dbOf) && !STANDARD_BY_NAME.has(b.dbOf.toUpperCase()) && !SYSTEM_TYPES.has(b.dbOf.toUpperCase())) {
+        const at = doc.text.indexOf(`"${b.dbOf}"`, b.nameEnd);
+        out.push({ ...(at >= 0 ? { start: at, end: at + b.dbOf.length + 2 } : { start: b.nameStart, end: b.nameEnd }), severity: "error", code: "UNKNOWN_DB_TYPE", message: `"${b.dbOf}" is not in this PLC: TIA Portal refuses to compile "${b.name}" (data type "${b.dbOf}" no longer exists)` });
+      }
   }
   // a TIA tag table as text: TIA Portal keeps every PLC tag at an address; what the import refuses shows here first
   if (TAG_TEXT.test(uri)) {
@@ -274,6 +331,8 @@ export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnost
           if (v.init === undefined) flag(v, "NO_VALUE", `a constant needs a value: ${v.name} : ${v.type} := 10;`);
           continue;
         }
+        const block = device ? unscoped(index).definitions(v.name).find((s) => s.block && !s.block.owner && s.block.kind !== "GVL" && deviceOfUri(s.uri) === device) : undefined;
+        if (block) flag(v, "DUPLICATE_NAME", `${v.name} is a block in ${relativePath(uri, block.uri)} too: TIA Portal refuses a tag and a block of one name`);
         if (v.init !== undefined) flag(v, "START_VALUE", "a PLC tag has no start value in TIA Portal; constants go in VAR_GLOBAL CONSTANT");
         if (!v.at) flag(v, "NO_ADDRESS", `${v.name} has no address: a PLC tag is at an address (${v.name} AT %M10.0 : ${v.type};)`);
         else if (!/^%[A-Za-z]{1,3}\d+(\.\d+)?$/.test(v.at)) flag(v, "BAD_ADDRESS", `${v.at} is not an address such as %I0.0, %QW4 or %MD10`);
@@ -298,6 +357,13 @@ export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnost
   }
   if (/\.scl$/i.test(uri)) out.push(...argumentMismatches(index, uri));
   for (const block of doc.parsed.blocks) {
+    const all = doc.parsed.tokens;
+    const end = firstFrom(all, block.end);
+    const tokens = all.slice(firstFrom(all, block.start), end < 0 ? all.length : end);
+    if (/\.scl$/i.test(uri) && ["FB", "FC", "OB"].includes(block.kind)) {
+      out.push(...enableDiagnostics(index, doc, block, tokens, (name) => scopeDecl(index, uri, block, name)));
+      out.push(...zeroDivisors(index, doc, block));
+    }
     for (const ref of block.refs) {
       if (ref.kind === "local") {
         const known = scopeDecl(index, uri, block, ref.name, ref.start) || ref.name.toUpperCase() === block.name.toUpperCase();
@@ -308,6 +374,11 @@ export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnost
           out.push({ start: ref.start, end: ref.end, severity: /\.scl$/i.test(uri) && ["FB", "FC", "OB"].includes(block.kind) ? "error" : "warning", message: `#${ref.name} is not declared in ${block.name}`, code: "UNDECLARED" });
           continue;
         }
+      }
+      // TIA Portal refuses any write to a constant: VAR CONSTANT, or a user constant of a tag table
+      if (ref.access === "write" && /\.scl$/i.test(uri) && (ref.kind === "local" ? scopeDecl(index, uri, block, ref.name, ref.start)?.section === "Constant" : ref.kind === "global" && index.global(ref.name)?.tag?.value !== undefined)) {
+        out.push({ start: ref.start, end: ref.end, severity: "error", message: `${ref.kind === "local" ? `#${ref.name}` : `"${ref.name}"`} is a constant: it cannot be written`, code: "CONSTANT_WRITE" });
+        continue;
       }
       if (/\.scl$/i.test(uri) && calledWithoutInstance(index, ref)) {
         out.push({ start: ref.start, end: ref.end, severity: "error", message: `"${ref.name}" is a function block: call it through an instance, a new instance DB or a multi-instance (quick fix)`, code: "NO_INSTANCE" });
@@ -328,8 +399,13 @@ export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnost
       const m = unknownMember(index, uri, block, ref);
       if (m) out.push({ start: m.start, end: m.end, severity: "warning", message: `${m.name} is not a member of ${m.parent}${m.suggestion ? ` (did you mean ${m.suggestion}?)` : ""}`, code: "UNKNOWN_MEMBER" });
     }
-    if (/\.scl$/i.test(uri)) out.push(...literalMismatches(index, uri, doc.parsed.tokens, block));
-    if (/\.scl$/i.test(uri)) out.push(...analyse(block, doc.parsed.tokens, doc.text), ...typeMismatches(index, uri, block, doc.parsed.tokens, doc.text), ...timeComparisons(index, uri, block, doc.parsed.tokens));
+    if (/\.scl$/i.test(uri)) {
+      out.push(...literalMismatches(index, uri, tokens, block), ...analyse(block, tokens, doc.text), ...typeMismatches(index, uri, block, tokens, doc.text), ...timeComparisons(index, uri, block, tokens));
+    }
+  }
+  for (const d of out) {
+    const tiaLine = tiaBodyLine(doc, d.start);
+    if (tiaLine !== undefined) d.tiaLine = tiaLine;
   }
   return out;
 }
@@ -807,7 +883,20 @@ function addressUses(index: WorkspaceIndex, uri: string, key: string): UsageSite
   return out;
 }
 
-const describeMember = (m: Member) => `${m.section ? `${SECTION_LABEL[m.section] ?? m.section} ` : ""}**${m.name}** : \`${m.type}\`${m.comment ? ` — ${m.comment}` : ""}`;
+const describeMember = (m: Member) => `${m.section ? `${SECTION_LABEL[m.section] ?? m.section} ` : ""}**${m.name}** : \`${m.type}\`${m.comment ? ` — ${m.comment}` : ""}${m.init ? `\n\nStart value: \`${m.init}\`` : ""}`;
+
+/**
+ * `SetSpeed := 3.0;` in a DB's BEGIN part: the start value this DB gives the member, next to the one its FB, data
+ * type or declaration gives it.
+ */
+function dbStartValue(index: WorkspaceIndex, uri: string, block: BlockModel, ref: Ref, member: number, m: Member): string | undefined {
+  if (block.kind !== "DB" || ref.kind !== "local" || member !== ref.members.length - 1 || block.bodyStart === undefined || ref.start < block.bodyStart) return undefined;
+  const text = index.docs.get(uri)?.text ?? "";
+  const value = /^\s*:=\s*([^;]+?)\s*;/.exec(text.slice((ref.members.at(-1) ?? ref).end))?.[1];
+  if (value === undefined) return undefined;
+  const { init, ...rest } = m;
+  return `${describeMember(rest)}\n\nStart value: \`${value}\` in ${block.name}${init ? ` (\`${init}\` in ${block.dbOf ?? "the declaration"})` : ""}`;
+}
 
 export function hover(index: WorkspaceIndex, uri: string, offset: number): { markdown: string; start: number; end: number } | undefined {
   index = scopedTo(index, uri); // names mean the objects of this file's PLC
@@ -823,15 +912,15 @@ export function hover(index: WorkspaceIndex, uri: string, offset: number): { mar
   if (member >= 0) {
     const m = index.resolveChain(rootMembers(index, block, ref, uri), ref.members.slice(0, member + 1))[member];
     const seg = ref.members[member]!;
-    return m ? { markdown: describeMember(m), start: seg.start, end: seg.end } : undefined;
+    return m ? { markdown: dbStartValue(index, uri, block, ref, member, m) ?? describeMember(m), start: seg.start, end: seg.end } : undefined;
   }
   if (ref.kind === "local") {
     const d = scopeDecl(index, uri, block, ref.name, ref.start);
     if (!d) return undefined;
-    return { markdown: describeMember(d) + (d.init ? `\n\nStart value: \`${d.init}\`` : ""), start: ref.start, end: ref.end };
+    return { markdown: dbStartValue(index, uri, block, ref, -1, d) ?? describeMember(d), start: ref.start, end: ref.end };
   }
   if (ref.kind === "call") {
-    const std = STANDARD_BY_NAME.get(ref.name.toUpperCase());
+    const std = STANDARD_BY_NAME.get(ref.name.toUpperCase()) ?? INSTRUCTION_BY_NAME.get(ref.name.toUpperCase());
     if (std) return { markdown: describeStandard(std), start: ref.start, end: ref.end };
     if (CONVERSION.test(ref.name.toUpperCase())) return { markdown: `**${ref.name}** — type conversion`, start: ref.start, end: ref.end };
     return undefined;
@@ -841,11 +930,13 @@ export function hover(index: WorkspaceIndex, uri: string, offset: number): { mar
   if (!g) return undefined;
   const to = g.techObject;
   if (to) return { markdown: `Technology object **${g.name}**${to.type ? ` : \`${to.type}\`` : ""}${to.number ? ` (DB ${to.number})` : ""}`, start: ref.start, end: ref.end };
-  if (g.tag?.value !== undefined) return { markdown: `PLC constant **${g.name}** : \`${g.tag.dataType}\` = \`${g.tag.value}\` (table ${g.tag.table})`, start: ref.start, end: ref.end };
-  if (g.tag) return { markdown: `PLC tag **${g.name}** : \`${g.tag.dataType}\`${g.tag.address ? ` at \`${g.tag.address}\`` : ""} (table ${g.tag.table})`, start: ref.start, end: ref.end };
+  const note = g.tag?.comment ? ` — ${g.tag.comment}` : "";
+  if (g.tag?.value !== undefined) return { markdown: `PLC constant **${g.name}** : \`${g.tag.dataType}\` = \`${g.tag.value}\` (table ${g.tag.table})${note}`, start: ref.start, end: ref.end };
+  if (g.tag) return { markdown: `PLC tag **${g.name}** : \`${g.tag.dataType}\`${g.tag.address ? ` at \`${g.tag.address}\`` : ""} (table ${g.tag.table})${note}`, start: ref.start, end: ref.end };
   const b = g.block;
   if (!b) return { markdown: `**${g.name}** (graphical or protected object)`, start: ref.start, end: ref.end };
-  const iface = b.vars.filter((v) => v.section === "Input" || v.section === "Output" || v.section === "InOut").map((v) => `- ${SECTION_LABEL[v.section]} ${v.name} : ${v.type}`);
+  // an instance DB is its FB's interface
+  const iface = (b.dbOf ? (index.global(b.dbOf)?.block?.vars ?? []) : b.vars).filter((v) => v.section === "Input" || v.section === "Output" || v.section === "InOut").map((v) => `- ${SECTION_LABEL[v.section]} ${v.name} : ${v.type}`);
   return { markdown: `**${b.kind} ${b.name}**${b.dbOf ? ` (of "${b.dbOf}")` : ""}${b.comment ? `\n\n${b.comment}` : ""}${iface.length ? `\n\n${iface.join("\n")}` : ""}`, start: ref.start, end: ref.end };
 }
 
@@ -877,6 +968,18 @@ function typeHover(index: WorkspaceIndex, uri: string, offset: number): { markdo
   if (b?.kind === "FB") return { markdown: `**FB ${b.name}**${b.comment ? `\n\n${b.comment}` : ""}`, start, end };
   return undefined;
 }
+
+/** Statements as templates, where a statement starts and the editor takes snippets. */
+const STATEMENTS: Record<string, string> = {
+  IF: "IF ${1:condition} THEN\n\t$0\nEND_IF;",
+  CASE: "CASE ${1:#state} OF\n\t${2:0}:\n\t\t$0\nEND_CASE;",
+  FOR: "FOR ${1:#i} := ${2:0} TO ${3:10} DO\n\t$0\nEND_FOR;",
+  WHILE: "WHILE ${1:condition} DO\n\t$0\nEND_WHILE;",
+  REPEAT: "REPEAT\n\t$0\nUNTIL ${1:condition}\nEND_REPEAT;",
+  REGION: "REGION ${1:name}\n\t$0\nEND_REGION",
+};
+/** Globals that are values in code (a data type or an FB is not). */
+const VALUE_KINDS = new Set(["TAG", "DB", "FC", "OBJECT"]);
 
 /** Completions for the text before the cursor. */
 export function complete(index: WorkspaceIndex, uri: string, offset: number, snippetSupport = false): Completion[] {
@@ -911,7 +1014,10 @@ export function complete(index: WorkspaceIndex, uri: string, offset: number, sni
     const callee = paramsOf(index, name);
     return callee?.kind === "FB" || STANDARD_BY_NAME.get(name.toUpperCase())?.kind === "functionBlock" ? callee : undefined;
   };
-  const memberCtx = /(#"[^"]+"|#[\p{L}\p{N}_]+|"[^"]+"|(?<![\p{L}\p{N}_#"])[\p{L}_][\p{L}\p{N}_]*)((?:\.[\p{L}\p{N}_"]+)*)\.([\p{L}\p{N}_]*)$/u.exec(line);
+  // an element is its array's type: "Db".Motors[#i + 1]. lists the members of one motor
+  let path = line;
+  for (let before = ""; before !== path; ) [before, path] = [path, path.replace(/\[[^[\]]*\]/g, "")];
+  const memberCtx = /(#"[^"]+"|#[\p{L}\p{N}_]+|"[^"]+"|(?<![\p{L}\p{N}_#"])[\p{L}_][\p{L}\p{N}_]*)((?:\.[\p{L}\p{N}_"]+)*)\.([\p{L}\p{N}_]*)$/u.exec(path);
   if (memberCtx) {
     const head = memberCtx[1]!;
     const chain = memberCtx[2]!.split(".").filter(Boolean).map((n) => ({ name: n.replace(/"/g, "") }));
@@ -937,11 +1043,15 @@ export function complete(index: WorkspaceIndex, uri: string, offset: number, sni
       return c.snippet ? { ...c, insertText: "#" + c.insertText, replaceStart: start } : c;
     });
   }
+  /** A global as an item; `close` is the text after its name (`"` when the opening quote is typed). */
+  const globalItem = (g: GlobalSymbol, insertText: string) => {
+    const callee = g.kind === "FC" ? paramsOf(index, g.name) : g.kind === "DB" && g.block?.dbOf && statementStart ? paramsOf(index, g.block.dbOf) : undefined;
+    return template({ label: g.name, kind: g.kind === "TAG" ? "constant" : g.kind === "UDT" ? "type" : g.kind === "DB" ? "module" : "class", detail: g.tag ? `${g.tag.dataType}${g.tag.address ? " " + g.tag.address : ""}` : g.kind, insertText }, callee);
+  };
   const globalCtx = /"[^"]*$/.exec(line);
   if (globalCtx) {
     return index.allGlobals().map((g) => {
-      const callee = g.kind === "FC" ? paramsOf(index, g.name) : g.kind === "DB" && g.block?.dbOf && statementStart ? paramsOf(index, g.block.dbOf) : undefined;
-      const c = template({ label: g.name, kind: g.kind === "TAG" ? "constant" : g.kind === "UDT" ? "type" : g.kind === "DB" ? "module" : "class", detail: g.tag ? `${g.tag.dataType}${g.tag.address ? " " + g.tag.address : ""}` : g.kind, insertText: g.name + '"' }, callee);
+      const c = globalItem(g, g.name + '"');
       return c.snippet ? { ...c, insertText: '"' + c.insertText, replaceStart: offset - globalCtx[0].length } : c;
     });
   }
@@ -953,10 +1063,13 @@ export function complete(index: WorkspaceIndex, uri: string, offset: number, sni
       ...index.allGlobals().filter((g) => g.kind === "UDT" || g.kind === "FB").map((g) => ({ label: `"${g.name}"`, kind: "type" as const, detail: g.kind })),
     ];
   }
+  const inBody = /\.scl$/i.test(uri) && block?.bodyStart !== undefined && offset >= block.bodyStart;
   return [
-    ...KEYWORDS.map((k) => ({ label: k, kind: "keyword" as const })),
+    ...KEYWORDS.map((k) => (templates && statementStart && STATEMENTS[k] ? { label: k, kind: "keyword" as const, detail: STATEMENTS[k]!.replace(/\$\{\d+:([^}]*)\}|\$\d/g, "$1").replace(/\s+/g, " "), insertText: STATEMENTS[k], snippet: true } : { label: k, kind: "keyword" as const })),
+    // TIA Portal lists PLC tags, DBs and FCs as the name is typed, and writes the quotes
+    ...(inBody ? index.allGlobals().filter((g) => VALUE_KINDS.has(g.kind)).map((g) => globalItem(g, `"${g.name}"`)) : []),
     // an FB type such as TON is called through its instance (completed from #… or "…"), not by its type name
-    ...STANDARD.map((s) => template({ label: s.name, kind: "function", detail: `${s.name}(${s.params.map((p) => p.name).join(", ")})`, documentation: s.doc }, s.kind === "function" ? paramsOf(index, s.name) : undefined)),
+    ...[...STANDARD, ...INSTRUCTIONS].map((s) => template({ label: s.name, kind: "function", detail: `${s.name}(${s.params.map((p) => p.name).join(", ")})`, documentation: s.doc }, s.kind === "function" ? paramsOf(index, s.name) : undefined)),
     ...(block?.vars ?? []).map((v) => template({ label: "#" + v.name, kind: "variable", detail: v.type }, instance(v))),
   ];
 }

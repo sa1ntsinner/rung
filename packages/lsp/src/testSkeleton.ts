@@ -36,7 +36,7 @@ const key = (name: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'
 const flow = (pairs: [string, string][]) => `{ ${pairs.map(([k, v]) => `${key(k)}: ${v}`).join(", ")} }`;
 
 export function testSkeleton(model: DeclModel, where: { plc?: string; severalPlcs: boolean }): { path: string; text: string } {
-  const block = model.block?.name ?? "Block";
+  const block = model.block?.name || "Block"; // a header still without its name too
   const rows = (title: string) => model.sections.filter((s) => s.title === title).flatMap((s) => s.rows);
   const pairs = (list: DeclRow[]) => list.flatMap((r): [string, string][] => {
     const v = value(r);
@@ -56,5 +56,6 @@ export function testSkeleton(model: DeclModel, where: { plc?: string; severalPlc
   if (out.length) lines.push(`      # what ${block} should give: change these values`, `      - expect: ${flow(out)}`);
   // a file name the workspace can hold whatever the block is called ("Fx/Motor", "CON")
   const folder = where.severalPlcs && where.plc ? `${escapeSegment(where.plc)}/` : "";
-  return { path: `tests/${folder}${escapeSegment(block)}.test.yaml`, text: lines.join("\n") + "\n" };
+  // (a lone surrogate, half a character, is no file name: it becomes U+FFFD there)
+  return { path: `tests/${folder}${escapeSegment(block.toWellFormed())}.test.yaml`, text: lines.join("\n") + "\n" };
 }

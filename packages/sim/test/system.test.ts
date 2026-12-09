@@ -27,6 +27,118 @@ const errorOf = (f: () => unknown) => {
 const dtl = (y: number, mo: number, d: number, h = 0, mi = 0, s = 0) => ({ YEAR: y, MONTH: mo, DAY: d, WEEKDAY: 0, HOUR: h, MINUTE: mi, SECOND: s, NANOSECOND: 0 });
 
 describe("system instructions", () => {
+  it("reads and writes elementary values in either byte order using zero-based POS", () => {
+    const s = sim({ Packet: fb("Packet", `VAR
+  bytes : Array[-2..5] of Byte;
+  pos : DInt := 1;
+  little : Int := -259;
+  big : Real := 1.5;
+  readInt : Int;
+  readReal : Real;
+  code1 : Int;
+  code2 : Int;
+  code3 : Int;
+  code4 : Int;
+  bounds : Int;
+  space : Int;
+  typeErr : Int;
+  endPos : DInt;
+  ints : Array[0..7] of Int;
+END_VAR`, `
+  #code1 := WRITE_LITTLE(SRC_VARIABLE := #little, DEST_ARRAY => #bytes, POS := #pos);
+  #code2 := WRITE_BIG(SRC_VARIABLE := #big, DEST_ARRAY => #bytes, POS := #pos);
+  #pos := 1;
+  #code3 := READ_LITTLE(SRC_ARRAY := #bytes, DEST_VARIABLE => #readInt, POS := #pos);
+  #code4 := READ_BIG(SRC_ARRAY := #bytes, DEST_VARIABLE => #readReal, POS := #pos);
+  #endPos := #pos;
+  #space := READ_BIG(SRC_ARRAY := #bytes, DEST_VARIABLE => #readInt, POS := #pos);
+  #typeErr := READ_BIG(SRC_ARRAY := #ints, DEST_VARIABLE => #readInt, POS := #pos);
+  #pos := -1;
+  #bounds := WRITE_LITTLE(SRC_VARIABLE := #little, DEST_ARRAY => #bytes, POS := #pos);`) });
+    expect(run(s, "Packet")).toMatchObject({
+      BYTES: { lo: -2, items: [0, 0xfd, 0xfe, 0x3f, 0xc0, 0, 0, 0] },
+      READINT: -259, READREAL: 1.5, CODE1: 0, CODE2: 0, CODE3: 0, CODE4: 0, ENDPOS: 7,
+      SPACE: 0x8383 - 0x10000, TYPEERR: 0x80b4 - 0x10000, BOUNDS: 0x8382 - 0x10000, POS: -1,
+    });
+  });
+
+  it("serializes and deserializes a structured value with big-endian fields and reports short buffers", () => {
+    const s = sim({ Packet: fb("Packet", `VAR
+  bytes : Array[1..7] of Char;
+  src : Struct
+    tag : Byte;
+    count : Int;
+  END_STRUCT;
+  dst : Struct
+    tag : Byte;
+    count : Int;
+  END_STRUCT;
+  pos : DInt := 1;
+  endPos : DInt;
+  written : Int;
+  readBack : Int;
+  shortWrite : Int;
+  shortRead : Int;
+  overlap : Int;
+END_VAR`, `
+  #src.tag := 16#43;
+  #src.count := 258;
+  #written := Serialize(SRC_VARIABLE := #src, DEST_ARRAY := #bytes, POS := #pos);
+  #endPos := #pos;
+  #pos := 1;
+  #readBack := Deserialize(SRC_ARRAY := #bytes, DEST_VARIABLE := #dst, POS := #pos);
+  #shortWrite := Serialize(SRC_VARIABLE := #src, DEST_ARRAY := #bytes, POS := #pos);
+  #shortRead := Deserialize(SRC_ARRAY := #bytes, DEST_VARIABLE := #dst, POS := #pos);
+  #overlap := Serialize(SRC_VARIABLE := #bytes, DEST_ARRAY := #bytes, POS := #pos);`) });
+    expect(run(s, "Packet")).toMatchObject({
+      BYTES: { lo: 1, items: ["", "C", "\0", "\x01", "\x02", "", ""] },
+      DST: { TAG: 0x43, COUNT: 258 }, ENDPOS: 5, POS: 5, WRITTEN: 0, READBACK: 0,
+      SHORTWRITE: 0x8253 - 0x10000, SHORTREAD: 0x8153 - 0x10000, OVERLAP: 0x80b0 - 0x10000,
+    });
+  });
+
+  it("uses the S7 representation of dates and durations in serialized data", () => {
+    const s = sim({ ClockData: fb("ClockData", `VAR
+  bytes : Array[0..19] of Byte;
+  src : Struct
+    day : Date := D#1990-01-02;
+    stamp : LDT := LDT#1970-01-01-00:00:00.001;
+    clock : DT := DT#2024-01-01-12:34:56.789;
+    delay : S5Time := S5T#1270ms;
+  END_STRUCT;
+  dst : Struct
+    day : Date;
+    stamp : LDT;
+    clock : DT;
+    delay : S5Time;
+  END_STRUCT;
+  pos : DInt;
+  status : Int;
+END_VAR`, `
+  #status := Serialize(SRC_VARIABLE := #src, DEST_ARRAY := #bytes, POS := #pos);
+  #pos := 0;
+  #status := Deserialize(SRC_ARRAY := #bytes, DEST_VARIABLE := #dst, POS := #pos);`) });
+    const result = run(s, "ClockData");
+    expect(result).toMatchObject({
+      BYTES: { items: [0, 1, 0, 0, 0, 0, 0, 0x0f, 0x42, 0x40, 0x24, 1, 1, 0x12, 0x34, 0x56, 0x78, 0x92, 0x01, 0x27] },
+      POS: 20, STATUS: 0,
+    });
+    expect(result.DST).toEqual(result.SRC);
+  });
+
+  it("refuses a timestamp when reading it would round away a nanosecond", () => {
+    const s = sim({ Packet: fb("Packet", `VAR
+  bytes : Array[0..7] of Byte;
+  stamp : LDT;
+  pos : DInt;
+  status : Int;
+END_VAR`, `
+  #bytes[0] := 16#10;
+  #bytes[7] := 1;
+  #status := READ_BIG(SRC_ARRAY := #bytes, DEST_VARIABLE => #stamp, POS := #pos);`) });
+    expect(errorOf(() => run(s, "Packet"))).toContain("LDT value cannot be represented exactly");
+  });
+
   it("SWAP reverses the bytes of a WORD, DWORD or LWORD, a slice or a conversion", () => {
     const s = sim({
       Sw: fb(
@@ -195,10 +307,10 @@ describe("system instructions", () => {
         "VAR\n  d : String;\n  i : String;\n  r : String;\n  c : String;\nEND_VAR",
         "  #d := DELETE(IN := 'ABXYC', L := 2, P := 3);\n  #i := INSERT(IN1 := 'ABC', IN2 := 'XY', P := 2);\n  #r := REPLACE(IN1 := 'ABCDE', IN2 := 'X', L := 2, P := 3);\n  #c := CONCAT(IN2 := 'b', IN1 := 'a', IN3 := 'c');",
       ),
-      Bad: fb("Bad", "VAR\n  d : String;\nEND_VAR", "  #d := DELETE(IN := 'ABC', L := 1, P := 0);"),
+      Bad: fb("Bad", "VAR\n  d : String;\nEND_VAR", "  #d := REPLACE(IN1 := 'ABC', IN2 := 'X', L := 1, P := 5);"),
     });
     expect(run(s, "Str")).toMatchObject({ D: "ABC", I: "ABXYC", R: "ABXE", C: "abc" });
-    expect(errorOf(() => run(s, "Bad"))).toBe("DELETE: L 1 characters from P 0 are not within IN (3 characters)");
+    expect(errorOf(() => run(s, "Bad"))).toBe("REPLACE: L 1 characters from P 5 are not within IN1 (3 characters)");
   });
 
   it("communication, diagnostics and the instructions it does not model stop the test and say so", () => {

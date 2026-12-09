@@ -2,10 +2,10 @@
 // Offline SCL simulator: executes FB/FC bodies with virtual time for unit tests.
 // It models SCL semantics closely enough for logic tests; it is not a bit-exact TIA/PLCSIM emulation
 // (integers wrap around like on an S7-1500; of the system instructions only those in system.ts).
-import { STANDARD_BY_NAME, SYSTEM_TYPES, parseAbsolute, type BlockModel, type Member, type VarDecl, type WorkspaceIndex } from "@rung/lsp";
+import { STANDARD_BY_NAME, SYSTEM_TYPES, parseAbsolute, tiaBodyLine, type BlockModel, type Member, type VarDecl, type WorkspaceIndex } from "@rung/lsp";
 import { parseStl, runStl, stlState, type S5Timer, type StlCall, type StlHost, type StlProgram, type StlState } from "./stl.js";
 import { ENO_LOCAL, parseBody, SclSyntaxError, type Arg, type Expr, type LRef, type Stmt } from "./ast.js";
-import { decode, encode, LayoutUnsupported } from "./layout.js";
+import { byteLength, decode, encode, LayoutUnsupported } from "./layout.js";
 import { CLOCK_START, Unsupported, deleteChars, dtlOf, insertChars, msOfDtl, replaceChars, swapBytes, timeDiff, timeKindOfType, timeShift, typeTag, valStrg, type TimeKind } from "./system.js";
 
 export type Value = boolean | number | string | Struct | ArrayValue | Instance | Pointer | undefined;
@@ -72,6 +72,7 @@ export const SYSTEM_FUNCTIONS = new Set([
   "SWAP", "RD_SYS_T", "RD_LOC_T", "RUNTIME", "HTA", "STRG_TO_CHARS", "CHARS_TO_STRG", "T_DIFF", "T_ADD", "T_SUB", "IS_ARRAY", "COUNTOFELEMENTS", "LOWER_BOUND", "UPPER_BOUND",
   "MOVE_BLK", "UMOVE_BLK", "FILL_BLK", "UFILL_BLK", "VAL_STRG", "DELETE", "INSERT", "REPLACE",
   "TYPEOF", "TYPEOFELEMENTS", "VARIANTGET", "VARIANTPUT", "MOVE_BLK_VARIANT", "IS_NULL", "NOT_NULL",
+  "READ_LITTLE", "WRITE_LITTLE", "READ_BIG", "WRITE_BIG", "SERIALIZE", "DESERIALIZE",
 ]);
 /** What an instruction outside that list is, for its message. */
 const NOT_SIMULATED = "communication, motion, diagnostics, data logging and the other system instructions are not part of the offline simulator (docs/testing.md lists the ones it runs)";
@@ -203,6 +204,19 @@ function wrapInteger(v: number, d: Decl | undefined): number {
   return wrapBig(BigInt(v), w);
 }
 
+/**
+ * A REAL or LREAL value as an S7-1500 has it (PLCSIM Advanced V21): a subnormal counts as 0 (SIN(1.0E-310) is 0),
+ * and a division past the range or LN/LOG of 0 is NaN, not ±Inf (0.5 / 0.0 > 3.0E38 is FALSE). A conversion past
+ * the range stays ±Inf (LREAL_TO_REAL(3.4E39)).
+ */
+function s7Real(e: Expr, v: number, single: boolean): number {
+  if (v !== 0 && Math.abs(v) < (single ? 1.1754943508222875e-38 : 2.2250738585072014e-308)) return 0;
+  if (Number.isFinite(v) || Number.isNaN(v)) return v;
+  if (e.k === "bin" && e.op === "/") return NaN;
+  if (e.k === "call" && !e.callee.path.length && /^(LN|LOG)$/i.test(e.callee.root.name)) return NaN;
+  return v;
+}
+
 /** A REAL is IEEE single precision in both source dialects; LREAL keeps the double. */
 function fitNumber(v: number, d: Decl | undefined): number {
   return d && !d.isArray && /^REAL$/i.test(d.typeRef ?? d.type) ? Math.fround(v) : wrapInteger(v, d);
@@ -259,14 +273,6 @@ function bitwise(op: string, l: number, r: number): number {
   return exactInteger(op === "XOR" ? a ^ b : op === "OR" ? a | b : a & b);
 }
 
-/** + - * of two integers: past 2^53 a double rounds, so the result is worked out exactly and refused if it cannot be held. */
-function exactArith(op: string, l: number, r: number, n: number): number {
-  if (Number.isSafeInteger(n) || !Number.isInteger(l) || !Number.isInteger(r)) return n;
-  const a = BigInt(l);
-  const b = BigInt(r);
-  return exactInteger(op === "+" ? a + b : op === "-" ? a - b : a * b);
-}
-
 const combine = (a: Kind, b: Kind): Kind => (a === "real" || b === "real" ? "real" : a === "int" && b === "int" ? "int" : "unknown");
 
 function kindOfType(d: Decl | undefined): Kind {
@@ -287,7 +293,6 @@ export class Simulator {
   // by the block object, not its name: two PLCs, or two FBs' properties, can have blocks of one name
   private readonly bodies = new WeakMap<BlockModel, Map<string, Stmt[]>>();
   private readonly consts = new WeakMap<BlockModel, Map<string, Struct>>();
-  private blockUris = new WeakMap<BlockModel, string>();
   private readonly stlPrograms = new WeakMap<BlockModel, Map<string, StlProgram>>();
   /** The S5 timers STL starts with SD, by the timer tag. */
   private readonly s5timers = new Map<string, S5Timer>();
@@ -374,13 +379,7 @@ export class Simulator {
 
   /** The file a block was read from. */
   private uriOf(b: BlockModel): string {
-    let uri = this.blockUris.get(b);
-    if (uri === undefined) {
-      // files come and go (rung simulate reloads them): look again
-      this.blockUris = new WeakMap();
-      for (const d of this.index.docs.values()) for (const x of d.parsed?.blocks ?? []) this.blockUris.set(x, d.uri);
-      uri = this.blockUris.get(b);
-    }
+    const uri = this.index.blockUri(b);
     if (uri === undefined) throw new SimError(`"${b.name}" is not in the workspace`, b.name);
     return uri;
   }
@@ -401,7 +400,7 @@ export class Simulator {
   }
 
   /** Where a statement of a frame is in its file (1-based line and column); none for LAD/FBD, which runs as translated text. */
-  locationOf(f: Frame, offset: number): { uri: string; line: number; column: number } | undefined {
+  locationOf(f: Frame, offset: number): { uri: string; line: number; column: number; tiaLine?: number } | undefined {
     if (f.block.lad !== undefined) return undefined;
     let uri: string;
     try {
@@ -409,8 +408,11 @@ export class Simulator {
     } catch {
       return undefined;
     }
-    const p = this.index.docs.get(uri)?.lines.position(offset);
-    return p ? { uri, line: p.line + 1, column: p.character + 1 } : undefined;
+    const doc = this.index.docs.get(uri);
+    if (!doc) return undefined;
+    const p = doc.lines.position(offset);
+    const tiaLine = tiaBodyLine(doc, offset);
+    return { uri, line: p.line + 1, column: p.character + 1, ...(tiaLine ? { tiaLine } : {}) };
   }
 
   /** Where a reference's value lives in a frame (the debugger compares writes by place, not by name). */
@@ -472,11 +474,11 @@ export class Simulator {
     return out;
   }
 
-  /** 1-based source line of an offset in a block's file (for error messages). */
-  lineOf(blockName: string, offset: number): number | undefined {
+  /** File and TIA body lines of an offset (for error messages). */
+  errorLines(blockName: string, offset: number) {
     const g = this.index.global(blockName);
     const doc = g ? this.index.docs.get(g.uri) : undefined;
-    return doc ? doc.lines.position(offset).line + 1 : undefined;
+    return doc ? { line: doc.lines.position(offset).line + 1, tiaLine: tiaBodyLine(doc, offset) } : undefined;
   }
 
   // ------------------------------------------------------------------ values
@@ -702,14 +704,21 @@ export class Simulator {
   private callStub(name: string, c: Extract<Expr, { k: "call" }>, frame: Frame | null, stub: Struct): Value {
     this.stubCalled(name);
     const b = this.index.global(name)?.block;
+    // A quoted call without an exported block could be an instance DB.
+    const opaque = !b && c.callee.root.kind === "global" && !name.includes("~") ? this.global(name, false) : undefined;
+    const inst = opaque && opaque.obj[opaque.key];
+    const values = isInstance(inst) ? inst.mem : stub;
     for (const a of c.args) {
       const key = a.name?.toUpperCase();
       const inOut = !!key && !!b?.vars.some((v) => v.section === "InOut" && v.name.toUpperCase() === key);
       if ((a.out || inOut) && a.value.k === "ref") {
-        if (key && key in stub) this.write(a.value.ref, stub[key], frame); // an output the stub does not name keeps the caller's value
-      } else this.eval(a.value, frame);
+        if (key && Object.hasOwn(values, key)) this.write(a.value.ref, values[key], frame);
+      } else {
+        const value = this.eval(a.value, frame);
+        if (key && isInstance(inst)) inst.mem[key] = copyValue(value);
+      }
     }
-    if ("RET_VAL" in stub) return copyValue(stub.RET_VAL);
+    if ("RET_VAL" in values) return copyValue(values.RET_VAL);
     return b?.returnType && !/^void$/i.test(b.returnType) ? this.defaultValue({ type: b.returnType, typeRef: b.returnType, isArray: false }, b) : 0;
   }
 
@@ -720,7 +729,7 @@ export class Simulator {
   }
 
   /** Global DB memory or tag value, created on first use from the workspace. */
-  private global(name: string): { obj: Struct; key: string } {
+  private global(name: string, countUse = true): { obj: Struct; key: string } {
     const key = name.toUpperCase();
     if (!(key in this.globals)) {
       this.onMissingGlobal?.(name);
@@ -742,7 +751,7 @@ export class Simulator {
         const stub = this.stubOf(name);
         if (!stub) throw this.objectError(name);
         this.globals[key] = { __fb: g.name, mem: copyValue(stub) as Struct, stub: true };
-        this.stubCalled(name);
+        if (countUse) this.stubCalled(name);
       } else if (name.includes("~")) {
         // a hardware identifier: its value is in the device configuration, which rung does not have offline
         const id = this.hardwareIds.get(key);
@@ -753,7 +762,7 @@ export class Simulator {
         // a data block the workspace does not have (a library or system FB's instance DB left out of the export):
         // its members as the stub names them, readable and settable like a technology object's
         this.globals[key] = { __fb: name.replace(/^"|"$/g, ""), mem: copyValue(this.stubOf(name)!) as Struct, stub: true };
-        this.stubCalled(name);
+        if (countUse) this.stubCalled(name);
       } else throw new SimError(`"${name}" is not a data block or tag in the workspace: give it a stub (stubs: { '"${name}"': { member: value } })`);
     }
     return { obj: this.globals, key };
@@ -773,7 +782,7 @@ export class Simulator {
   // ------------------------------------------------------------------ references
 
   /** Where a reference lives. A bound REFERENCE TO is followed to its target unless `raw` (REF= rebinds the variable itself). */
-  private locate(ref: LRef, frame: Frame | null, raw = false): { obj: Struct | Value[]; key: string | number } {
+  private locate(ref: LRef, frame: Frame | null, raw = false, assign = false): { obj: Struct | Value[]; key: string | number } {
     let obj: Struct | Value[];
     let key: string | number;
     let path = ref.path;
@@ -801,7 +810,11 @@ export class Simulator {
       else if (root.startsWith(ENO_LOCAL)) obj = frame.temps; // ENO := ..., SAVE: the block's enable output; STL local data bits
       else if (ref.root.kind === "ident" && frame.block.kind === "DB") obj = frame.mem;
       else if (ref.root.kind === "ident" && this.isIecGlobal(ref.root.name)) ({ obj, key } = this.global(ref.root.name));
-      else throw new SimError(`#${ref.root.name} is not declared in ${frame.block.name}`, frame.block.name, ref.start);
+      else if (root === "ENO" && ref.root.kind === "ident" && !path.length && !this.isIec(frame.block)) {
+        // SCL reads its own ENO: TRUE until the block clears it (PLCSIM Advanced V21)
+        if (!(ENO_LOCAL in frame.temps)) frame.temps[ENO_LOCAL] = true;
+        return { obj: frame.temps, key: ENO_LOCAL };
+      } else throw new SimError(`#${ref.root.name} is not declared in ${frame.block.name}`, frame.block.name, ref.start);
       key = root;
     }
     for (const seg of path) {
@@ -822,7 +835,7 @@ export class Simulator {
         obj = cur as Struct;
         key = seg.member.toUpperCase();
         if (key === "Q" && !(key in obj) && typeof counterQ === "string") key = counterQ;
-        if (!(key in obj))
+        if (!(key in obj) && !(stubbed && assign && seg === path.at(-1)))
           throw new SimError(stubbed ? `${seg.member} is not a member of the stub of ${stubbed}: give it a start value in the test (stubs: { ${stubbed}: { ${seg.member}: … } })` : `${seg.member} is not a member`, frame?.block.name, ref.start);
       } else if ("index" in seg) {
         for (let d = 0; d < seg.index.length; d++) {
@@ -914,7 +927,7 @@ export class Simulator {
       this.runProperty(p.inst, p.prop, "set", value);
       return;
     }
-    const { obj, key } = this.locate(ref, frame);
+    const { obj, key } = this.locate(ref, frame, false, true);
     // an assigned structure or array is copied, as on the PLC: #b := #a; then #a.x := 5; leaves #b.x alone
     (obj as Record<string | number, Value>)[key] =
       typeof value === "number" ? fitNumber(value, this.declOf(ref, frame)) : typeof value === "string" ? fitString(value, this.declOf(ref, frame)) : copyValue(value);
@@ -1016,7 +1029,8 @@ export class Simulator {
         return this.staticDecl(e.e, frame);
       case "bin":
         if (["AND", "&", "OR", "XOR"].includes(e.op)) return this.staticDecl(e.l, frame) ?? this.staticDecl(e.r, frame);
-        return ["+", "-", "*", "/", "MOD", "**"].includes(e.op) ? realOf([e.l, e.r], e.op === "**") : undefined;
+        if (!["+", "-", "*", "/", "MOD", "**"].includes(e.op)) return undefined;
+        return realOf([e.l, e.r], e.op === "**") ?? (e.op === "**" || this.isIec(frame?.block) ? undefined : this.intOperation([e.l, e.r], frame));
       case "call": {
         if (e.callee.path.length) return undefined;
         const typed = typedInstruction(e.callee.root.name);
@@ -1040,7 +1054,7 @@ export class Simulator {
         if (upper === "RUNTIME") return named("LREAL");
         if (/^(ABS|MIN|MAX|LIMIT|SEL|MUX|SCALE_X)$/.test(upper)) {
           const values = e.args.filter((a, i) => !(upper === "SEL" && (a.name?.toUpperCase() === "G" || (!a.name && i === 0))) && !(upper === "MUX" && (a.name?.toUpperCase() === "K" || (!a.name && i === 0))));
-          return realOf(values.map((a) => a.value));
+          return realOf(values.map((a) => a.value)) ?? (this.isIec(frame?.block) ? undefined : this.intOperation(values.map((a) => a.value), frame));
         }
         const b = this.index.global(e.callee.root.name)?.block;
         return b?.returnType ? named(b.returnType) : undefined;
@@ -1048,6 +1062,35 @@ export class Simulator {
       default:
         return undefined;
     }
+  }
+
+  /**
+   * The integer type an S7-1500 computes `l op r` in (PLCSIM Advanced V21): the operands' type, the wider one when
+   * they differ, the other operand's for an untyped literal. Each step wraps in it: 254 + 255 of a USInt is 253
+   * before MAX sees it. Unknown (no wrap) when both sides have the same width and different signs.
+   */
+  private intOperation(operands: Expr[], frame: Frame | null): Decl | undefined {
+    const untyped = (x: Expr): boolean => (x.k === "lit" && x.type === "int" && !x.typeName) || (x.k === "un" && x.op !== "NOT" && untyped(x.e));
+    let t: string | undefined;
+    for (const x of operands) {
+      if (untyped(x)) continue;
+      const d = this.staticDecl(x, frame);
+      const a = d && !d.isArray ? (d.typeRef ?? d.type).replace(/^"|"$/g, "").toUpperCase() : undefined;
+      if (!a || !INT_WIDTH[a]) return undefined;
+      if (t && t !== a) {
+        if (INT_WIDTH[a]![0] === INT_WIDTH[t]![0]) return undefined;
+        if (INT_WIDTH[a]![0] < INT_WIDTH[t]![0]) continue;
+      }
+      t = a;
+    }
+    return t ? { type: t, typeRef: t, isArray: false } : undefined;
+  }
+
+  /** Width and sign of a Siemens integer expression (undefined: real, unknown, or an IEC block). */
+  private intWidth(e: Expr, frame: Frame | null): [number, boolean] | undefined {
+    if (this.isIec(frame?.block)) return undefined;
+    const d = this.staticDecl(e, frame);
+    return d && !d.isArray ? INT_WIDTH[(d.typeRef ?? d.type).replace(/^"|"$/g, "").toUpperCase()] : undefined;
   }
 
   /** Declared type of a reference, when the workspace knows it. */
@@ -1135,16 +1178,22 @@ export class Simulator {
 
   // ------------------------------------------------------------------ expressions
 
-  eval(e: Expr, frame: Frame | null): Value {
-    const value = this.evalValue(e, frame);
+  eval(e: Expr, frame: Frame | null, assignment?: LRef): Value {
+    let value = this.evalValue(e, frame, assignment);
+    // ABS(-32768) of an Int is -32768 on an S7-1500 (PLCSIM Advanced V21)
+    if (e.k === "call" && !e.callee.path.length && /^ABS$/i.test(e.callee.root.name) && typeof value === "number" && Number.isInteger(value)) {
+      const width = this.intWidth(e, frame);
+      if (width) value = wrapBig(BigInt(value), width);
+    }
     // Round each REAL intermediate before its parent expression consumes it, not just the final assignment.
     const d = typeof value === "number" ? this.staticDecl(e, frame) : undefined;
-    const rounded = typeof value === "number" && d && !d.isArray && /^REAL$/i.test(d.typeRef ?? d.type) ? Math.fround(value) : value;
+    let rounded = typeof value === "number" && d && !d.isArray && /^REAL$/i.test(d.typeRef ?? d.type) ? Math.fround(value) : value;
+    if (typeof rounded === "number" && d && !d.isArray && /^L?REAL$/i.test(d.typeRef ?? d.type) && !this.isIec(frame?.block)) rounded = s7Real(e, rounded, /^REAL$/i.test(d.typeRef ?? d.type));
     this.onExpression?.(e, frame, rounded);
     return rounded;
   }
 
-  private evalValue(e: Expr, frame: Frame | null): Value {
+  private evalValue(e: Expr, frame: Frame | null, assignment?: LRef): Value {
     switch (e.k) {
       case "lit":
         return e.value;
@@ -1152,6 +1201,10 @@ export class Simulator {
         return this.read(e.ref, frame);
       case "un": {
         const v = this.eval(e.e, frame);
+        if (e.op === "-" && Number.isInteger(v)) {
+          const w = this.intWidth(e.e, frame); // -(-128) of a SInt is -128
+          if (w && !this.isIec(frame?.block)) return wrapBig(-BigInt(v as number), w);
+        }
         if (e.op !== "NOT") return e.op === "-" ? -Number(v) : Number(v);
         if (typeof v !== "number") return !v;
         // in the width of the operand's type: NOT 16#00FF of a Word is 16#FF00 (worked out exactly, 64 bits too)
@@ -1208,11 +1261,11 @@ export class Simulator {
           case ">=":
             return (l as number) >= (r as number);
           case "+":
-            return typeof l === "string" ? l + String(r) : this.intExact(e, frame, "+", l as number, r as number, (l as number) + (r as number));
+            return typeof l === "string" ? l + String(r) : this.intExact(e, frame, l as number, r as number, (l as number) + (r as number), assignment);
           case "-":
-            return this.intExact(e, frame, "-", l as number, r as number, (l as number) - (r as number));
+            return this.intExact(e, frame, l as number, r as number, (l as number) - (r as number), assignment);
           case "*":
-            return this.intExact(e, frame, "*", l as number, r as number, (l as number) * (r as number));
+            return this.intExact(e, frame, l as number, r as number, (l as number) * (r as number), assignment);
           case "**":
             return Math.pow(l as number, r as number);
           case "MOD":
@@ -1231,7 +1284,9 @@ export class Simulator {
             if (r === 0) throw new SimError("integer division by zero", frame?.block.name);
             // past 2^53 the quotient of two doubles rounds before it is cut: divide exactly (BigInt cuts towards 0, as SCL)
             if (!Number.isSafeInteger(l) && Number.isInteger(l) && Number.isInteger(r)) return exactInteger(BigInt(l as number) / BigInt(r as number));
-            return Math.trunc((l as number) / (r as number));
+            const q = Math.trunc((l as number) / (r as number));
+            const w = this.intWidth(e, frame); // -32768 / -1 of an Int is -32768
+            return w ? wrapBig(BigInt(q), w) : q;
           }
         }
         throw new SimError(`operator ${e.op} not supported`);
@@ -1241,12 +1296,24 @@ export class Simulator {
     }
   }
 
-  /** An integer + - * past 2^53 exactly (or refused); REAL arithmetic stays floating point. */
-  private intExact(e: Extract<Expr, { k: "bin" }>, frame: Frame | null, op: string, l: number, r: number, n: number): number {
-    if (Number.isSafeInteger(n) || !Number.isFinite(n)) return n;
-    const kl = this.kindOf(e.l, frame);
-    const kr = this.kindOf(e.r, frame);
-    return kl !== "real" && kr !== "real" && (kl === "int" || kr === "int") ? exactArith(op, l, r, n) : n;
+  /** Wrap Siemens integer expressions at their own width and keep wide products exact through assignment. */
+  private intExact(e: Extract<Expr, { k: "bin" }>, frame: Frame | null, l: number, r: number, n: number, assignment?: LRef): number {
+    if (!Number.isInteger(l) || !Number.isInteger(r)) return n;
+    const operationWidth = this.intWidth(e, frame);
+    if (!operationWidth) {
+      if (Number.isSafeInteger(n)) return n;
+      const kl = this.kindOf(e.l, frame);
+      const kr = this.kindOf(e.r, frame);
+      if (kl === "real" || kr === "real" || (kl !== "int" && kr !== "int")) return n;
+    }
+    const a = BigInt(l);
+    const b = BigInt(r);
+    const result = e.op === "+" ? a + b : e.op === "-" ? a - b : a * b;
+    if (operationWidth) return wrapBig(result, operationWidth);
+    // Narrow the assignment before converting to a number, while all of its low bits are still available.
+    const d = assignment && this.declOf(assignment, frame);
+    const width = d && !d.isArray ? INT_WIDTH[(d.typeRef ?? d.type).toUpperCase()] : undefined;
+    return width ? wrapBig(result, width) : exactInteger(result);
   }
 
   // ------------------------------------------------------------------ calls
@@ -1313,8 +1380,21 @@ export class Simulator {
       const stubbed = c.callee.root.kind === "global" && !c.callee.path.length ? this.stubOf(name) : undefined;
       if (stubbed && (!target || target.block?.kind === "FC")) return this.callStub(name, c, frame, stubbed);
       if (target?.block?.kind === "FC") return this.callFc(target.block, c, frame);
-      if (c.callee.root.kind === "global" && !c.callee.path.length && !target && !stubbed) throw new SimError(`${name} is not in the workspace: use stubs: { ${name}: { RET_VAL: 0 } }`, frame?.block.name, c.callee.start);
-      if (target?.kind === "OBJECT" && !stubbed) throw this.objectError(name);
+      if (c.callee.root.kind === "global" && !c.callee.path.length && !target && !stubbed) {
+        // "Belt_DB"(Start := …): the FBs whose interface has every parameter named are the instance DB's possible types
+        const named = c.args.map((a) => a.name?.toUpperCase());
+        const fbs = named.length && named.every(Boolean)
+          ? this.index.allGlobals().filter((g) => g.kind === "FB" && g.block && named.every((n) => g.block!.vars.some((v) => ["Input", "Output", "InOut"].includes(v.section) && v.name.toUpperCase() === n))).map((g) => g.name)
+          : [];
+        if (fbs.length) throw new SimError(`"${name}" is not in the workspace: it is an instance DB of ${fbs.map((f) => `"${f}"`).join(" or ")}. Add it with rung new db ${name} --of ${fbs[0]} (or the quick fix in the editor), or pull it from TIA Portal`, frame?.block.name, c.callee.start);
+        throw new SimError(`${name} is not in the workspace: use stubs: { ${name}: { RET_VAL: 0 } }`, frame?.block.name, c.callee.start);
+      }
+      if (target?.kind === "OBJECT") {
+        if (!stubbed) throw this.objectError(name);
+        const { obj, key } = this.global(name, false);
+        this.runStub(obj[key] as Instance, c.args, frame);
+        return undefined;
+      }
       // instruction called on typed instance data: #t.TON(...) on an IEC_TIMER, #c.CTU(...) on an IEC_COUNTER
       const last = c.callee.path[c.callee.path.length - 1];
       if (last && "member" in last) {
@@ -1432,7 +1512,8 @@ export class Simulator {
           return l > 0 ? String(named("IN", 0)).slice(-l) : "";
         }
         case "MID":
-          return String(named("IN", 0)).substr(n(named("P", 2)) - 1, n(named("L", 1)));
+          // a P below 1 gives '' (PLCSIM Advanced V21), never characters counted from the end
+          return n(named("P", 2)) < 1 ? "" : String(named("IN", 0)).substr(n(named("P", 2)) - 1, n(named("L", 1)));
         case "FIND":
           return this.isIec(frame?.block) && String(named("IN2", 1)) === "" ? 0 : String(named("IN1", 0)).indexOf(String(named("IN2", 1))) + 1;
         case "ROL":
@@ -1478,11 +1559,15 @@ export class Simulator {
         if (typeof v === "number" && /^(SINT|INT|DINT|LINT)$/.test(from)) return `${v < 0 ? "" : "+"}${v}`;
         if (typeof v === "number" && from === "REAL") return `${v < 0 ? "" : "+"}${Math.fround(v).toExponential(6).toUpperCase()}`;
         if (typeof v === "number" && from === "LREAL") return `${v < 0 ? "" : "+"}${v.toExponential(13).toUpperCase()}`;
+        // a STRING holds bytes: each character keeps its low byte (PLCSIM Advanced: € is ¬, 日 is å)
+        if (typeof v === "string" && from === "WSTRING" && to === "STRING") return String.fromCharCode(...[...v].map((ch) => ch.charCodeAt(0) & 0xff));
         return String(v);
       }
       // the value of the target type: WORD_TO_INT(16#FFFF) is -1 also inside an expression
       if (INT_TYPES.test(to)) {
-        const n = typeof args[0] === "boolean" ? (args[0] ? 1 : 0) : this.round(conversionNumber(args[0]) * (from === "LTIME" && !this.isIec(frame?.block) ? 1_000_000 : 1), frame);
+        let n = typeof args[0] === "boolean" ? (args[0] ? 1 : 0) : this.round(conversionNumber(args[0]) * (from === "LTIME" && !this.isIec(frame?.block) ? 1_000_000 : 1), frame);
+        // a text that is no number is 0 on an S7 CPU (PLCSIM Advanced: STRING_TO_INT('Grüße') = 0)
+        if (Number.isNaN(n) && typeof args[0] === "string" && !this.isIec(frame?.block)) n = 0;
         const fit = wrapInteger(n, { type: to, isArray: false });
         // a real out of the target's range: an S7 CPU leaves the result undefined (PLCSIM Advanced gave REAL_TO_INT(32767.6) = -205)
         if (fit !== n && REAL_TYPES.test(upper.split("_TO_")[0] ?? "") && !this.isIec(frame?.block))
@@ -1542,18 +1627,22 @@ export class Simulator {
     // as write() stores a value, into a place that a VARIANT names
     const put = (at: Place, v: Value, d: Declared | undefined) => {
       (at.obj as Record<string | number, Value>)[at.key] = typeof v === "number" ? fitNumber(v, d) : typeof v === "string" ? fitString(v, d) : copyValue(v);
+      this.unset.get(at.obj)?.delete(at.key);
       this.onWrite?.(at.obj, at.key, get(at), frame);
     };
     /** Where an operand is and its declared type; for a VARIANT parameter, the caller's variable it is bound to. */
-    const bound = (param: string, pos: number): { at: Place; decl: Declared | undefined } => {
+    const bound = (param: string, pos: number, allowNull = false): { at: Place; decl: Declared | undefined; unbound?: true } => {
       const e = argOf(param, pos).value;
       if (e.k !== "ref") return { at: { obj: [this.eval(e, frame)], key: 0 }, decl: this.staticDecl(e, frame) };
       const raw = this.locate(e.ref, frame, true);
       const v = get(raw);
       if (isPointer(v) && v.variant) return { at: this.placeOf(v), decl: v.variant.decl };
       const decl = this.declOf(e.ref, frame);
-      if (decl && /^variant$/i.test(decl.type.trim())) throw new Unsupported(`${param} is a VARIANT that points nowhere (the call gave it no variable)`);
-      return { at: this.locate(e.ref, frame), decl };
+      if (decl && /^variant$/i.test(decl.type.trim())) {
+        if (allowNull) return { at: raw, decl, unbound: true };
+        throw new Unsupported(`${param} is a VARIANT that points nowhere (the call gave it no variable)`);
+      }
+      return { at: isPointer(v) && v.ref ? this.placeOf(v) : raw, decl };
     };
     /** VariantGet, VariantPut and MOVE_BLK_VARIANT copy between one data type only. */
     const sameType = (a: Declared | undefined, b: Declared | undefined, what: [string, string]) => {
@@ -1567,6 +1656,70 @@ export class Simulator {
       return { items: at.obj, from: at.key as number };
     };
     switch (upper) {
+      case "READ_LITTLE":
+      case "WRITE_LITTLE":
+      case "READ_BIG":
+      case "WRITE_BIG":
+      case "SERIALIZE":
+      case "DESERIALIZE": {
+        const serial = upper === "SERIALIZE" || upper === "DESERIALIZE";
+        const reading = upper.startsWith("READ_") || upper === "DESERIALIZE";
+        const little = upper.endsWith("_LITTLE");
+        const arrayName = reading ? "SRC_ARRAY" : "DEST_ARRAY";
+        const dataName = reading ? "DEST_VARIABLE" : "SRC_VARIABLE";
+        const outputRef = variable(reading ? dataName : arrayName, 1);
+        const array = bound(arrayName, reading ? 0 : 1, true);
+        const buffer = get(array.at);
+        const shape = array.decl && splitArrayType(array.decl.type);
+        const chars = serial && shape?.element.toUpperCase() === "CHAR";
+        const ret = (word: number) => word - 0x10000; // RET_VAL is a signed INT
+        if (array.unbound && serial) return ret(reading ? 0x8150 : 0x8250);
+        if (!isArray(buffer) || shape?.dims.length !== 1 || !(shape.element.toUpperCase() === "BYTE" || chars))
+          return ret(serial ? (reading ? 0x8154 : 0x8254) : 0x80b4);
+        const posRef = variable("POS", 2);
+        const pos = this.locate(posRef, frame);
+        const start = Number(get(pos));
+        if (!Number.isInteger(start) || start < 0 || start >= buffer.items.length) return ret(0x8382);
+
+        const data = bound(dataName, reading ? 1 : 0, true);
+        const value = get(data.at);
+        if (serial && data.unbound) return ret(reading ? 0x8250 : 0x8150);
+        const decl = data.decl;
+        const name = decl && (decl.typeRef ?? decl.type).replace(/^"|"$/g, "");
+        const membersOf = (t: string) => {
+          const udt = this.index.global(t)?.block;
+          return udt?.kind === "UDT" ? udt.vars : SYSTEM_TYPES.get(t.toUpperCase());
+        };
+        if (!decl || !name || (!serial && (decl.isArray || decl.members?.length || membersOf(name) || /^(BOOL|VARIANT|W?STRING)/i.test(name))))
+          throw new Unsupported(`${dataName} must have a supported ${serial ? "data" : "elementary"} type`);
+        const containsBuffer = (v: Value): boolean =>
+          v === buffer || (isArray(v) ? v.items.some(containsBuffer) : !!v && typeof v === "object" && !isPointer(v) && !isInstance(v) && Object.values(v).some(containsBuffer));
+        if (serial && (data.at.obj === buffer.items || containsBuffer(value))) return ret(0x80b0);
+        try {
+          const size = byteLength(value, decl, membersOf);
+          if (start + size > buffer.items.length) return ret(serial ? (reading ? 0x8153 : 0x8253) : 0x8383);
+          if (reading) {
+            const bytes = new Uint8Array(size);
+            for (let i = 0; i < size; i++) {
+              const v = buffer.items[start + i];
+              bytes[i] = chars ? String(v).charCodeAt(0) : Number(v);
+            }
+            if (little) bytes.reverse();
+            put(data.at, decode(bytes, copyValue(value), decl, membersOf, false) as Value, decl);
+          } else {
+            const bytes = encode(value, decl, membersOf, false);
+            if (little) bytes.reverse();
+            for (let i = 0; i < bytes.length; i++)
+              put({ obj: buffer.items, key: start + i }, chars ? String.fromCharCode(bytes[i]!) : bytes[i], undefined);
+          }
+          put(pos, start + size, this.declOf(posRef, frame));
+          this.syncViewsOf(outputRef, frame);
+          return 0;
+        } catch (e) {
+          if (e instanceof LayoutUnsupported) throw new Unsupported(e.message);
+          throw e;
+        }
+      }
       case "SWAP": {
         // a WORD, DWORD or LWORD; an integer of that width is converted implicitly, bit for bit (an Int tag of a CAN frame)
         const e = argOf("IN", 0).value;
@@ -2148,7 +2301,7 @@ export class Simulator {
    * variable has the name). Reading it runs its GET, writing its SET.
    */
   private propertyAt(ref: LRef, frame: Frame | null): { inst: Instance; prop: BlockModel } | undefined {
-    this.methodOf("", ""); // fills the table of methods and properties
+    if (!this.methods) this.methodTable();
     if (!this.hasProperties) return undefined;
     let inst: Instance | undefined;
     let name: string;
@@ -2202,8 +2355,7 @@ export class Simulator {
 
   private hasProperties = false;
   private methods?: Map<string, BlockModel>;
-  /** METHOD `name` of the function block `fb`. */
-  private methodOf(fb: string, name: string): BlockModel | undefined {
+  private methodTable(): Map<string, BlockModel> {
     if (!this.methods) {
       this.methods = new Map();
       for (const g of this.index.allGlobals())
@@ -2212,12 +2364,18 @@ export class Simulator {
           if (g.block.property) this.hasProperties = true;
         }
     }
-    const direct = this.methods.get(`${fb}.${name}`.toUpperCase());
+    return this.methods;
+  }
+
+  /** METHOD `name` of the function block `fb`. */
+  private methodOf(fb: string, name: string): BlockModel | undefined {
+    const methods = this.methodTable();
+    const direct = methods.get(`${fb}.${name}`.toUpperCase());
     if (direct) return direct;
     const b = this.index.global(fb)?.block;
     if (!b?.extends?.length) return undefined;
     for (const parent of this.ancestors(b).reverse().slice(1)) {
-      const inherited = this.methods.get(`${parent.name}.${name}`.toUpperCase());
+      const inherited = methods.get(`${parent.name}.${name}`.toUpperCase());
       if (inherited) return inherited;
     }
     return undefined;
@@ -2381,7 +2539,7 @@ export class Simulator {
             (at.obj as Record<string | number, Value>)[at.key] = { __ptr: this.locate(s.value.ref, f), ref: true };
             return;
           }
-          return this.write(s.target, this.eval(s.value, f), f);
+          return this.write(s.target, this.eval(s.value, f, s.target), f);
         case "bind": {
           const at = this.locate(s.target, f, true);
           (at.obj as Record<string | number, Value>)[at.key] = { __ptr: this.locate(s.source, f), ref: true };
@@ -2414,6 +2572,9 @@ export class Simulator {
           return;
         }
         case "for": {
+          const counter = this.declOf(s.v, f);
+          if (counter && !counter.isArray && /^L?REAL$/i.test(counter.typeRef ?? counter.type) && !this.isIec(f.block))
+            throw new SimError(`Invalid data type in the FOR instruction: the counter #${s.v.root.name} is a ${counter.type}, and TIA Portal takes only an integer`, f.block.name, s.at);
           const by = s.by ? (this.eval(s.by, f) as number) : 1;
           const to = this.eval(s.to, f) as number;
           this.write(s.v, this.eval(s.from, f), f);

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Error-tolerant structural parser for Siemens SCL sources (.scl, .db, .udt, and the interface of .awl).
 // It builds what editor features need: blocks, interfaces, regions, references and structural diagnostics.
-import { lex, type LexError, type Token } from "./lexer.js";
+import { firstFrom, lex, LineIndex, type LexError, type Token } from "./lexer.js";
 import { STANDARD_BY_NAME } from "./catalog.js";
 
 export type BlockKind = "FB" | "FC" | "OB" | "DB" | "UDT" | "PRG" | "GVL";
@@ -91,6 +91,8 @@ export interface Ref {
   members: { name: string; start: number; end: number }[];
   /** How the statement uses it: assigned (`x :=`, `=> x`), called (`x(...)`) or read. */
   access: "read" | "write" | "call";
+  /** Opening parenthesis of a call, after any members or subscripts. */
+  callOpen?: number;
 }
 
 export interface Region {
@@ -212,8 +214,9 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
   /** IEC POU/METHOD headers start a line; used to end header-less blocks. */
   const isHeaderAt = (tok: Token) => {
     if (tok.kind !== "ident" || !headers[tok.upper]) return false;
-    const lineStart = src.lastIndexOf("\n", tok.start - 1) + 1;
-    return /^\s*$/.test(src.slice(lineStart, tok.start));
+    // only white space before it on its line (walked back, not sliced: a long line would make this quadratic)
+    for (let k = tok.start - 1; k >= 0 && src[k] !== "\n"; k--) if (!/\s/.test(src[k]!)) return false;
+    return true;
   };
   const { tokens: all, errors } = lex(src, { nestedComments: iec });
   const tokens = all.filter((t) => t.kind !== "comment");
@@ -229,7 +232,8 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
   const lineCommentToken = (offset: number): Token | undefined => {
     const eol = src.indexOf("\n", offset);
     const lineEnd = eol < 0 ? src.length : eol;
-    return comments.find((c) => c.start >= offset && c.start < lineEnd);
+    const c = comments[firstFrom(comments, offset)];
+    return c && c.start < lineEnd ? c : undefined;
   };
   const lineComment = (offset: number): string | undefined => {
     const c = lineCommentToken(offset);
@@ -250,8 +254,13 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
     if (peek().text === ";") next();
   };
 
-  function parseType(): { type: string; typeRef?: string; isArray: boolean; members?: VarDecl[] } {
+  function parseType(depth = 0): { type: string; typeRef?: string; isArray: boolean; members?: VarDecl[] } {
     const t = peek();
+    if (depth >= 256) {
+      err("Data type nesting exceeds 256 levels", t);
+      while (peek().kind !== "eof" && !isKw(peek(), "END_VAR", "BEGIN", ...Object.values(headers).map((h) => h.end))) next();
+      return { type: "?", isArray: false };
+    }
     if (isKw(t, "ARRAY")) {
       const startOff = t.start;
       next();
@@ -264,12 +273,12 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
         } while (depth > 0 && peek().kind !== "eof");
       }
       if (isKw(peek(), "OF")) next();
-      const inner = parseType();
+      const inner = parseType(depth + 1);
       return { type: src.slice(startOff, tokens[i - 1]!.end), typeRef: inner.typeRef, isArray: true, members: inner.members };
     }
     if (isKw(t, "STRUCT")) {
       next();
-      const members = parseDecls("Member", "END_STRUCT");
+      const members = parseDecls("Member", ["END_STRUCT"], depth + 1);
       if (isKw(peek(), "END_STRUCT")) next();
       else err("Missing END_STRUCT", peek());
       return { type: "Struct", isArray: false, members };
@@ -282,7 +291,7 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
       // REF_TO Int, POINTER TO INT, REFERENCE TO ST_X
       next();
       if (isKw(peek(), "TO")) next();
-      const inner = parseType();
+      const inner = parseType(depth + 1);
       return { type: src.slice(t.start, tokens[i - 1]!.end), ...(inner.typeRef ? { typeRef: inner.typeRef } : {}), isArray: inner.isArray, ...(inner.members ? { members: inner.members } : {}) };
     }
     if (t.kind === "ident") {
@@ -311,7 +320,7 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
   /** The section modifiers (RETAIN, CONSTANT, …) the last parseDecls call read before its first declaration. */
   let lastModifiers: Token[] = [];
 
-  function parseDecls(section: Section, ...stop: string[]): VarDecl[] {
+  function parseDecls(section: Section, stop: string[] = [], depth = 0): VarDecl[] {
     const vars: VarDecl[] = [];
     let local = section;
     const modifiers: Token[] = [];
@@ -357,7 +366,7 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
       }
       next();
       const typeStart = peek().start;
-      const ty = parseType();
+      const ty = parseType(depth);
       // a Struct's type is its STRUCT keyword (Struct and STRUCT are both six letters)
       const typeEnd = ty.type === "Struct" ? typeStart + 6 : tokens[i - 1]!.end;
       if (iec && peek().text === "(" && !ty.isArray && ty.type !== "Struct") {
@@ -405,7 +414,8 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
     return vars;
   }
 
-  function collectRef(t: Token, block: BlockModel, prev?: Token, as?: "local" | "global") {
+  let deepIndexReported = false;
+  function collectRef(t: Token, block: BlockModel, prev?: Token, as?: "local" | "global", nesting = 0) {
     const kind: Ref["kind"] = as ?? (t.kind === "local" ? "local" : t.kind === "global" ? "global" : "call");
     const ref: Ref = { kind, name: unquote(t.text), start: t.start, end: t.end, members: [], access: "read" };
     for (;;) {
@@ -415,7 +425,15 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
           const x = next();
           if (x.text === "[") depth++;
           else if (x.text === "]") depth--;
-          else if (x.kind === "local" || x.kind === "global") collectRef(x, block, x);
+          else if (x.kind === "local" || x.kind === "global") {
+            // indexes nested this deep are no real code: their names count, their own indexes are not followed
+            if (nesting < 256) collectRef(x, block, x, undefined, nesting + 1);
+            else {
+              if (!deepIndexReported) err("Array indexes nest deeper than 256 levels", x);
+              deepIndexReported = true;
+              block.refs.push({ kind: x.kind, name: unquote(x.text), start: x.start, end: x.end, members: [], access: "read" });
+            }
+          }
         } while (depth > 0 && peek().kind !== "eof");
         continue;
       }
@@ -434,14 +452,27 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
       }
       break;
     }
-    if (peek().text === "(") ref.access = "call";
-    else if (peek().text === ":=" || peek().text === "?=" || prev?.text === "=>") ref.access = "write";
+    if (peek().text === "(") {
+      ref.access = "call";
+      ref.callOpen = peek().start;
+    } else if (peek().text === ":=" || peek().text === "?=" || prev?.text === "=>") ref.access = "write";
     else if (["+", "-", "*", "/"].includes(peek().text) && peek(1).text === "=" && peek(1).start === peek().end) ref.access = "write"; // x += 1
     block.refs.push(ref);
   }
 
   /** Text after REGION / END_REGION up to the end of the line is a free-form name, not code. */
   const freeText: [number, number][] = [];
+  /** Is offset in free text? The ranges come in source order: the last one starting at or before it decides. */
+  const inFreeText = (offset: number) => {
+    let lo = 0;
+    let hi = freeText.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (freeText[mid]![0] <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && offset < freeText[lo - 1]![1];
+  };
   function skipLine(t: Token) {
     const eol = src.indexOf("\n", t.end);
     const stop = eol < 0 ? src.length : eol;
@@ -456,7 +487,9 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
   const endsValue = (x: Token | undefined) =>
     !!x && (x.kind === "local" || x.kind === "global" || x.kind === "number" || x.kind === "string" || x.kind === "absolute" || x.text === ")" || x.text === "]" || isKw(x, "TRUE", "FALSE", "END_IF", "END_CASE", "END_FOR", "END_WHILE", "END_REPEAT"));
   const STATEMENT = new Set(["IF", "CASE", "FOR", "WHILE", "REPEAT", "RETURN", "EXIT", "CONTINUE", "REGION", "GOTO"]);
-  const lineOf = (offset: number) => src.slice(0, offset).split("\n").length;
+  let lines: LineIndex | undefined;
+  /** The 1-based line of an offset (the index is built on first use: most files never need it). */
+  const lineOf = (offset: number) => (lines ??= new LineIndex(src)).position(offset).line + 1;
   /** An integer CASE label: 7, 16#FF, 2#1010, 1_000. */
   const intOf = (text: string): number | undefined => {
     const m = /^(?:(2|8|16)#)?([0-9A-F_]+)$/i.exec(text);
@@ -465,7 +498,7 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
   };
 
   function parseBody(block: BlockModel, endKw: string) {
-    const stack: { kw: string; tok: Token }[] = [];
+    const stack: { kw: string; tok: Token; region?: Region }[] = [];
     // the values each open CASE's labels took: TIA Portal refuses a value twice
     const labels = new Map<Token, { lo: number; hi: number; at: Token }[]>();
     let parens = 0;
@@ -474,9 +507,9 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
       const before = tokens[i - 2];
       // a member name ends a value too: #Run := #Motor.Run
       const member = before?.kind === "ident" && tokens[i - 3]?.text === ".";
-      if (!iec && parens === 0 && (endsValue(before) || member) && !freeText.some(([a, b]) => before!.start >= a && before!.start < b)) {
-        // a statement without its ';': the next one starts on a new line, or a closing keyword follows
-        const starts = (t.kind === "local" || t.kind === "global" || (t.kind === "ident" && STATEMENT.has(t.upper))) && src.lastIndexOf("\n", t.start) > before!.start;
+      if (!iec && parens === 0 && (endsValue(before) || member) && !inFreeText(before!.start)) {
+        // a statement without its ';': a statement keyword follows, the next one starts on a new line, or a closing keyword follows
+        const starts = (t.kind === "ident" && STATEMENT.has(t.upper)) || ((t.kind === "local" || t.kind === "global") && src.lastIndexOf("\n", t.start) > before!.start);
         if (starts || isKw(t, "END_IF", "ELSIF", "ELSE", "END_CASE", "END_FOR", "END_WHILE", "UNTIL", "END_REGION")) diagnostics.push({ message: "Missing ';'", start: before!.start, end: before!.end, severity: "error" });
       }
       const open = stack[stack.length - 1];
@@ -536,8 +569,9 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
       if (t.upper === "REGION") {
         const eol = src.indexOf("\n", t.end);
         const name = src.slice(t.end, eol < 0 ? src.length : eol).trim();
-        stack.push({ kw: "REGION", tok: t });
-        block.regions.push({ name, start: t.start, end: t.end });
+        const region = { name, start: t.start, end: t.end };
+        stack.push({ kw: "REGION", tok: t, region });
+        block.regions.push(region);
         skipLine(t);
         continue;
       }
@@ -550,10 +584,9 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
         const top = stack.pop();
         if (!top) err(`${t.text} without matching opening statement`, t);
         else if (NESTING[top.kw] !== t.upper) {
-          err(`Expected ${NESTING[top.kw]} (for ${top.kw} at offset ${top.tok.start}) but found ${t.text}`, t);
+          err(`Expected ${NESTING[top.kw]} (for ${top.kw} on line ${lineOf(top.tok.start)}) but found ${t.text}`, t);
         } else if (top.kw === "REGION") {
-          const r = [...block.regions].reverse().find((x) => x.start === top.tok.start);
-          if (r) r.end = t.end;
+          top.region!.end = t.end;
         }
         if (t.upper === "END_REGION") skipLine(t); // END_REGION <name>
       }
@@ -800,6 +833,6 @@ export function parse(src: string, opts: ParseOptions = {}): ParsedDocument {
   }
   // STL bodies are not SCL: drop lexer complaints about them
   const stl = blocks.filter((b) => b.stl);
-  const kept = diagnostics.filter((d) => !stl.some((b) => d.start >= b.bodyStart! && d.start < b.end) && !freeText.some(([a, b]) => d.start >= a && d.start < b));
+  const kept = diagnostics.filter((d) => !stl.some((b) => d.start >= b.bodyStart! && d.start < b.end) && !inFreeText(d.start));
   return { blocks, diagnostics: kept, tokens: all };
 }

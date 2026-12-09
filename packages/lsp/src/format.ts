@@ -8,12 +8,15 @@
 // Rules observed on TIA Portal V19 and V20 exports. TIA Portal V21 keeps SCL code as it was typed: there
 // formatting is only a matter of style, a round trip changes nothing either way.
 import { CONVERSION, STANDARD_BY_NAME } from "./catalog.js";
-import { lex, type Token } from "./lexer.js";
+import { lex, LineIndex, type Token } from "./lexer.js";
+import { parse } from "./parser.js";
 
 const KEYWORDS = new Set(
   "IF THEN ELSIF ELSE END_IF CASE OF END_CASE FOR TO BY DO END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT EXIT CONTINUE RETURN GOTO AND OR XOR NOT MOD TRUE FALSE REGION END_REGION".split(" "),
 );
-const WORD_OPS = new Set(["AND", "OR", "XOR", "MOD"]);
+/** Keywords no statement holds: they end one or start one. */
+const STRUCTURE = "IF ELSIF ELSE END_IF CASE END_CASE FOR END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT REGION END_REGION".split(" ");
+const WORD_OPS =new Set(["AND", "OR", "XOR", "MOD"]);
 const BINARY = new Set([":=", "=>", "+", "-", "*", "/", "**", "=", "<>", "<", ">", "<=", ">=", "&"]);
 const END_OF_BODY = /^END_(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK)$/;
 // The lexer includes CR in a // token; it belongs to the line ending, not the comment.
@@ -38,32 +41,39 @@ export function formatScl(text: string): string | undefined {
 export function formatSclOrWhy(text: string): { text: string } | { reason: string } {
   const { tokens, errors } = lex(text);
   if (errors.length) return { reason: `a syntax error: ${errors[0]!.message}` };
+  const positions = new LineIndex(text);
+  // the layout follows the statements: code whose statements do not parse would come out run together
+  const wrong = parse(text).diagnostics.find((d) => d.severity === "error");
+  if (wrong) return { reason: `a syntax error on line ${positions.position(wrong.start).line + 1}: ${wrong.message}` };
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   let out = "";
   let last = 0;
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]!;
     if (t.kind !== "ident" || t.upper !== "BEGIN") continue;
-    const end = tokens.findIndex((x, j) => j > i && x.kind === "ident" && END_OF_BODY.test(x.upper));
-    if (end < 0) continue;
+    let end = i + 1;
+    for (; end < tokens.length; end++) {
+      const x = tokens[end]!;
+      if (x.kind === "ident" && END_OF_BODY.test(x.upper)) break;
+    }
+    if (end === tokens.length) break;
     const from = text.indexOf("\n", t.end) + 1; // the code starts on the line after BEGIN
     const to = text.lastIndexOf("\n", tokens[end]!.start - 1) + 1; // and ends before the END_… line
     if (from <= 0 || to < from || text.slice(t.end, from).trim()) continue; // code on BEGIN's own line: left alone
     const body = tokens.slice(i + 1, end).filter((x) => x.start >= from);
-    const lines = formatBody(text, body, to);
+    const lines = formatBody(text, body, to, positions);
     if (typeof lines === "string") return { reason: lines };
     out += text.slice(last, from) + lines.map((l) => l + eol).join("");
     last = to;
     i = end;
   }
   const result = out + text.slice(last);
-  return sameTokens(text, result) ? { text: result } : { reason: "the result would not keep every token (a rung bug: please report this file)" };
+  return sameTokens(tokens, result) ? { text: result } : { reason: "the result would not keep every token (a rung bug: please report this file)" };
 }
 
-function sameTokens(a: string, b: string): boolean {
-  const ta = lex(a).tokens.filter((t) => t.kind !== "eof");
-  const tb = lex(b).tokens.filter((t) => t.kind !== "eof");
-  if (ta.length !== tb.length) return false;
+function sameTokens(ta: Token[], b: string): boolean {
+  const { tokens: tb, errors } = lex(b);
+  if (errors.length || ta.length !== tb.length) return false;
   return ta.every((t, i) => {
     const u = tb[i]!;
     return t.kind === u.kind && (t.kind === "ident" ? t.upper === u.upper : t.kind === "comment" ? commentText(t.text) === commentText(u.text) : t.text === u.text);
@@ -71,25 +81,31 @@ function sameTokens(a: string, b: string): boolean {
 }
 
 /** The lines of one block's code, or why it is left as written. */
-function formatBody(src: string, tokens: Token[], to: number): string[] | string {
+function formatBody(src: string, tokens: Token[], to: number, positions: LineIndex): string[] | string {
+  // a bracket without its partner: statements and conditions would run on past their end
+  const open: Token[] = [];
+  const line = (t: Token) => positions.position(t.start).line + 1;
+  for (const t of tokens) {
+    if (t.kind === "op" && (t.text === "(" || t.text === "[")) open.push(t);
+    else if (t.kind === "op" && (t.text === ")" || t.text === "]") && !open.pop()) return `a '${t.text}' without its '${t.text === ")" ? "(" : "["}' on line ${line(t)}`;
+  }
+  if (open.length) return `a '${open[0]!.text}' without its '${open[0]!.text === "(" ? ")" : "]"}' on line ${line(open[0]!)}`;
   const lines: string[] = [];
   const stack: Ctx[] = [];
   let level = 1;
   let i = 0;
   // the source line of the last token written, to keep a comment after a statement on its line
   let lastLine = -1;
-  const lineOf = (offset: number) => {
-    let n = 0;
-    for (let k = 0; k < offset; k++) if (src.charCodeAt(k) === 10) n++;
-    return n;
-  };
+  const lineOf = (offset: number) => positions.position(offset).line;
   const push = (text: string, at: number, endTok: Token) => {
     lines.push(indent(at) + text);
     lastLine = lineOf(endTok.end);
   };
+  const withComments = (part: Token[], start: Token, end: Token, formatted: () => string) =>
+    part.some((t) => t.kind === "comment") ? src.slice(start.start, end.end) : formatted();
   const blankLinesBefore = (t: Token) => {
     if (!lines.length) return;
-    const prev = tokens[tokens.indexOf(t) - 1];
+    const prev = tokens[i - 1];
     if (!prev) return;
     const gap = src.slice(prev.end, t.start);
     const n = (gap.match(/\n/g) ?? []).length - 1;
@@ -131,11 +147,12 @@ function formatBody(src: string, tokens: Token[], to: number): string[] | string
       if (head === "ELSIF") level--;
       i++;
       const closer = head === "IF" || head === "ELSIF" ? "THEN" : head === "CASE" ? "OF" : "DO";
-      const cond = until((x) => isKw(x, closer));
+      // a ';' first: the THEN/DO/OF is missing, and the lines after it are no condition
+      const cond = until((x) => isKw(x, closer) || (x.kind === "op" && x.text === ";"));
       const kw = tokens[i];
       if (!isKw(kw, closer)) return `${head} without ${closer}`;
       i++;
-      push(`${head} ${join(cond, src)} ${closer}`, level, kw!);
+      push(withComments(cond, t, kw!, () => `${head} ${join(cond, src)} ${closer}`), level, kw!);
       if (head === "IF") stack.push({ kind: "if" });
       if (head === "WHILE" || head === "FOR") stack.push({ kind: "loop" });
       if (head === "CASE") stack.push({ kind: "case", labels: level + 1 });
@@ -177,7 +194,8 @@ function formatBody(src: string, tokens: Token[], to: number): string[] | string
       level--;
       const cond = until((x) => isKw(x, "END_REPEAT") || (x.kind === "op" && x.text === ";"));
       if (tokens[i]?.kind === "op" && tokens[i]!.text === ";") i++;
-      push(`UNTIL ${join(cond, src)}`, level, cond[cond.length - 1] ?? t);
+      const end = tokens[i - 1]!;
+      push(withComments(cond, t, end, () => `UNTIL ${join(cond, src)}${end.text === ";" ? ";" : ""}`), level, end);
       continue;
     }
     if (isKw(t, "REGION", "END_REGION")) {
@@ -203,28 +221,38 @@ function formatBody(src: string, tokens: Token[], to: number): string[] | string
       const label = until((x) => x.kind === "op" && (x.text === ":" || x.text === ":=" || x.text === ";"));
       if (tokens[i]?.kind === "op" && tokens[i]!.text === ":") {
         i++;
-        push(`${join(label, src)}:`, c.labels, tokens[i - 1]!);
+        const colon = tokens[i - 1]!;
+        push(withComments(label, t, colon, () => `${join(label, src)}:`), c.labels, colon);
         level = c.labels + 1;
         continue;
       }
       i = save;
     }
     // a statement, up to its ';'
-    const stmt = until((x) => x.kind === "op" && x.text === ";");
+    // (or up to the keyword that ends or starts a structure: a statement without its ';' ends there)
+    const stmt = until((x) => (x.kind === "op" && x.text === ";") || isKw(x, ...STRUCTURE));
     const semi = tokens[i];
     if (!(semi?.kind === "op" && semi.text === ";")) {
       // the last statement may go without ';' before END_…: kept as written
       if (!stmt.length) return "code the formatter does not know";
-      push(join(stmt, src), level, stmt[stmt.length - 1]!);
+      const end = stmt[stmt.length - 1]!;
+      push(withComments(stmt, t, end, () => join(stmt, src)), level, end);
       continue;
     }
     i++;
-    for (const l of callLines(stmt, src, level)) lines.push(l);
-    lastLine = lineOf(semi.end);
-    if (stmt.some((x) => x.kind === "comment")) return "a comment inside a statement (left where it is, so the file is not formatted)";
+    if (stmt.some((x) => x.kind === "comment")) push(src.slice(t.start, semi.end), level, semi);
+    else {
+      lines.push(...callLines(stmt, src, level));
+      lastLine = lineOf(semi.end);
+    }
   }
-  // a block whose code is only ";": TIA Portal writes it one level in (seen in V19 and V20)
-  if (lines.length === 1 && lines[0] === "\t;") lines[0] = "\t    ;";
+  // a block whose code is only ";": TIA Portal writes it one level in (seen in V19 and V20), but V20 also keeps
+  // "\t;" as typed (both forms in one export), so either form stays; anything else goes one level in
+  if (lines.length === 1 && lines[0] === "\t;") {
+    const semi = tokens.find((x) => x.kind === "op" && x.text === ";")!;
+    const typed = src.slice(src.lastIndexOf("\n", semi.start - 1) + 1, semi.end);
+    if (typed !== "\t;") lines[0] = "\t    ;";
+  }
   // blank lines before END_… stay, as TIA Portal keeps them
   const tail = tokens[tokens.length - 1];
   if (tail) for (let k = (src.slice(tail.end, to).match(/\n/g) ?? []).length - 1; k > 0; k--) lines.push("\t");
@@ -290,6 +318,8 @@ const isSign = (t: Token, before: Token | undefined) => isOp(t, "-", "+") && (!b
 
 function spaceBetween(p: Token, t: Token, pp: Token | undefined, src: string): boolean {
   if (t.kind === "comment" || p.kind === "comment") return true;
+  if (isOp(t, "=") && (isOp(p, "+", "-", "*", "/") || (p.kind === "ident" && ["REF", "S", "R"].includes(p.upper))))
+    return p.end !== t.start; // these assignments depend on adjacency, even though the lexer splits them
   if (isOp(p, "(", "[", ".", "..") || isOp(t, ")", "]", ".", "..", ",", ";", "[")) return false;
   if (isOp(p, ",")) return true;
   if (isOp(t, "(")) return !(p.kind === "local" || p.kind === "global" || (p.kind === "ident" && !KEYWORDS.has(p.upper)) || isOp(p, "]"));

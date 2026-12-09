@@ -11,7 +11,7 @@ import type { BlockModel, VarDecl } from "./parser.js";
 import { callSites } from "./calls.js";
 import { callsOf, scopeDecl } from "./features.js";
 import { testModel } from "./testModel.js";
-import { deviceOfUri, scopedTo, WorkspaceIndex } from "./workspace.js";
+import { deviceOfUri, scopedTo, tiaBodyLine, WorkspaceIndex } from "./workspace.js";
 
 export interface InterfaceChange {
   kind: "removed" | "added" | "retyped" | "renamed" | "reordered";
@@ -27,6 +27,7 @@ export interface ImpactSite {
   block: string;
   uri: string;
   line: number;
+  tiaLine?: number;
   /** what breaks or changes at this place; empty: it compiles again unchanged */
   problems: string[];
 }
@@ -154,7 +155,7 @@ export function interfaceImpact(index: WorkspaceIndex, uri: string, before: stri
     const retyped = new Map(changes.filter((c) => c.kind === "retyped" && c.section !== "Return").map((c) => [c.name.toUpperCase(), c]));
     const sites = new Map<string, ReturnType<typeof callSites>>();
     for (const call of callsOf(index, after, uri)) {
-      const text = index.docs.get(call.uri)?.text ?? "";
+      const doc = index.docs.get(call.uri);
       const scoped = scopedTo(index, call.uri);
       const all = sites.get(call.uri) ?? (sites.set(call.uri, callSites(scoped, call.uri, (b, n) => scopeDecl(scoped, call.uri, b, n))), sites.get(call.uri)!);
       const site = all.find((s) => s.ref.start === call.start);
@@ -174,7 +175,8 @@ export function interfaceImpact(index: WorkspaceIndex, uri: string, before: stri
           const name = (c.to ?? c.name).toUpperCase();
           if (!site.args.some((a) => a.name?.toUpperCase() === name)) problems.push(`does not pass ${c.to ?? c.name} (${c.section === "InOut" ? "in/out" : c.section.toLowerCase()}), new`);
         }
-      impact.calls.push({ block: call.block, uri: call.uri, line: lineOf(text, call.start), problems });
+      const tiaLine = doc && tiaBodyLine(doc, call.start);
+      impact.calls.push({ block: call.block, uri: call.uri, line: lineOf(doc?.text ?? "", call.start), problems, ...(tiaLine ? { tiaLine } : {}) });
     }
   }
   if (impact.reinit) impact.instances = instancesOf(index, after.name, uri);

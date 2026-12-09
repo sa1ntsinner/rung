@@ -23,7 +23,7 @@ export interface GlobalSymbol {
   end: number;
   block?: BlockModel;
   /** PLC tag, or a user constant (`value` set) from a tag table. */
-  tag?: { dataType: string; address?: string; table: string; value?: string };
+  tag?: { dataType: string; address?: string; table: string; value?: string; comment?: string };
   /** For GVAR: the variable declaration and its list. */
   gvar?: { decl: VarDecl; list: string };
   /** For a technology object: its type (TO_SpeedAxis, TO_PositioningAxis) and DB number, when known. */
@@ -51,6 +51,38 @@ export interface Doc {
   tagTable?: boolean;
   /** Named objects without a usable interface (technology objects). */
   objects?: NamedObject[];
+}
+
+const bodies = new WeakMap<BlockModel[], { list: BlockModel[]; ordered: boolean }>();
+/** The first block whose code holds offset: a binary search when the blocks follow each other, as they do in SCL. */
+function blockWithBodyAt(blocks: BlockModel[], offset: number): BlockModel | undefined {
+  let known = bodies.get(blocks);
+  if (!known) {
+    const list = blocks.filter((b) => b.bodyStart !== undefined);
+    bodies.set(blocks, (known = { list, ordered: list.every((b, i) => i === 0 || b.bodyStart! >= list[i - 1]!.end) }));
+  }
+  const { list, ordered } = known;
+  const holds = (b: BlockModel) => offset >= b.bodyStart! && offset < b.end;
+  if (!ordered) return list.find(holds);
+  let lo = 0;
+  let hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid]!.bodyStart! <= offset) lo = mid + 1;
+    else hi = mid;
+  }
+  const b = list[lo - 1];
+  return b && holds(b) ? b : undefined;
+}
+
+/** TIA counts SCL body lines from the line after BEGIN. */
+export function tiaBodyLine(doc: Doc, offset: number): number | undefined {
+  const block = doc.parsed && blockWithBodyAt(doc.parsed.blocks, offset);
+  const begin = block?.bodyStart;
+  if (begin === undefined || block?.stl || !/^(?:FB|FC|OB)$/.test(block?.kind ?? "") ||
+      doc.text.slice(begin - 5, begin).toUpperCase() !== "BEGIN") return undefined;
+  const line = doc.lines.position(offset).line - doc.lines.position(begin).line;
+  return line > 0 ? line : undefined;
 }
 
 /** Member view of a type: variables with their declarations (uri/offset) or catalog parameters. */
@@ -86,8 +118,40 @@ export function uriOf(path: string): string {
   return pathToFileURL(path).href;
 }
 
+const uriKeys = new Map<string, string>();
+/**
+ * One spelling of a file URI: VS Code sends `file:///c%3A/...`, the disk scan and other editors `file:///C:/...`.
+ * Without it an open file and the same file read from disk are two objects of one name.
+ */
+export function uriKey(uri: string): string {
+  if (!uri.startsWith("file:///")) return uri;
+  let key = uriKeys.get(uri);
+  if (key === undefined) {
+    try {
+      const url = new URL("file:///");
+      url.pathname = "/" + decodeURIComponent(uri.slice(8)).replace(/^([a-z]):/, (_, d: string) => `${d.toUpperCase()}:`).replace(/%/g, "%25");
+      key = url.href;
+    } catch {
+      key = uri;
+    }
+    if (uriKeys.size > 100_000) uriKeys.clear();
+    uriKeys.set(uri, key);
+  }
+  return key;
+}
+
+/** Documents by file; any spelling of a file's URI finds it (uriKey). */
+class DocMap extends Map<string, Doc> {
+  override get(uri: string) { return super.get(uriKey(uri)); }
+  override has(uri: string) { return super.has(uriKey(uri)); }
+  override set(uri: string, doc: Doc) { return super.set(uriKey(uri), doc); }
+  override delete(uri: string) { return super.delete(uriKey(uri)); }
+}
+
 export class WorkspaceIndex {
-  readonly docs = new Map<string, Doc>();
+  readonly docs: Map<string, Doc> = new DocMap();
+  private readonly blockUris = new WeakMap<BlockModel, string>();
+  private readonly scopedGlobals = new Map<string, GlobalSymbol[]>();
   private globals = new Map<string, GlobalSymbol[]>();
   private dirty = true;
   /** Set by load(): rung workspace, TIA VCI export, or IEC/TwinCAT/loose sources. */
@@ -103,6 +167,7 @@ export class WorkspaceIndex {
   async load(root: string): Promise<void> {
     if (!(await isRungLayout(root))) return this.loadTree(root);
     this.layout = "rung";
+    const files: string[] = [];
     const walk = async (dir: string): Promise<void> => {
       let entries;
       try {
@@ -115,20 +180,23 @@ export class WorkspaceIndex {
         const p = join(dir, e.name);
         if (e.isDirectory()) await walk(p);
         // isFile: a link (to a file outside the workspace, perhaps) is never read; a link to a folder is not followed either
-        else if (e.isFile() && (SOURCE.test(e.name) || OTHER.test(e.name) || IEC_SOURCE.test(e.name) || e.name.endsWith(".tags.xml"))) this.set(uriOf(p), await readFile(p, "utf8"), 0);
+        else if (e.isFile() && (SOURCE.test(e.name) || OTHER.test(e.name) || IEC_SOURCE.test(e.name) || e.name.endsWith(".tags.xml"))) files.push(p);
       }
     };
     await walk(join(root, "plc"));
+    const texts = await readAll(files);
+    files.forEach((p, i) => this.set(uriOf(p), texts[i]!, 0));
     // TIA Portal exports no text of a technology object: the code names them, `rung views` lists them
     const views = join(root, "views", "techobjects");
-    const files = await readdir(views).catch(() => [] as string[]);
-    for (const f of files) if (f.endsWith(".yaml")) this.set(uriOf(join(views, f)), await readFile(join(views, f), "utf8"), 0);
+    const techViews = await readdir(views).catch(() => [] as string[]);
+    for (const f of techViews) if (f.endsWith(".yaml")) this.set(uriOf(join(views, f)), await readFile(join(views, f), "utf8"), 0);
     // HMI tags bound to PLC tags and DB members, and the screens showing them (rung views)
     this.hmi = await HmiIndex.load(root);
   }
 
   private async loadTree(root: string): Promise<void> {
     this.layout = "iec";
+    const files: { path: string; xml: boolean; inTechnology: boolean }[] = [];
     const walk = async (dir: string, inTechnology: boolean): Promise<void> => {
       let entries;
       try {
@@ -141,20 +209,25 @@ export class WorkspaceIndex {
         if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
         const p = join(dir, e.name);
         if (e.isDirectory()) await walk(p, inTechnology || e.name.toLowerCase() === "technology objects");
-        else if (e.isFile() && (TWINCAT_FILE.test(e.name) || IEC_SOURCE.test(e.name) || SOURCE.test(e.name) || XML.test(e.name))) {
-          const text = await readFile(p, "utf8");
-          if (text.includes("\u0000")) continue; // binary files (a TIA project's SQLite *.db) are not sources
-          // XML: SimaticML exports only (other XML, e.g. TwinCAT project files, is not PLC code); technology
-          // objects are indexed by name even when their XML is not SimaticML
-          if (XML.test(e.name) && !isSimaticMl(text) && !inTechnology) continue;
-          this.set(uriOf(p), text, 0);
-        }
+        else if (e.isFile() && (TWINCAT_FILE.test(e.name) || IEC_SOURCE.test(e.name) || SOURCE.test(e.name) || XML.test(e.name))) files.push({ path: p, xml: XML.test(e.name), inTechnology });
       }
     };
     await walk(root, false);
+    // binary files (a TIA project's SQLite *.db) are not sources, and not kept while the rest is read
+    const texts = await readAll(files.map((f) => f.path), (t) => !t.includes("\u0000"));
+    files.forEach((f, i) => {
+      const text = texts[i];
+      if (text === undefined) return;
+      // XML: SimaticML exports only (other XML, e.g. TwinCAT project files, is not PLC code); technology
+      // objects are indexed by name even when their XML is not SimaticML
+      if (f.xml && !isSimaticMl(text) && !f.inTechnology) return;
+      this.set(uriOf(f.path), text, 0);
+    });
   }
 
   set(uri: string, text: string, version: number): Doc {
+    // a file saved with a BOM: editors do not show it, so positions count from the character after it
+    if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
     const doc: Doc = { uri, text, lines: new LineIndex(text), version };
     if (SOURCE.test(uri)) doc.parsed = parse(text, /\.awl$/i.test(uri) ? { dialect: "stl" } : {});
     else if (/\.protected\.yaml$/i.test(uri)) {
@@ -192,6 +265,7 @@ export class WorkspaceIndex {
       }
     }
     this.docs.set(uri, doc);
+    for (const block of doc.parsed?.blocks ?? []) this.blockUris.set(block, uri);
     this.dirty = true;
     return doc;
   }
@@ -207,9 +281,16 @@ export class WorkspaceIndex {
     // a METHOD or PROPERTY is known as FB.Name: a bare name means the object of that name, not a member
     const add = (s: GlobalSymbol, key = s.name) => {
       const k = key.toUpperCase();
-      g.set(k, [...(g.get(k) ?? []), s]);
+      const list = g.get(k);
+      if (list) list.push(s);
+      else g.set(k, [s]);
     };
-    for (const d of this.docs.values()) {
+    // by file, not by when a file was read: the editor (files opened, created, changed in any order) and rung lint
+    // (a fresh scan) then find the same object for a name twice defined, and list candidates in the same order.
+    // Tag tables first: a tag and a block of one name, "Lamp" := ... means the tag
+    // (uriKey: VS Code's file:///c%3A/... of an open file sorts like the scan's file:///C:/...)
+    const order = (d: Doc) => `${d.tagTable || TAG_TEXT.test(d.uri) ? 0 : 1}${uriKey(d.uri)}`;
+    for (const d of [...this.docs.values()].map((d) => [order(d), d] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, d]) => d)) {
       if (d.parsed && TAG_TEXT.test(d.uri)) for (const t of tagsOfText(d)) add(t);
       else if (d.parsed)
         for (const b of d.parsed.blocks) {
@@ -232,6 +313,7 @@ export class WorkspaceIndex {
     for (const list of g.values())
       for (const s of list) for (const e of s.block?.enumValues ?? []) en.set(e.name.toUpperCase(), [...(en.get(e.name.toUpperCase()) ?? []), s]);
     this.enumerators = en;
+    this.scopedGlobals.clear();
     this.dirty = false;
   }
 
@@ -260,9 +342,24 @@ export class WorkspaceIndex {
     return all.find((s) => deviceOfUri(s.uri) === device) ?? all.find((s) => !deviceOfUri(s.uri));
   }
 
-  allGlobals(): GlobalSymbol[] {
+  allGlobals(from?: string): GlobalSymbol[] {
     this.rebuild();
-    return [...this.globals.values()].flat();
+    const device = from && deviceOfUri(from);
+    if (!device) return [...this.globals.values()].flat();
+    const cached = this.scopedGlobals.get(device);
+    if (cached) return cached.slice();
+    const visible: GlobalSymbol[] = [];
+    let hasDevice = false;
+    for (const symbols of this.globals.values()) for (const symbol of symbols) {
+      const owner = deviceOfUri(symbol.uri);
+      if (owner === device) {
+        hasDevice = true;
+        visible.push(symbol);
+      } else if (!owner && this.global(symbol.name, from) === symbol) visible.push(symbol);
+    }
+    if (!hasDevice) return visible;
+    this.scopedGlobals.set(device, visible);
+    return visible.slice();
   }
 
   /** Every object of this name, in every PLC (global() gives the one a file sees). */
@@ -274,6 +371,12 @@ export class WorkspaceIndex {
   /** The block containing `offset` in `uri`. */
   blockAt(uri: string, offset: number): BlockModel | undefined {
     return this.docs.get(uri)?.parsed?.blocks.find((b) => offset >= b.start && offset <= b.end);
+  }
+
+  /** Source file of a model that still belongs to this index. */
+  blockUri(block: BlockModel): string | undefined {
+    const uri = this.blockUris.get(block);
+    return uri && this.docs.get(uri)?.parsed?.blocks.includes(block) ? uri : undefined;
   }
 
   /** Members of a named type: UDT, FB (instance view), DB of a UDT/FB, or a standard FB from the catalog. */
@@ -333,6 +436,13 @@ export class WorkspaceIndex {
     }
     return out;
   }
+}
+
+/** The files' texts, read a few dozen at a time: one after another, a large workspace waits on the disk for most of its load. */
+async function readAll(paths: string[], keep: (text: string) => boolean = () => true): Promise<(string | undefined)[]> {
+  const out: (string | undefined)[] = [];
+  for (let i = 0; i < paths.length; i += 64) out.push(...(await Promise.all(paths.slice(i, i + 64).map((p) => readFile(p, "utf8").then((t) => (keep(t) ? t : undefined))))));
+  return out;
 }
 
 /**
@@ -399,16 +509,22 @@ async function isRungLayout(root: string): Promise<boolean> {
 
 /** The PLC of a rung workspace file (…/plc/<PLC>/…, views/techobjects/<PLC>.yaml), undefined elsewhere. */
 export function deviceOfUri(uri: string): string | undefined {
+  // every name a check looks up asks this: once per URI
+  if (devices.has(uri)) return devices.get(uri);
+  if (devices.size > 100_000) devices.clear();
   // the PLC's folder name as on disk (rung's workspace spelling of the PLC name), not its URI encoding
   // (plc/Line A/ is "Line A", not "Line%20A"): the same name workspace paths, test folders and reviews use
   const raw = /\/plc\/([^/]+)\//.exec(uri)?.[1] ?? /\/views\/techobjects\/([^/]+)\.yaml$/i.exec(uri)?.[1];
-  if (raw === undefined) return undefined;
+  let device = raw;
   try {
-    return decodeURIComponent(raw);
+    if (raw !== undefined) device = decodeURIComponent(raw);
   } catch {
-    return raw;
+    /* not URI-encoded */
   }
+  devices.set(uri, device);
+  return device;
 }
+const devices = new Map<string, string | undefined>();
 
 /**
  * The technology objects of a `rung views` YAML (views/techobjects/<PLC>.yaml): every `- type:
@@ -487,7 +603,7 @@ export function scopedTo(index: WorkspaceIndex, from: string): WorkspaceIndex {
       if (prop === UNSCOPED) return target;
       if (prop === "global") return (name: string, other?: string) => target.global(name, other ?? from);
       // the PLC's own objects, and those outside every PLC folder that no object of the PLC hides
-      if (prop === "allGlobals") return () => target.allGlobals().filter((s) => deviceOfUri(s.uri) === device || (!deviceOfUri(s.uri) && target.global(s.name, from) === s));
+      if (prop === "allGlobals") return () => target.allGlobals(from);
       const v = Reflect.get(target, prop, target);
       return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(receiver) : v;
     },
@@ -511,7 +627,7 @@ export function tagTableName(uri: string): string {
 
 /** The tag table as text a new PLC tag of the file's PLC goes in: the default tag table, else the first. */
 export function tagTableFor(index: WorkspaceIndex, uri: string): { uri: string; name: string } | undefined {
-  const device = /^(.*\/plc\/[^/]+\/)/.exec(uri)?.[1];
+  const device = /^(.*\/plc\/[^/]+\/)/.exec(uriKey(uri))?.[1]; // the keys of docs are uriKey spellings
   if (!device) return undefined;
   const tables = [...index.docs.keys()].filter((u) => u.startsWith(device + "tags/") && TAG_TEXT.test(u)).sort();
   const pick = tables.find((u) => tagTableName(u).toLowerCase() === "default tag table") ?? tables[0];
@@ -528,7 +644,7 @@ export function tagsOfText(d: Doc): GlobalSymbol[] {
       uri: d.uri,
       start: v.start,
       end: v.end,
-      tag: { dataType: v.type, table, ...(v.at ? { address: v.at } : {}), ...(v.section === "Constant" && v.init !== undefined ? { value: v.init } : {}) },
+      tag: { dataType: v.type, table, ...(v.at ? { address: v.at } : {}), ...(v.section === "Constant" && v.init !== undefined ? { value: v.init } : {}), ...(v.comment ? { comment: v.comment } : {}) },
     })),
   );
 }

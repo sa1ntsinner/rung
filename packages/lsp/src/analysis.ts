@@ -4,7 +4,7 @@
 // refuses only when compiling: a function that never sets its return value. Conservative: a name handed to a
 // call, a member or element written, counts as written, so what is flagged is wrong.
 // `// rung-ignore` (or `// rung-ignore TEMP_READ_BEFORE_WRITE`) on the line or the line above silences one.
-import type { Token } from "./lexer.js";
+import { LineIndex, firstFrom, type Token } from "./lexer.js";
 import type { BlockModel, Ref } from "./parser.js";
 
 export interface Finding {
@@ -19,8 +19,8 @@ export interface Finding {
 
 /** A name used as a call's argument (`f(x := #t)`, `f(#t)`, `=> #t`): the call may write it. */
 function isArgument(tokens: Token[], at: number): boolean {
-  const i = tokens.findIndex((t) => t.start === at);
-  if (i <= 0) return false;
+  const i = firstFrom(tokens, at);
+  if (i <= 0 || tokens[i]!.start !== at) return false;
   const p = tokens[i - 1]!;
   if (p.kind === "op" && (p.text === "(" || p.text === "," || p.text === "=>")) return true;
   if (p.kind === "op" && p.text === ":=") {
@@ -41,7 +41,14 @@ export function analyse(block: BlockModel, tokens: Token[], text: string): Findi
   // used anywhere in the block: its code, a declaration (Array[0..#MAX], String[LEN]), an AT overlay
   const name = (tk: Token) => tk.text.replace(/^#/, "").replace(/^"|"$/g, "").toUpperCase();
   const blockTokens = tokens.filter((tk) => tk.start >= block.start && tk.end <= block.end && (tk.kind === "local" || tk.kind === "ident"));
-  const usedAt = (v: { name: string; start: number }) => blockTokens.some((tk) => name(tk) === upper(v.name) && !(tk.start >= v.start && tk.start < v.start + v.name.length + 1));
+  const byName = new Map<string, number[]>();
+  for (const tk of blockTokens) {
+    const n = name(tk);
+    const list = byName.get(n);
+    if (list) list.push(tk.start);
+    else byName.set(n, [tk.start]);
+  }
+  const usedAt = (v: { name: string; start: number }) => (byName.get(upper(v.name)) ?? []).some((s) => !(s >= v.start && s < v.start + v.name.length + 1));
   // the code's loops: a read in a loop may see what the loop's last turn wrote
   const loops: { start: number; end: number }[] = [];
   const open: number[] = [];
@@ -56,6 +63,14 @@ export function analyse(block: BlockModel, tokens: Token[], text: string): Findi
   const temps = new Map(block.vars.filter((v) => v.section === "Temp").map((v) => [upper(v.name), v]));
   const set = new Set<string>();
   const flagged = new Set<string>();
+  // does the loop write the name somewhere (so a read may see the last turn's value)? Asked once per name and loop
+  const loopWrites = new Map<string, boolean>();
+  const writtenIn = (n: string, l: { start: number; end: number }) => {
+    const k = `${l.start} ${n}`;
+    let w = loopWrites.get(k);
+    if (w === undefined) loopWrites.set(k, (w = refs.some((x) => upper(x.name) === n && x.start > l.start && x.start < l.end && written(x))));
+    return w;
+  };
   for (const r of refs) {
     if (r.kind !== "local") continue;
     const n = upper(r.name);
@@ -65,8 +80,9 @@ export function analyse(block: BlockModel, tokens: Token[], text: string): Findi
       else if (r.members.length || text[r.end] === "[") set.add(n); // a member or element: the rest may be set elsewhere
       continue;
     }
-    const carried = loops.some((l) => r.start > l.start && r.start < l.end && refs.some((w) => upper(w.name) === n && w.start > l.start && w.start < l.end && written(w)));
-    if (!set.has(n) && !flagged.has(n) && !carried) {
+    if (set.has(n) || flagged.has(n)) continue;
+    const carried = loops.some((l) => r.start > l.start && r.start < l.end && writtenIn(n, l));
+    if (!carried) {
       flagged.add(n);
       out.push({ start: r.start, end: r.end, severity: "warning", code: "TEMP_READ_BEFORE_WRITE", message: `#${r.name} is read before ${block.name} writes it: a temporary keeps no value from the last call, so this reads a value nobody set` });
     }
@@ -94,13 +110,18 @@ export function analyse(block: BlockModel, tokens: Token[], text: string): Findi
   // silenced by a comment on the line or the line above
   const ignores = tokens.filter((t) => t.kind === "comment" && /rung-ignore/i.test(t.text));
   if (!ignores.length) return out;
-  const lineOf = (offset: number) => text.slice(0, offset).split("\n").length;
+  // lines counted from the block's start: the findings and the comments are all in the block
+  const lines = new LineIndex(text.slice(block.start, block.end));
+  const lineOf = (offset: number) => lines.position(offset - block.start).line;
+  // by line: each finding looks at its own line and the one above, not at every ignore of the block
+  const byLine = new Map<number, (string[] | undefined)[]>();
+  for (const c of ignores) {
+    const codes = /rung-ignore\s+([A-Z_ ,]+)/i.exec(c.text)?.[1]?.split(/[ ,]+/).filter(Boolean);
+    const l = lineOf(c.start);
+    byLine.set(l, [...(byLine.get(l) ?? []), codes]);
+  }
   return out.filter((f) => {
     const line = lineOf(f.start);
-    return !ignores.some((c) => {
-      const l = lineOf(c.start);
-      const codes = /rung-ignore\s+([A-Z_ ,]+)/i.exec(c.text)?.[1]?.split(/[ ,]+/).filter(Boolean);
-      return (l === line || l === line - 1) && (!codes?.length || codes.includes(f.code));
-    });
+    return ![...(byLine.get(line) ?? []), ...(byLine.get(line - 1) ?? [])].some((codes) => !codes?.length || codes.includes(f.code));
   });
 }

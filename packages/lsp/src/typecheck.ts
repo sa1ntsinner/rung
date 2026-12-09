@@ -5,7 +5,7 @@
 // says what TIA Portal will say, before a sync. A block's parameters follow the same table (576 of 576 pairs
 // passed as inputs, compiled the same day). Only a variable on each side is judged (`a := b;`, `Param := #b`,
 // `Param => #b`); an expression's type is not inferred here, and IN_OUT parameters are left out.
-import type { Token } from "./lexer.js";
+import { firstFrom, type Token } from "./lexer.js";
 import type { BlockModel, Ref } from "./parser.js";
 import { scopeDecl, type FeatureDiagnostic } from "./features.js";
 import { callSites } from "./calls.js";
@@ -87,7 +87,7 @@ export function typeMismatches(index: WorkspaceIndex, uri: string, block: BlockM
   for (const lhs of block.refs) {
     if (lhs.access !== "write" || lhs.start < block.bodyStart) continue;
     if (text[end(lhs)] === "[") continue; // an element: its type is the array's element type (not judged)
-    let i = tokens.findIndex((t) => t.start >= end(lhs));
+    let i = firstFrom(tokens, end(lhs));
     if (i < 0 || tokens[i]!.text !== ":=") continue;
     // the statement starts with the target
     const before = tokens[(tokenAt.get(lhs.start) ?? 0) - 1];
@@ -95,7 +95,7 @@ export function typeMismatches(index: WorkspaceIndex, uri: string, block: BlockM
     const rhsTok = tokens[i + 1];
     const rhs = rhsTok && at.get(rhsTok.start);
     if (!rhs || rhs.access === "call") continue;
-    i = tokens.findIndex((t) => t.start >= end(rhs));
+    i = firstFrom(tokens, end(rhs));
     if (i < 0 || tokens[i]!.text !== ";") continue; // more than one name on the right: an expression
     const a = declOf(index, uri, block, lhs);
     const b = declOf(index, uri, block, rhs);
@@ -140,7 +140,7 @@ export function timeComparisons(index: WorkspaceIndex, uri: string, block: Block
       const r = refAt.get(t.start);
       if (r) {
         const last = r.members.length ? r.members[r.members.length - 1]!.end : r.end;
-        const d = r.access === "call" ? undefined : declOf(index, uri, block, r, tokens.find((x) => x.start >= last)?.text === "[");
+        const d = r.access === "call" ? undefined : declOf(index, uri, block, r, tokens[firstFrom(tokens, last)]?.text === "[");
         types.add(elementary(d?.type) ?? "?");
         continue;
       }
@@ -164,16 +164,20 @@ export function argumentMismatches(index: WorkspaceIndex, uri: string): FeatureD
   if (!doc?.parsed) return [];
   const out: FeatureDiagnostic[] = [];
   const end = (r: Ref) => (r.members.length ? r.members[r.members.length - 1]!.end : r.end);
+  const inOrder = new Map<BlockModel, Ref[]>();
   for (const site of callSites(index, uri, (b, n) => scopeDecl(index, uri, b, n))) {
     if (site.callee.kind === "std") continue;
     const block = index.blockAt(uri, site.ref.start);
     if (!block) continue;
+    let refs = inOrder.get(block);
+    if (!refs) inOrder.set(block, (refs = [...block.refs].sort((x, y) => x.start - y.start)));
     for (const a of site.args) {
       if (!a.name || a.nameEnd === undefined) continue;
       const param = site.callee.params.find((p) => p.name.toUpperCase() === a.name!.toUpperCase());
       if (!param || param.section === "InOut") continue;
       // the value is one name, nothing else: `Param := #x` / `Param => #x`
-      const value = block.refs.find((r) => r.start > a.nameEnd! && r.start < a.end);
+      const k = firstFrom(refs, a.nameEnd + 1);
+      const value = k >= 0 && refs[k]!.start < a.end ? refs[k] : undefined;
       if (!value || value.access === "call" || doc.text.slice(end(value), a.end).trim() || doc.text.slice(a.nameEnd, value.start).replace(/:=|=>/, "").trim()) continue;
       const v = declOf(index, uri, block, value);
       if (!v) continue;

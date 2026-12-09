@@ -1,6 +1,6 @@
 {
   "name": "@rung/lsp",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "license": "BUSL-1.1",
   "type": "module",
   "main": "./dist/index.js",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
     }
   },
   "files": [

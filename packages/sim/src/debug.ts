@@ -38,7 +38,7 @@ export interface WhyNode {
   text: string;
   value?: string;
   /** where it is written; `time` in the debugger (the cycle), none for values read now from a PLC */
-  at?: { uri: string; line: number; time?: number };
+  at?: { uri: string; line: number; tiaLine?: number; time?: number };
   children: WhyNode[];
 }
 

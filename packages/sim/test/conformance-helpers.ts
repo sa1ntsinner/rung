@@ -109,7 +109,7 @@ export function normalizeValue(value: unknown, type: string): RecordedValue {
 export function refusal(error: string, source: ConformanceSource): boolean {
   const line = /Syntax error in .* \(line (\d+)\): Unexpected '\.'/.exec(error)?.[1];
   if (line && /\b\w+\.\d+\b/.test(source.text.split("\n")[Number(line) - 1] ?? "")) return true;
-  const parameter = /^(RESET|LOAD|SET1|SET|RESET1) is not an input of the block \(in .*?, line (\d+)\)/.exec(error);
+  const parameter = /^(RESET|LOAD|SET1|SET|RESET1) is not an input of the block \(in .*?, line (\d+)(?:, TIA line \d+)?\)/.exec(error);
   if (parameter) {
     const call = /^\s*(\w+)\s*\(/.exec(source.text.split("\n")[Number(parameter[2]) - 1] ?? "")?.[1];
     const type = call && new RegExp("^\\s*" + call + "\\s*:\\s*(CTU|CTD|CTUD|SR|RS)\\s*;", "m").exec(source.text)?.[1];

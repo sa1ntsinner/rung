@@ -19,7 +19,7 @@ export interface CycleCapture {
   /** with before.paths: the members a native sample holds after the cycle, by path (S.A, ARR[1]) */
   observedPaths?: Record<string, Value>;
 }
-type Location = { uri: string; line: number; column: number };
+type Location = { uri: string; line: number; column: number; tiaLine?: number };
 export type ReconstructedEntry = Location & ({ kind: "statement"; statement: Stmt["k"] }
   | { kind: "expression"; expression: Expr; value: Value; statementIndex: number }
   | { kind: "write"; path: string; value: Value; statementIndex: number; parents: number[] });
@@ -353,12 +353,12 @@ export function reconstructionWhy(result: ReturnType<typeof reconstructCycle>, t
         const text = e.k === "ref" ? refText(e.ref) : e.k === "call" ? refText(e.callee) + "(…)" : e.k === "bin" || e.k === "un" ? e.op : "literal";
         return { kind: "value", text: text.slice(0, 120), value: shown((entry as Extract<ReconstructedEntry, { kind: "expression" }>).value), children: [] };
       });
-    const node: WhyNode = { kind: "write", text: `${write.path} := ${shown(write.value)}`, at: { uri: write.uri, line: write.line, time: result.time },
+    const node: WhyNode = { kind: "write", text: `${write.path} := ${shown(write.value)}`, at: { uri: write.uri, line: write.line, tiaLine: write.tiaLine, time: result.time },
       children: operands(write.statementIndex) };
     for (const index of write.parents.slice(-8)) {
       const parent = result.trace[index];
       if (parent?.kind === "statement" && ["if", "case", "while", "repeat", "for"].includes(parent.statement))
-        node.children.push({ kind: "condition", text: `${parent.statement.toUpperCase()} replay at line ${parent.line}`, at: { uri: parent.uri, line: parent.line }, children: operands(index) });
+        node.children.push({ kind: "condition", text: `${parent.statement.toUpperCase()} replay at line ${parent.line}${parent.tiaLine ? ` (TIA line ${parent.tiaLine})` : ""}`, at: { uri: parent.uri, line: parent.line, tiaLine: parent.tiaLine }, children: operands(index) });
     }
     root.children.push(node);
   } else root.children.push({ kind: "note", text: "Not written during this replay: supplied pre-cycle state, or no supported write attribution.", children: [] });

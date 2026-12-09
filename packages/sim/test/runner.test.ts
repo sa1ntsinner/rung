@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { WorkspaceIndex } from "@rung/lsp";
+import { scopedTo, WorkspaceIndex } from "@rung/lsp";
 import { runTestFile, runTests, toJUnit } from "../src/index.js";
 
 const fx = (f: string) => readFileSync(fileURLToPath(new URL(`../../../tools/fixtures/scl/${f}`, import.meta.url)), "utf8");
@@ -41,6 +41,36 @@ cases:
 `;
 
 describe("rung test runner", () => {
+  it("runs cases on an indexed block without walking every document again", async () => {
+    const idx = index();
+    expect(idx.global("Fx_Motor")?.block).toBeDefined();
+    const iterate = vi.spyOn(idx.docs, "values");
+    try {
+      const report = await runTestFile(idx, "motor.test.yaml", MOTOR);
+      expect(report.cases[0]?.passed).toBe(true);
+      expect(iterate).not.toHaveBeenCalled();
+    } finally {
+      iterate.mockRestore();
+    }
+  });
+
+  it("reuses a PLC's symbol list between tests and invalidates it when a source changes", () => {
+    const idx = index();
+    const shared = "file:///w/shared/Fx_Valve.scl";
+    idx.set(shared, fx("Fx_Valve.scl"), 0);
+    const seen = scopedTo(idx, "file:///w/plc/P/blocks/Fx_Motor.scl");
+    const lookup = vi.spyOn(idx, "global");
+    try {
+      expect(seen.allGlobals().some((s) => s.uri === shared)).toBe(false);
+      expect(seen.allGlobals().some((s) => s.uri === shared)).toBe(false);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      idx.remove("file:///w/plc/P/blocks/Fx_Valve.scl");
+      expect(seen.allGlobals().some((s) => s.uri === shared)).toBe(true);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
   it("accepts TIA-quoted nested members and quotes suggestions", async () => {
     const idx = new WorkspaceIndex();
     idx.set("file:///w/plc/P/blocks/Motor.scl", 'FUNCTION_BLOCK "Motor"\nVAR\n Pid : Struct\n "idb_PI-Control" : Struct\n Controller_Response_Integral : Real;\n END_STRUCT;\n END_STRUCT;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n', 0);

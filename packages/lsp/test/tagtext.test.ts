@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect } from "vitest";
 import { WorkspaceIndex, assignmentList, diagnostics, hover } from "../src/index.js";
+import { tagTableFor } from "../src/workspace.js";
 
 const TABLE = "file:///w/plc/P/tags/Fx%20Inputs.tags.st";
 const text = [
@@ -29,11 +30,17 @@ describe("tag tables as text (.tags.st)", () => {
   it("are PLC tags for the code: hover, the assignment list, no unknown names", () => {
     const { idx, src } = setup();
     const uri = "file:///w/plc/P/blocks/Fx_A.scl";
-    expect(hover(idx, uri, src.indexOf('"Start"') + 2)?.markdown).toBe("PLC tag **Start** : `Bool` at `%I0.0` (table Fx Inputs)");
+    expect(hover(idx, uri, src.indexOf('"Start"') + 2)?.markdown).toBe("PLC tag **Start** : `Bool` at `%I0.0` (table Fx Inputs) — start button");
     expect(hover(idx, uri, src.indexOf('"MaxSpeed"') + 2)?.markdown).toBe("PLC constant **MaxSpeed** : `Int` = `1500` (table Fx Inputs)");
     expect(diagnostics(idx, uri).filter((d) => d.code === "UNKNOWN_GLOBAL")).toEqual([]);
     expect(assignmentList(idx).items.map((a) => `${a.address} ${a.tags.map((t) => t.name).join(",")}`)).toEqual(["%I0.0 Start", "%IB1005 Level", "%MD10 Speed set"]);
     expect(diagnostics(idx, TABLE)).toEqual([]);
+  });
+
+  it("a new tag goes in the PLC's table however VS Code spells the file's URI (Windows drive letter)", () => {
+    const idx = new WorkspaceIndex();
+    idx.set("file:///C:/w/plc/P/tags/Fx%20Inputs.tags.st", text, 0);
+    expect(tagTableFor(idx, "file:///c%3A/w/plc/P/blocks/Fx_A.scl")).toEqual({ uri: "file:///C:/w/plc/P/tags/Fx%20Inputs.tags.st", name: "Fx Inputs" });
   });
 
   it("flags a tag without an address, as TIA Portal would refuse it", () => {

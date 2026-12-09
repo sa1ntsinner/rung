@@ -142,11 +142,23 @@ export interface BodyOptions {
 }
 
 export function parseBody(src: string, from = 0, to = src.length, opts: BodyOptions = {}): Stmt[] {
-  const tokens = lex(src.slice(0, to), { nestedComments: !!opts.iec }).tokens.filter((t) => t.kind !== "comment" && t.kind !== "pragma" && t.start >= from);
+  const { tokens: all, errors } = lex(src.slice(0, to), { nestedComments: !!opts.iec });
+  const tokens = all.filter((t) => t.kind !== "comment" && t.kind !== "pragma" && t.start >= from);
+  const regionNames: { start: number; end: number }[] = [];
   let i = 0;
   const peek = (k = 0) => tokens[Math.min(i + k, tokens.length - 1)]!;
   const next = () => tokens[Math.min(i++, tokens.length - 1)]!;
   const kw = (t: Token, ...w: string[]) => t.kind === "ident" && w.includes(t.upper);
+  let depth = 0;
+  function nested<T>(read: () => T): T {
+    if (depth >= 256) throw new SclSyntaxError("SCL nesting exceeds 256 levels", peek().start);
+    depth++;
+    try {
+      return read();
+    } finally {
+      depth--;
+    }
+  }
   const expectOp = (op: string) => {
     const t = next();
     if (t.text !== op) throw new SclSyntaxError(`Expected '${op}' but found '${t.text || "end of file"}'`, t.start);
@@ -220,7 +232,6 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
       expectOp(")");
       return e;
     }
-    if (kw(t, "NOT")) return { k: "un", op: "NOT", e: unary() };
     if (t.kind === "local" || t.kind === "global" || t.kind === "ident") {
       const r = lref(t);
       if (peek().text === "(") return { k: "call", callee: r, args: args() };
@@ -232,11 +243,11 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
   function unary(): Expr {
     if (peek().text === "-" || peek().text === "+") {
       const op = next().text as "-" | "+";
-      return { k: "un", op, e: unary() };
+      return { k: "un", op, e: nested(unary) };
     }
     if (kw(peek(), "NOT")) {
       next();
-      return { k: "un", op: "NOT", e: unary() };
+      return { k: "un", op: "NOT", e: nested(unary) };
     }
     return primary();
   }
@@ -247,6 +258,10 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
   }
 
   function expr(minPrec = 1): Expr {
+    return nested(() => binaryExpr(minPrec));
+  }
+
+  function binaryExpr(minPrec: number): Expr {
     let left = unary();
     for (;;) {
       const op = binaryOp(peek());
@@ -275,9 +290,16 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
     if (peek().text === ";") next();
   }
 
+  function skipRegionName(keyword: Token) {
+    const eol = src.indexOf("\n", keyword.end);
+    const stop = eol < 0 ? to : Math.min(eol, to);
+    while (peek().kind !== "eof" && peek().start < stop && (keyword.upper !== "END_REGION" || peek().text !== ";")) next();
+    regionNames.push({ start: keyword.end, end: Math.min(stop, peek().start) });
+  }
+
   /** One statement; a REGION is its statements, in the list around it (so that a GOTO finds a label inside it). */
   function stmts(): Stmt[] {
-    const s = stmt();
+    const s = nested(stmt);
     return Array.isArray(s) ? s : [s];
   }
 
@@ -403,15 +425,12 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
     }
     if (kw(t, "REGION")) {
       // REGION name ... END_REGION is transparent at runtime
-      const eol = src.indexOf("\n", t.end);
       next();
-      while (peek().kind !== "eof" && peek().start < (eol < 0 ? src.length : eol)) next();
+      skipRegionName(t);
       const body = block("END_REGION");
       const end = peek();
       expectKw("END_REGION");
-      // END_REGION may repeat the region name
-      const eol2 = src.indexOf("\n", end.end);
-      while (peek().kind !== "eof" && peek().start < (eol2 < 0 ? src.length : eol2) && peek().text !== ";") next();
+      skipRegionName(end);
       semicolon();
       return body;
     }
@@ -495,9 +514,15 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
   }
 
   const out: Stmt[] = [];
-  while (peek().kind !== "eof") {
-    if (kw(peek(), "END_FUNCTION_BLOCK", "END_FUNCTION", "END_ORGANIZATION_BLOCK", "END_DATA_BLOCK", "END_PROGRAM", "END_METHOD", "END_ACTION")) break;
-    out.push(...stmts());
+  try {
+    while (peek().kind !== "eof") {
+      if (kw(peek(), "END_FUNCTION_BLOCK", "END_FUNCTION", "END_ORGANIZATION_BLOCK", "END_DATA_BLOCK", "END_PROGRAM", "END_METHOD", "END_ACTION")) break;
+      out.push(...stmts());
+    }
+  } finally {
+    // The tolerant lexer drops invalid characters and keeps partial tokens, so check its errors even if parsing succeeded.
+    const problem = errors.find(({ start }) => start >= from && !regionNames.some((name) => start >= name.start && start < name.end));
+    if (problem) throw new SclSyntaxError(problem.message, problem.start);
   }
   return out;
 }

@@ -165,9 +165,16 @@ describe("IEC string and state conventions", () => {
   });
 
   it("preserves Siemens refusal of string positions it does not simulate", () => {
-    for (const expression of ["INSERT('ABCDE', 'xy', 0)", "DELETE('ABCDE', 2, 6)", "REPLACE('ABCDE', 'xy', 1, 0)"]) {
-      expect(() => setup(false, "VAR\n s : STRING;\nEND_VAR", `@s := ${expression};`).run()).toThrow(/not a character|not within/);
-    }
+    expect(() => setup(false, "VAR\n s : STRING;\nEND_VAR", "@s := REPLACE('ABCDE', 'xy', 1, 7);").run()).toThrow(/not a character|not within/);
+  });
+
+  it("follows PLCSIM at the string edges Siemens defines", () => {
+    const { run } = setup(false, "VAR\n first : STRING;\n past : STRING;\n zero : STRING;\nEND_VAR", `
+  @first := INSERT('ABCDE', 'xy', 0);
+  @past := DELETE('ABCDE', 2, 6);
+  @zero := REPLACE('ABCDE', 'xy', 1, 0);
+`);
+    expect(run()).toMatchObject({ FIRST: "xyABCDE", PAST: "ABCDE", ZERO: "" });
   });
 
   it.each([false, true])("accepts native counter/latch names, CTU past PV and CTD boundaries (IEC = %s)", (iec) => {

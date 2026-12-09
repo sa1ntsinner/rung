@@ -166,19 +166,27 @@ export function valStrg(value: number, integer: boolean, size: number, prec: num
 
 /** DELETE: L characters of IN from position P (the first character is 1). */
 export function deleteChars(s: string, l: number, p: number): string {
-  // past the end, an S7 CPU deletes to the end (PLCSIM Advanced: DELETE('xy', L := 2, P := 2) = 'x')
-  if (!Number.isInteger(l) || !Number.isInteger(p) || l < 0 || p < 1 || p > s.length) throw new Unsupported(`L ${l} characters from P ${p} are not within IN (${s.length} characters)`);
-  return s.slice(0, p - 1) + s.slice(p - 1 + l);
+  // past the end, an S7 CPU deletes to the end (PLCSIM Advanced: DELETE('xy', L := 2, P := 2) = 'x'); from a P
+  // past the end it deletes nothing ('abc' at P 4 stays 'abc'), and a P below 1 gives '' (PLCSIM Advanced V21)
+  if (!Number.isInteger(l) || !Number.isInteger(p) || l < 0) throw new Unsupported(`L ${l} characters from P ${p} are not within IN (${s.length} characters)`);
+  if (p < 1) return "";
+  return p > s.length ? s : s.slice(0, p - 1) + s.slice(p - 1 + l);
 }
 
-/** INSERT: IN2 into IN1 after its P-th character. */
+/**
+ * INSERT: IN2 into IN1 after its P-th character. PLCSIM Advanced V21: P 0 puts it in front, a P past the end after
+ * the last character, a negative P gives ''.
+ */
 export function insertChars(s: string, what: string, p: number): string {
-  if (!Number.isInteger(p) || p < 1 || p > s.length) throw new Unsupported(`P ${p} is not a character of IN1 (1 to ${s.length})`);
+  if (!Number.isInteger(p)) throw new Unsupported(`P ${p} is not a character of IN1 (1 to ${s.length})`);
+  if (p < 0) return "";
   return s.slice(0, p) + what + s.slice(p);
 }
 
 /** REPLACE: L characters of IN1 from position P by IN2. */
 export function replaceChars(s: string, what: string, l: number, p: number): string {
+  // PLCSIM Advanced V21: a P below 1 gives ''; at P = LEN + 1, IN2 goes after the end
+  if (Number.isInteger(l) && Number.isInteger(p) && l >= 0 && (p < 1 || p === s.length + 1)) return p < 1 ? "" : s + what;
   if (!Number.isInteger(l) || !Number.isInteger(p) || l < 0 || p < 1 || p + l - 1 > s.length) throw new Unsupported(`L ${l} characters from P ${p} are not within IN1 (${s.length} characters)`);
   return s.slice(0, p - 1) + what + s.slice(p - 1 + l);
 }

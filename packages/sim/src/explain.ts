@@ -3,7 +3,7 @@
 // the IF/CASE branch each stands in, and their operands, with the values the PLC has now. A condition is worked
 // out from those values, so the branch that holds shows. Unlike the debugger's Why? (which replays a test case and
 // knows which write ran last), this is a snapshot: values read at one moment, several writers listed in code order.
-import type { WorkspaceIndex } from "@rung/lsp";
+import { nearest, tiaBodyLine, type WorkspaceIndex } from "@rung/lsp";
 import type { Expr, LRef, Stmt } from "./ast.js";
 import { refsOf, refText, type WhyNode } from "./debug.js";
 import { Simulator } from "./runtime.js";
@@ -67,6 +67,7 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
   const stmts = sim.statementsOf(block);
   const parents = sim.parentsOf(block);
   const lineOf = (s: Stmt) => doc.lines.position(s.at).line + 1;
+  const at = (s: Stmt) => ({ uri, line: lineOf(s), tiaLine: tiaBodyLine(doc, s.at) });
   const lineText = (s: Stmt) => doc.text.split(/\r?\n/)[lineOf(s) - 1]?.trim() ?? "";
   const local = (name: string) => block.vars.some((v) => v.name.toUpperCase() === name.replace(/^#/, "").split(".")[0]!.toUpperCase());
   const label = (t: string) => (/^[A-Za-z_]/.test(t.trim()) && local(t.trim()) ? `#${t.trim()}` : t.trim());
@@ -88,7 +89,7 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
     }
     if (writers.length > 1) node.children.push({ kind: "note", text: `${writers.length} statements write it; of those that run in a cycle, the last one decides`, children: [] });
     for (const w of writers) {
-      const write: WhyNode = { kind: "write", text: lineText(w), at: { uri, line: lineOf(w) }, children: [] };
+      const write: WhyNode = { kind: "write", text: lineText(w), at: at(w), children: [] };
       const exprs: Expr[] = w.k === "assign" ? [w.value] : w.k === "for" ? [w.from, w.to] : w.k === "call" ? w.call.args.filter((a) => !a.out).map((a) => a.value) : [];
       const operands = new Map<string, LRef>();
       for (const e of exprs) for (const o of refsOf(e)) operands.set(refText(o), o);
@@ -96,7 +97,7 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
       // the branch it stands in, worked out from the values now
       for (let p = parents.get(w); p; p = parents.get(p.parent)) {
         const cond = p.parent.k === "if" && p.branch >= 0 ? p.parent.branches[p.branch]!.cond : p.parent.k === "while" ? p.parent.cond : p.parent.k === "case" ? p.parent.sel : undefined;
-        const why: WhyNode = { kind: "condition", text: lineText(p.parent), at: { uri, line: lineOf(p.parent) }, children: [] };
+        const why: WhyNode = { kind: "condition", text: lineText(p.parent), at: at(p.parent), children: [] };
         if (p.parent.k === "if" && p.branch < 0) {
           const all = p.parent.branches.map((b) => evaluate(b.cond, value));
           why.value = all.every((x) => x === false) ? "ELSE: every condition is FALSE now" : all.some((x) => x === true) ? "ELSE: a condition before it is TRUE now, so this does not run" : "ELSE";
@@ -111,5 +112,11 @@ export function explainStatic(index: WorkspaceIndex, uri: string, target: string
     }
     return node;
   };
+  // a bare name the block neither declares nor writes is a typo, not "written elsewhere"
+  const bare = target.trim().replace(/^#/, "");
+  if (/^[A-Za-z_]\w*$/.test(bare) && !local(bare) && !index.global(bare, uri) && !stmts.some((s) => written(s).some((r) => norm(refText(r)) === norm(bare)))) {
+    const near = nearest(bare, block.vars.map((v) => v.name));
+    throw new Error(`${block.name} has no variable ${bare}${near ? `: did you mean ${near}?` : ""}`);
+  }
   return explain(label(target), depth);
 }

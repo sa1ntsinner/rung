@@ -115,3 +115,15 @@ describe("values are copied, slices have their width, a DTL starts in 1970", () 
     expect([m.Y, m.WD]).toEqual([1970, 5]);
   });
 });
+
+describe("a call of a block the workspace does not have", () => {
+  const sim = () => {
+    const idx = new WorkspaceIndex();
+    idx.set("file:///w/plc/P/blocks/Belt.scl", 'FUNCTION_BLOCK "Belt"\nVAR_INPUT\n  Start : Bool;\nEND_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n', 0);
+    idx.set("file:///w/plc/P/blocks/Main.scl", 'ORGANIZATION_BLOCK "Main"\nBEGIN\n  "Belt_DB"(Start := TRUE);\n  "Fx_Log"(Text := 1);\nEND_ORGANIZATION_BLOCK\n', 0);
+    return new Simulator(idx);
+  };
+  it("names the missing instance DB, its FB and how to add it", () => {
+    expect(() => sim().callBlock("Main")).toThrow('"Belt_DB" is not in the workspace: it is an instance DB of "Belt". Add it with rung new db Belt_DB --of Belt (or the quick fix in the editor), or pull it from TIA Portal');
+  });
+});

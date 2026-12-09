@@ -115,6 +115,6 @@ describe("interface impact", () => {
       { kind: "added", section: "Input", name: "offset", after: "Real" },
     ]);
     expect(r.reinit).toBe(false);
-    expect(r.calls).toEqual([{ block: "Main", uri: B + "Main.scl", line: 4, problems: ["passes raw, now DInt (was Int)", "does not pass offset (input), new"] }]);
+    expect(r.calls).toEqual([{ block: "Main", uri: B + "Main.scl", line: 4, tiaLine: 2, problems: ["passes raw, now DInt (was Int)", "does not pass offset (input), new"] }]);
   });
 });

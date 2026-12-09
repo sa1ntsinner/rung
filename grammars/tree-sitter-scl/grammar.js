@@ -97,16 +97,19 @@ module.exports = grammar({
         ";",
       ),
 
-    _initializer: ($) => choice($._expression, $.array_initializer),
+    // an FB instance's start values: Smooth : "Fx_Filter" := (Lag := 0.5); a block parameter's: := FB 1234
+    _initializer: ($) => choice($._expression, $.array_initializer, $.struct_initializer, $.block_constant),
+    struct_initializer: ($) => seq("(", commaSep1(seq(field("name", $.identifier), ":=", field("value", $._initializer))), ")"),
+    block_constant: (_) => token(prec(1, /(FB|FC|DB|OB|SFB|SFC|T|C)[ \t]+[0-9]+/)),
     array_initializer: ($) => seq("[", commaSep1(choice($._expression, seq($._expression, "(", $._expression, ")"))), "]"),
 
     _type: ($) => choice($.array_type, $.struct_type, $.string_type, $.pointer_type, $.global_name, $.identifier),
-    // IEC: POINTER TO INT, REFERENCE TO ST_X; SCL: REF_TO Int
-    pointer_type: ($) => choice(seq(choice(kw("POINTER"), kw("REFERENCE")), kw("TO"), $._type), seq(kw("REF_TO"), $._type)),
+    // IEC: POINTER TO INT, REFERENCE TO ST_X; SCL: REF_TO Int, and Pointer (the 6-byte pointer) alone
+    pointer_type: ($) => choice(seq(choice(kw("POINTER"), kw("REFERENCE")), kw("TO"), $._type), seq(kw("REF_TO"), $._type), kw("POINTER")),
     array_type: ($) => seq(kw("ARRAY"), "[", commaSep1($.range), "]", kw("OF"), $._type),
     range: ($) => seq($._expression, "..", $._expression),
     struct_type: ($) => seq(kw("STRUCT"), repeat($.var_declaration), kw("END_STRUCT")),
-    string_type: ($) => seq(choice(kw("STRING"), kw("WSTRING")), choice(seq("[", $._expression, "]"), seq("(", $._expression, ")"))),
+    string_type: ($) => prec.right(seq(choice(kw("STRING"), kw("WSTRING")), optional(choice(seq("[", $._expression, "]"), seq("(", $._expression, ")"))))),
 
     body: ($) => seq(kw("BEGIN"), repeat($._statement)),
     db_body: ($) => seq(kw("BEGIN"), repeat($.assignment_statement)),
@@ -195,7 +198,8 @@ module.exports = grammar({
         prec.right(PREC.power, seq(field("left", $._expression), field("operator", "**"), field("right", $._expression))),
       );
     },
-    member_expression: ($) => prec(PREC.postfix, seq(field("object", $._expression), ".", field("member", choice($.identifier, $.global_name, $.local_variable, $.number)))),
+    // a slice is a member too: #dw.%B1, #w.%X3
+    member_expression: ($) => prec(PREC.postfix, seq(field("object", $._expression), ".", field("member", choice($.identifier, $.global_name, $.local_variable, $.number, $.absolute_address)))),
     index_expression: ($) => prec(PREC.postfix, seq(field("object", $._expression), "[", commaSep1($._expression), "]")),
     // IEC: p^, THIS^.x
     deref_expression: ($) => prec(PREC.postfix, seq(field("object", $._expression), "^")),
@@ -208,7 +212,17 @@ module.exports = grammar({
     identifier: (_) => /[A-Za-z_À-￿][A-Za-z0-9_À-￿]*/,
     boolean: (_) => choice(kw("TRUE"), kw("FALSE")),
     number: (_) => token(choice(/[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?/, /(2|8|16)#[0-9A-Fa-f_]+/)),
-    typed_literal: (_) => token(prec(1, seq(/[A-Za-z_]+/, "#", /[-+]?[A-Za-z0-9_.:\-]+/))),
+    // T#5s, S5T#2H_46M_30S, BYTE#16#81, WCHAR#'ä', and an ANY pointer with its type and length: P#DB10.DBX0.0 BYTE 4
+    typed_literal: (_) =>
+      token(
+        prec(
+          1,
+          choice(
+            seq(/[A-Za-z_][A-Za-z0-9_]*/, "#", choice(/[-+]?[A-Za-z0-9_.:\-]+(#[0-9A-Fa-f_.]+)?/, /'([^'$\r\n]|\$.)*'/)),
+            seq(/[pP]#[A-Za-z0-9_.]+/, /[ \t]+[A-Za-z]+[ \t]+[0-9]+/),
+          ),
+        ),
+      ),
     string: (_) => token(seq("'", repeat(choice(/[^'$\r\n]/, /\$./, "''")), "'")),
     pragma: (_) => token(seq("{", /[^}]*/, "}")),
     line_comment: (_) => token(seq("//", /[^\r\n]*/)),

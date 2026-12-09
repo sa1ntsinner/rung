@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Block calls against the block they call, like TIA Portal's "Update block call": an argument the callee no
 // longer has, and parameters an FC call leaves out (TIA wants every input and in/out of an FC supplied).
-import { STANDARD_BY_NAME } from "./catalog.js";
-import type { Token } from "./lexer.js";
+import { INSTRUCTION_BY_NAME, STANDARD_BY_NAME } from "./catalog.js";
+import { firstFrom, type Token } from "./lexer.js";
 import type { BlockModel, Ref } from "./parser.js";
-import { scopedTo, type WorkspaceIndex } from "./workspace.js";
+import type { FeatureDiagnostic } from "./features.js";
+import { scopedTo, type Doc, type WorkspaceIndex } from "./workspace.js";
 
 export interface CallParam {
   name: string;
@@ -40,7 +41,7 @@ export function paramsOf(index: WorkspaceIndex, typeName: string): CallSite["cal
   const b: BlockModel | undefined = g?.block;
   if (b && (b.kind === "FC" || b.kind === "FB"))
     return { name: b.name, kind: b.kind, returnType: b.returnType, documentation: b.comment, params: b.vars.filter((v) => SECTIONS.has(v.section)).map((v) => ({ name: v.name, section: v.section as CallParam["section"], type: v.type, documentation: v.comment })) };
-  const std = STANDARD_BY_NAME.get(typeName.toUpperCase());
+  const std = STANDARD_BY_NAME.get(typeName.toUpperCase()) ?? INSTRUCTION_BY_NAME.get(typeName.toUpperCase());
   if (std)
     return { name: std.name, kind: "std", returnType: std.returns, documentation: std.doc, params: std.params.map((p) => ({ name: p.name, section: p.dir === "in" ? "Input" : p.dir === "out" ? "Output" : "InOut", type: p.type, documentation: p.note })) };
   return undefined;
@@ -59,12 +60,12 @@ function calleeOf(index: WorkspaceIndex, block: BlockModel, ref: Ref, decl: (nam
     const t = d && (d.typeRef ?? d.type).replace(/^"|"$/g, "");
     return t ? paramsOf(index, t) : undefined;
   }
-  return STANDARD_BY_NAME.get(ref.name.toUpperCase())?.kind === "function" ? paramsOf(index, ref.name) : undefined;
+  return (STANDARD_BY_NAME.get(ref.name.toUpperCase()) ?? INSTRUCTION_BY_NAME.get(ref.name.toUpperCase()))?.kind === "function" ? paramsOf(index, ref.name) : undefined;
 }
 
 /** The argument list after a call reference, split at top-level commas. */
 function argsAfter(tokens: Token[], from: number, incomplete: boolean): { open: number; close: number; args: CallArg[] } | undefined {
-  let i = tokens.findIndex((t) => t.start >= from);
+  let i = firstFrom(tokens, from);
   if (i < 0 || tokens[i]!.text !== "(") return undefined;
   const args: CallArg[] = [];
   const open = tokens[i]!.start;
@@ -125,6 +126,31 @@ export function callSites(index: WorkspaceIndex, uri: string, decl: (block: Bloc
       const a = argsAfter(tokens, ref.end, incomplete);
       if (a) out.push({ ref, callee, ...a });
     }
+  return out;
+}
+
+/** EN and ENO are supplied by TIA Portal. An SCL FC call uses IF for conditional execution. */
+export function enableDiagnostics(index: WorkspaceIndex, doc: Doc, block: BlockModel, all: Token[], decl: (name: string) => { type: string; typeRef?: string } | undefined): FeatureDiagnostic[] {
+  const out: FeatureDiagnostic[] = [];
+  for (const v of block.vars) {
+    if (!v.src || !SECTIONS.has(v.section) || !ALWAYS.has(v.name.toUpperCase())) continue;
+    const confirmed = block.kind !== "OB" && doc.text[v.src.name.start] !== '"';
+    out.push({ ...v.src.name, severity: confirmed ? "error" : "warning", code: "RESERVED_PARAMETER",
+      message: confirmed ? `Tag #${v.name} not defined. Rename this parameter.` : `Rename "${v.name}" to avoid a conflict with EN/ENO in TIA Portal.` });
+  }
+  if (block.bodyStart === undefined || !all.some((t) => (t.kind === "ident" && t.upper === "EN") || (t.kind === "global" && t.upper === '"EN"'))) return out;
+  const tokens = all.filter((t) => t.kind !== "comment" && t.kind !== "pragma");
+  for (const ref of block.refs) {
+    if (ref.callOpen === undefined || ref.start < block.bodyStart) continue;
+    const call = argsAfter(tokens, ref.callOpen, false);
+    for (const arg of call?.args ?? []) {
+      if (arg.name?.toUpperCase() !== "EN" || arg.out) continue;
+      const start = arg.nameStart!;
+      const confirmed = doc.text[start] !== '"' && calleeOf(index, block, ref, decl)?.kind === "FC";
+      out.push({ start, end: arg.nameEnd!, severity: confirmed ? "error" : "warning", code: "EN_ARGUMENT",
+        message: confirmed ? "TIA Portal rejects EN := in an SCL call. Use IF to call conditionally." : "TIA Portal may reject EN := in this SCL call. Use IF to call conditionally." });
+    }
+  }
   return out;
 }
 

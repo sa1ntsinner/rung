@@ -163,9 +163,22 @@ describe("formatting as TIA Portal writes SCL", () => {
     expect(formatScl(block(["   ;"]))).toBe(block(["\t    ;"]));
   });
 
+  it("a block of only ; keeps either indent V20 keeps as typed (Fx_Params and Motor/Valve 1 in one export)", () => {
+    const fc = (body: string) => `FUNCTION "Fx_Params" : Void\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n   VAR_INPUT\n      p_bool : Bool;\n   END_VAR\n\n\nBEGIN\n${body}\nEND_FUNCTION\n\n`;
+    expect(formatScl(fc("\t;"))).toBe(fc("\t;"));
+    expect(formatScl(fc("\t    ;"))).toBe(fc("\t    ;"));
+  });
+
   it("a sign before a number stays on it, before a name it stands apart (V20)", () => {
     const typed = block(["\t#x := -5;", "\t#x := #a*-1;", "\t#r := - 1.5;", "\tFOR #i := 3 TO 0 BY -1 DO", "\t#x := #x+1;", "\tEND_FOR;", "\t#x := -#a;", "\t#x := 2-1;", "\t#x := #a - -1;"]);
     expect(formatScl(typed)).toBe(block(["\t#x := -5;", "\t#x := #a * -1;", "\t#r := -1.5;", "\tFOR #i := 3 TO 0 BY -1 DO", "\t    #x := #x + 1;", "\tEND_FOR;", "\t#x := - #a;", "\t#x := 2 - 1;", "\t#x := #a - -1;"]));
+  });
+
+  it("formats around statements and conditions with inline comments", () => {
+    const typed = block(["#x:=1;", "if #b //  keep this", "then", "#x:=#x(* keep   this *)+1; #x:=3;", "end_if;"]);
+    const formatted = block(["\t#x := 1;", "\tif #b //  keep this", "then", "\t    #x:=#x(* keep   this *)+1;", "\t    #x := 3;", "\tEND_IF;"]);
+    expect(formatScl(typed)).toBe(formatted);
+    expect(formatScl(formatted)).toBe(formatted);
   });
 
   it("leaves declarations, and text with errors, alone", () => {

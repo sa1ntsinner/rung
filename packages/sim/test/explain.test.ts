@@ -71,5 +71,7 @@ describe("Why? from the values a PLC has now", () => {
     expect(size(explainStatic(index, uri, "v0", () => undefined, 6))).toBeLessThan(n * n * 2);
   });
 
+  it("names a variable the block does not have", () => {
+    expect(() => explainStatic(idx, "file:///w/plc/P/blocks/Fx_Motor.scl", "Runing", value)).toThrow("Fx_Motor has no variable Runing: did you mean Running?");
+  });
 });
-
