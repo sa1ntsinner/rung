@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 // One two-way reconciliation pass between the workspace and TIA Portal (rung sync; rung watch repeats it).
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, unlink } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import {
@@ -30,7 +30,7 @@ import {
   type StateFile,
   type StateStore,
 } from "@rung/core";
-import { BridgeError, type BridgeClient, type CompileMessage } from "@rung/bridge-client";
+import { BridgeError, WarningCodes, type BridgeClient, type CompileMessage } from "@rung/bridge-client";
 import { preparePass, takeInventory, type Inventory, type Warning } from "./inventory.js";
 import { SOURCE_FORMS, mergeBundle, mergeText } from "./merge.js";
 import {
@@ -41,6 +41,7 @@ import {
   isReadOnlyEntry,
   localStatus,
   markUsersStale,
+  stillNamingOld,
   caseOrphan,
   readOnlyReason,
   renameInTests,
@@ -69,6 +70,7 @@ export interface Diagnostic {
   code: string;
   message: string;
   line?: number;
+  tiaLine?: number;
   column?: number;
   /** TIA revision the object had when the message was produced. */
   revision?: string;
@@ -176,6 +178,16 @@ interface ImportJob {
   deps: string[];
 }
 
+/** What the bridge adds to an import's answer that the person must know: the import itself went in. */
+/** Text forms whose start values the bridge can read from the text itself (SIMATIC SD keeps them elsewhere). */
+const BASE_CHECKED_FORMS = new Set(["scl", "db", "udt", "awl"]);
+
+const IMPORT_HINTS: Readonly<Record<string, string>> = {
+  SAVE_FAILED: "in TIA Portal, but saving the project failed: save it in TIA Portal, or a crash of TIA Portal loses it",
+  SAVE_HELD: "in TIA Portal, not saved: TIA Portal had unsaved changes of its own, and a save would have saved them too. Save the project in TIA Portal",
+  PASSWORD_PROMPT_CANCELLED: "TIA Portal asked for a know-how protection password during the import; rung cancelled it",
+};
+
 const stemOf = (s: Pick<ObjectState, "path" | "form">) => s.path.slice(0, -(s.form.length + 1));
 /** TIA Portal's names ignore letter case on every platform, whatever the filesystem under the workspace does. */
 const nameKey = (p: string) => p.normalize("NFC").toLowerCase();
@@ -190,6 +202,13 @@ function sendsOf(st: ObjectState): { files: StateFile[]; op?: string }[] {
 }
 const sameTexts = (a: Record<string, string>, b: Record<string, string>) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
 /** The same texts but for spaces and line breaks outside '…' and "…": TIA Portal's own layout of what was sent. */
+/** TIA Portal's placeholder actuals (Low:=_real_in_, Q=>_bool_out_) taken out of every call, with their commas. */
+function withoutCallPlaceholders(files: Record<string, string>): Record<string, string> {
+  const ph = String.raw`\w+\s*(?::=|=>)\s*_\w+?_(?:in|out|inout)_`;
+  const last = new RegExp(String.raw`\s*,\s*` + ph + String.raw`(?=\s*\))`, "g");
+  const any = new RegExp(ph + String.raw`\s*,?`, "g");
+  return Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.replace(last, "").replace(any, "")]));
+}
 const sameLayoutFree = (a: Record<string, string>, b: Record<string, string>) => {
   const squeeze = (x: Record<string, string>) => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, withoutLayout(v)]));
   return sameTexts(squeeze(a), squeeze(b));
@@ -386,7 +405,7 @@ function tagNames(text: string): string[] {
   return [...text.matchAll(/^[ \t]*(?:"([^"\r\n]+)"|([A-Za-z_]\w*))(?:[ \t]*\{[^}]*\})?[ \t]+(?:AT\b|:)/gim)].map((m) => m[1] ?? m[2]!).filter((n) => !/^(VAR_GLOBAL|END_VAR|CONSTANT)$/i.test(n));
 }
 
-async function withUsers(root: string, state: StateStore, imported: string[]): Promise<string[]> {
+async function withUsers(root: string, state: StateStore, imported: string[]) {
   const out = new Set(imported);
   const devices = new Set(imported.map((a) => parseAddress(a).device));
   const texts = new Map<string, string>();
@@ -395,7 +414,7 @@ async function withUsers(root: string, state: StateStore, imported: string[]): P
   for (const s of candidates) texts.set(s.address, (await readFile(join(root, s.files[0]!.path), "utf8").catch(() => "")).toLowerCase());
   // "Start & Go" in SCL and SD text, Name="Start &amp; Go" in a SimaticML (LAD/FBD) block
   const usersOf = (names: string[]) =>
-    candidates.filter((s) => !out.has(s.address) && names.some((n) => texts.get(s.address)!.includes(`"${n.toLowerCase()}"`) || texts.get(s.address)!.includes(`"${toXml(n).toLowerCase()}"`)));
+    candidates.filter((s) => names.some((n) => texts.get(s.address)!.includes(`"${n.toLowerCase()}"`) || texts.get(s.address)!.includes(`"${toXml(n).toLowerCase()}"`)));
   // a tag table is used through its tags ("Start_PB"), not its own name; a deleted one is read from its last version
   const blobs = new BlobStore(root);
   const names: string[] = [];
@@ -408,11 +427,16 @@ async function withUsers(root: string, state: StateStore, imported: string[]): P
     const text = f ? await readFile(join(root, f.path), "utf8").catch(() => blobs.get(f.hash).then((b) => b.toString("utf8"), () => "")) : "";
     names.push(...tagNames(text));
   }
-  const first = usersOf(names);
+  const first = usersOf(names).filter((s) => !out.has(s.address));
   for (const s of first) out.add(s.address);
-  // a call goes through the instance DB ("FB_Pump_DB"()), so the blocks that use those DBs follow too
-  for (const s of usersOf(first.filter((s) => s.form === "db").map((s) => parseAddress(s.address).name))) out.add(s.address);
-  return [...out];
+  // An instance DB or a DB using a UDT must compile before the blocks that use it.
+  const dbUsers = new Map<string, string[]>();
+  for (const s of first.filter((s) => s.form === "db")) {
+    const users = usersOf([parseAddress(s.address).name]).map((u) => u.address).filter((a) => a !== s.address);
+    dbUsers.set(s.address, users);
+    for (const a of users) out.add(a);
+  }
+  return { addresses: [...out], dbUsers };
 }
 
 async function writeDiagnostics(root: string, items: Diagnostic[], keep: (d: Diagnostic) => boolean = () => false, untouched: (d: Diagnostic) => boolean = () => false): Promise<number> {
@@ -443,7 +467,7 @@ export async function recordCompile(
   root: string,
   device: string,
   scope: string[] | "all",
-  messages: readonly { address?: string; file?: string; severity: "error" | "warning" | "info"; description: string; line?: number; column?: number }[],
+  messages: readonly (CompileMessage & { file?: string })[],
   revisionOf: (address: string) => string | undefined,
   fileHashOf: (address: string) => string | undefined = () => undefined,
 ): Promise<void> {
@@ -453,10 +477,11 @@ export async function recordCompile(
       const address = m.address ?? `plc:${device}`;
       const revision = revisionOf(address);
       const fileHash = fileHashOf(address);
-      return { address, path: m.file ?? "", severity: m.severity, code: "COMPILE", message: m.description, ...(m.line ? { line: m.line } : {}), ...(m.column ? { column: m.column } : {}), ...(revision ? { revision } : {}), ...(fileHash ? { fileHash } : {}) };
+      return { address, path: m.file ?? "", severity: m.severity, code: "COMPILE", message: m.description, ...(m.line ? { line: m.line } : {}), ...(m.section === "body" && m.bodyLine ? { tiaLine: m.bodyLine } : {}), ...(m.column ? { column: m.column } : {}), ...(revision ? { revision } : {}), ...(fileHash ? { fileHash } : {}) };
     });
   const answered = (d: Diagnostic) => (scope === "all" ? ofPlcs(d.address, [device]) : scope.includes(d.address)) || items.some((i) => i.address === d.address);
-  await writeDiagnostics(root, items, (d) => !answered(d), (d) => d.code !== "COMPILE");
+  // a compile that answered for a block also answers whether TIA Portal still holds it uncompiled
+  await writeDiagnostics(root, items, (d) => !answered(d), (d) => d.code !== "COMPILE" && !(d.code === "INCONSISTENT" && answered(d)));
 }
 
 /**
@@ -561,6 +586,12 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
   const inv = quick ? await quickInventory(root, bridge, state, cfg, quick, (w) => report.warnings.push(w)) : await takeInventory(root, bridge, state, cfg, (w) => report.warnings.push(w), !!plan);
   if (!plan) await sweepStaging(root, Date.now()); // file times are real time, whatever clock the pass runs on
   const items = new Map(inv.items.map((i) => [i.entry.address, i]));
+  // TIA Portal exports no block it holds uncompiled: rung status names them, not only the pass that tripped on one
+  for (const i of inv.items)
+    if (i.entry.isConsistent === false) {
+      const path = state.get(i.entry.address)?.path;
+      report.diagnostics.push({ address: i.entry.address, path: path ?? "", severity: "warning", code: "INCONSISTENT", message: "not compiled in TIA Portal since its last change (rung compile)" });
+    }
   const scan = quick ? { files: new Map([...quick].filter(([a]) => items.has(a)).map(([a, f]) => [a, [f]])), ignored: [] } : await scanWorkspace(root);
   for (const f of scan.ignored) warn(f.path, "IGNORED_FILE", f.reason);
   // one file per object: the one rung mirrors; a second one (X.awl next to X.scl, X.scl next to
@@ -628,7 +659,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
     // the old file coming back with git (another branch) is this object under its old name, not a new block
     const tomb = tombstoneOf(o, { to: i.entry.address });
     if (tomb) await recordTombstone(root, tomb).catch(() => undefined);
-    warn(i.entry.address, "RENAMED_IN_TIA", `${from.name === to.name ? "moved" : `renamed from ${from.name}`} in TIA Portal; its file moved here from ${o.path}${tests.length ? `, and the tests that named it: ${tests.join(", ")}` : ""}`);
+    warn(i.entry.address, "RENAMED_IN_TIA", `${from.name === to.name ? "moved" : `renamed from ${from.name}`} in TIA Portal; its file moved here from ${o.path}${tests.length ? `, and the tests that named it: ${tests.join(", ")}` : ""}`, i.stem + o.path.slice(stemOf(o).length));
   }
   /** A mirrored object TIA Portal takes this file for, its name differing only in letter case (Fx_A for fx_a.scl). */
   const caseTwin = (address: string, file: LocalFile): { name: string; path: string } | undefined => {
@@ -905,6 +936,14 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
         const base = await baseBundle(root, stemOf(cur), cur.files);
         const tia = Object.fromEntries(staged!.texts);
         if (staged!.result.form !== cur.form) {
+          if (staged!.result.warnings?.includes(WarningCodes.START_VALUES_XML_FALLBACK)) {
+            // not a conflict: the edit stays in the file, unsent, until the person moves it into the XML
+            const why = staged!.result.notes?.join("; ") ?? `TIA Portal holds nested start values that ${cur.form} text would lose`;
+            const message = `${why}. Your edit was not sent. Run rung restore ${shellPath(cur.path)} (your edit goes to .rung/recovery), then rung sync brings the .xml file; make the edit again there`;
+            state.upsert({ ...cur, status: "fileDirty", notSent: { code: "START_VALUES", message } });
+            warn(address, "START_VALUES", message, cur.path);
+            continue;
+          }
           // TIA Portal exports it in another form now (a tag table: .tags.xml → .tags.st). When only the form
           // changed, not the object, the edit is sent as it is and TIA's answer brings the new form.
           if (staged!.result.fingerprint === cur.tiaFingerprint) {
@@ -927,7 +966,9 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
             break;
           }
         }
-        m ??= mergeBundle(cur.form, base, bundle, tia);
+        // TIA Portal's own copy of a call it filled with placeholders when the callee's interface changed (this pass's
+        // import of the callee, or a change in TIA Portal) is not an edit: the file's text of the call goes in
+        m ??= mergeBundle(cur.form, base, bundle, cur.form === "scl" && sameLayoutFree(base, withoutCallPlaceholders(tia)) ? base : tia);
         if (m.kind === "conflict") {
           await writeConflict(cur, stem, m.files, staged!, SOURCE_FORMS.has(cur.form));
           continue;
@@ -1033,7 +1074,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
         const blobs = new BlobStore(root);
         const oldText = (hash: string) => blobs.get(hash).then((b) => normalizeText(b.toString("utf8")), () => undefined);
         if (tomb && (await sameAsTombstone(tomb, loc.path.slice(loc.stem.length), Object.fromEntries(Object.entries(bundle).map(([k, v]) => [k, normalizeText(v)])), oldText))) {
-          const went = tomb.to ? `was renamed to ${parseAddress(tomb.to).name} in TIA Portal` : tomb.by === "tia" ? "is gone from TIA Portal (renamed or deleted there)" : "was deleted in TIA Portal";
+          const went = tomb.to ? `was renamed to ${parseAddress(tomb.to).name} in TIA Portal` : tomb.by === "tia" ? "is gone from TIA Portal (renamed or deleted there)" : "was deleted by rung";
           const how = `delete ${shellPath(loc.path)} (git brought back the old file?); change it and it is created as a new block`;
           diag({ address, path: loc.path, severity: "error", code: "CAME_BACK", message: `${name} ${went}; this is its old file, not created: ${how}` });
           if (plan) planned({ address, path: loc.path, action: "conflict", detail: `${name} ${went}: ${how}` });
@@ -1056,7 +1097,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
     }
   }
 
-  // Imports in dependency order; cycles and dependants of failures are blocked, never guessed.
+  // Imports in dependency order; cycles and dependants of failed creates are blocked, never guessed.
   const imported: string[] = [];
   /** What TIA Portal's compile during the import said, per object (bridges that tell). */
   const compiledByImport = new Map<string, CompileMessage[]>();
@@ -1122,7 +1163,8 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
       diag({ address: job.address, path: primaryPath, severity: "error", code: "BACKUP_FAILED", message: `Not sent: TIA Portal could not archive the project first (${backupFailed}). rung writes nothing without that archive; sync.backup = "off" in rung.toml turns it off` });
       continue;
     }
-    const blockedBy = job.deps.map((d) => byName.get(d)).find((d) => d && (failed.has(d.address) || cyclic.has(d.address)));
+    // an object TIA Portal already holds is still there after its update failed: its users go in and compile against it
+    const blockedBy = job.deps.map((d) => byName.get(d)).find((d) => d && ((failed.has(d.address) && d.kind === "create") || cyclic.has(d.address)));
     if (cyclic.has(job.address) || blockedBy) {
       failed.add(job.address);
       diag({ address: job.address, path: primaryPath, severity: "error", code: "DEPENDENCY_BLOCKED", message: cyclic.has(job.address) ? `Cyclic dependency between changed objects (${queue.filter((q) => cyclic.has(q.address) && q.address !== job.address).map((q) => q.name).join(", ")}): rung cannot tell which to import first. Move one aside, sync, then put it back and sync again` : `Waiting for ${blockedBy!.address}, which could not be imported` });
@@ -1164,6 +1206,12 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
     }
     opts.onPhase?.("sending", primaryPath);
     const stage = await stageForImport(root, job.form, job.bundle);
+    // TIA Portal exports no block it holds uncompiled: the bridge then checks start values against the text it last
+    // exported, when that one was checked itself (taken while the block compiled)
+    if (st && job.kind !== "create" && st.form === job.form && BASE_CHECKED_FORMS.has(job.form) && !st.warnings.some((w) => w === "INCONSISTENT" || w === "START_VALUES_UNCHECKED")) {
+      const base = (await baseBundle(root, stemOf(st), st.files).catch(() => ({}) as Record<string, string>))["." + job.form];
+      if (base !== undefined) await writeFile(stage.primary + ".rung-base", base);
+    }
     // the operation's id: the bridge keeps a receipt when TIA Portal commits it (see sendsOf)
     const opId = randomUUID();
     if (st) {
@@ -1206,7 +1254,13 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
       failed.add(job.address);
       if (REFUSALS.has(e.code)) opts.refused?.set(job.address, { key, code: e.code, message: e.message });
       if (e.code === "STALE_REVISION") warn(job.address, e.code, "TIA Portal changed meanwhile; merging on the next pass");
-      else diag({ address: job.address, path: primaryPath, severity: "error", code: e.code, message: e.message });
+      else {
+        // TIA Portal names the line of a source it could not read as "Row 000010": the line of the file sent,
+        // except that it counts an SCL code block's rows from 0 (DB, UDT and STL sources from 1)
+        const row = e.code === "IMPORT_FAILED" ? /\bRow (\d+)\b/.exec(e.message) : null;
+        const line = row ? Number(row[1]) + (job.form === "scl" ? 1 : 0) : 0;
+        diag({ address: job.address, path: primaryPath, severity: "error", code: e.code, message: e.message, ...(line > 0 ? { line } : {}) });
+      }
       // what was sent stays known: an error can come after TIA Portal took the import (another Openness client
       // replaced the block before the answer was read). After a stale refusal the listing's fingerprint is no proof
       // (the bridge may keep one by modification dates): the next pass exports TIA Portal's version and merges.
@@ -1224,6 +1278,10 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
     const staged = await mapStaged(root, result, null, job.stem);
     const pub = await planPublication(root, job.captured, staged.files);
     let next = await buildState(root, job.address, staged, false, now());
+    // TIA Portal generates a block from a source anew, and an interface change gives it a new identity: the one
+    // asked now lets a rename in TIA Portal before the next pass still be recognised
+    const id = bridge.identify ? (await bridge.identify([job.address]).catch((e) => { if (e instanceof BridgeError && FATAL_BRIDGE_CODES.has(e.code)) throw e; return undefined; }))?.[job.address] : undefined;
+    if (id) next.tiaId = id;
     if (pub.localEdit && next.form !== job.form) {
       // TIA Portal answered in a new form, but the file changed meanwhile: the state keeps the file's form, with
       // what was sent as its base, so the next pass sends the newer edit and then takes the new form
@@ -1240,6 +1298,9 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
     else if (job.kind === "merge") report.merged++;
     else report.imported++;
     // a new block comes back in TIA Portal's own layout: the file on disk is not what was written
+    for (const message of result.startValueChanges ?? []) warn(job.address, "START_VALUE_CHANGED", message, next.path);
+    for (const message of result.startValueWarnings ?? []) warn(job.address, "START_VALUES", message, next.path);
+    for (const code of result.warnings ?? []) if (IMPORT_HINTS[code]) warn(job.address, code, IMPORT_HINTS[code], next.path);
     const relaid = job.kind === "create" && !pub.localEdit && pub.targets.length > 0;
     report.changes!.push({ path: primaryPath, action: job.kind === "update" ? "import" : job.kind, ...(relaid ? { relaid } : {}) });
     imported.push(job.address);
@@ -1254,7 +1315,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
 
   if (plan) {
     // what would be compiled: the imported objects (by their imports) and, where they need it, their users
-    if (imported.length && cfg.sync.compile !== "none") plan.compile = cfg.sync.compile === "all" ? ["(the whole PLC)"] : [...new Set([...imported, ...(await withUsers(root, state, withCallers))])];
+    if (imported.length && cfg.sync.compile !== "none") plan.compile = cfg.sync.compile === "all" ? ["(the whole PLC)"] : [...new Set([...imported, ...(await withUsers(root, state, withCallers)).addresses])];
     report.plan = plan;
     return report;
   }
@@ -1284,10 +1345,19 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
           const changed = addrs.filter((a) => withCallers.includes(a));
           const lastChange = Math.max(-1, ...changed.map((a) => order.get(a)!));
           // a user imported before the last interface change of the pass compiled against the old interface: again
-          const scope = (await withUsers(root, state, changed)).filter((a) => !compiledByImport.has(a) || order.get(a)! < lastChange);
+          const affected = await withUsers(root, state, changed);
+          const scope = new Set(affected.addresses.filter((a) => !compiledByImport.has(a) || order.get(a)! < lastChange));
+          // A caller imported after the UDT may still have compiled against the DB's old interface.
+          for (const [db, users] of affected.dbUsers) {
+            if (!scope.has(db)) continue;
+            for (const user of users) {
+              scope.delete(user);
+              scope.add(user);
+            }
+          }
           // each object keeps the messages of the last compile that saw it: FB_Motor's import compiles its caller's
           // old text, the caller's own import a moment later compiles its new one (a renamed parameter in both)
-          const events = [...own.map((a) => compiledByImport.get(a)!), ...(scope.length ? [await bridge.compile(device, scope)] : [])];
+          const events = [...own.map((a) => compiledByImport.get(a)!), ...(scope.size ? [await bridge.compile(device, [...scope])] : [])];
           // only a compile that ran answers the old messages (one TIA Portal refused keeps them)
           for (const a of scope) compiled.add(a);
           const covers = events.map((msgs, i) => new Set([...(i < own.length ? [own[i]!] : scope), ...msgs.flatMap((m) => (m.address ? [m.address] : []))]));
@@ -1303,7 +1373,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
           const path = (target && state.get(target)?.path) || "";
           const revision = target ? state.get(target)?.tiaFingerprint : undefined;
           const fileHash = target ? state.get(target)?.fileHash : undefined;
-          diag({ address: target, path, severity: m.severity, code: "COMPILE", message: m.description, ...(m.line ? { line: m.line } : {}), ...(m.column ? { column: m.column } : {}), ...(revision ? { revision } : {}), ...(fileHash ? { fileHash } : {}) });
+          diag({ address: target, path, severity: m.severity, code: "COMPILE", message: m.description, ...(m.line ? { line: m.line } : {}), ...(m.section === "body" && m.bodyLine ? { tiaLine: m.bodyLine } : {}), ...(m.column ? { column: m.column } : {}), ...(revision ? { revision } : {}), ...(fileHash ? { fileHash } : {}) });
         }
       } catch (e) {
         if (!(e instanceof BridgeError)) throw e;
@@ -1314,6 +1384,14 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
 
   if (imported.length && cfg.sync.compile !== "none") report.compiled = [...compiled];
   if (compiledPlcs.size) report.compiledPlcs = [...compiledPlcs];
+  for (const w of await stillNamingOld(root, state, recognized)) warn(w.address, "OLD_NAME", w.message, w.path);
+  // the inventory was taken before this pass compiled: what it compiled answers for itself (with errors if any)
+  for (let i = report.diagnostics.length - 1; i >= 0; i--) {
+    const d = report.diagnostics[i]!;
+    if (d.code === "INCONSISTENT" && (compiled.has(d.address) || ofPlcs(d.address, compiledPlcs))) report.diagnostics.splice(i, 1);
+    // an object new or renamed in this pass got its file after the inventory
+    else if (d.code === "INCONSISTENT" && !d.path) report.diagnostics[i] = { ...d, path: state.get(d.address)?.path ?? "" };
+  }
   await writeDiagnostics(
     root,
     report.diagnostics,
@@ -1322,7 +1400,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
       const now = state.get(d.address);
       return !!now && (d.fileHash ? now.fileHash === d.fileHash : !d.revision || now.tiaFingerprint === d.revision);
     },
-    (d) => !!quick && d.code !== "COMPILE" && !items.has(d.address),
+    (d) => !!quick && d.code !== "COMPILE" && (!items.has(d.address) || (d.code === "INCONSISTENT" && !compiled.has(d.address))),
   );
   await state.flush();
   return report;
@@ -1410,7 +1488,7 @@ export async function confirmDelete(
   if (isDefaultTagTable(address))
     throw new WorkspaceError("NOT_DELETABLE", `TIA Portal never deletes a PLC's default tag table; restore ${st.path} (git checkout -- "${st.path}", or rung pull)`);
   // what still names it stops compiling: say so first, and only --force deletes it anyway
-  const users = (await withUsers(root, state, [address])).filter((a) => a !== address);
+  const users = (await withUsers(root, state, [address])).addresses.filter((a) => a !== address);
   if (users.length && !opts.force)
     throw new WorkspaceError("IN_USE", `${name} is used by ${users.map((a) => state.get(a)?.path ?? a).join(", ")}; they will not compile without it. rung confirm-delete ${shellPath(st.path)} --force deletes it anyway`);
   await bridge.deleteObject(address, st.tiaFingerprint, randomUUID());
@@ -1419,6 +1497,11 @@ export async function confirmDelete(
   state.remove(address);
   await state.flush();
   return { users };
+}
+
+function missingConflictFile(error: NodeJS.ErrnoException): null {
+  if (error.code !== "ENOENT") throw error;
+  return null;
 }
 
 /**
@@ -1452,6 +1535,7 @@ export async function resolveConflict(root: string, state: StateStore, path: str
   }
   // TIA Portal's side came in another form (a tag table that became .tags.st)
   const tiaForm = st.conflict?.tiaForm;
+  let resolved: ObjectState;
   if (mode === "theirs") {
     const blobs = new BlobStore(root);
     for (const f of tiaFiles)
@@ -1464,16 +1548,16 @@ export async function resolveConflict(root: string, state: StateStore, path: str
         await mkdir(join(recoveryDir, dirname(f.path)), { recursive: true });
         await rename(from, join(recoveryDir, f.path));
       }
-    state.upsert({ ...st, files: tiaFiles, fileHash: bundleHash(tiaFiles), path: tiaFiles.find((f) => f.role === "primary")?.path ?? st.path, ...(tiaForm ? { form: tiaForm } : {}), tiaFingerprint, status: "synced", conflict: undefined });
+    resolved = { ...st, files: tiaFiles, fileHash: bundleHash(tiaFiles), path: tiaFiles.find((f) => f.role === "primary")?.path ?? st.path, ...(tiaForm ? { form: tiaForm } : {}), tiaFingerprint, status: "synced", conflict: undefined };
   } else if (tiaForm) {
     // ours / merged across a form change: the person's file (its form) is sent against TIA's current version;
     // TIA's answer then brings the new form. The .tia helper files show TIA's side meanwhile.
-    state.upsert({ ...st, tiaFingerprint, status: "fileDirty", conflict: undefined });
+    resolved = { ...st, tiaFingerprint, status: "fileDirty", conflict: undefined };
   } else {
-    const markers = /^<<<<<<< file$/m;
+    const markers = /^(?:<<<<<<< file|\|{7} base|=======|>>>>>>> tia)[ \t]*\r?$/m;
     for (const f of tiaFiles) {
-      const primary = await readFile(rel2abs(root, f.path), "utf8").catch(() => "");
-      const merged = await readFile(rel2abs(root, f.path + ".conflict"), "utf8").catch(() => null);
+      const primary = await readFile(rel2abs(root, f.path), "utf8").catch(missingConflictFile) ?? "";
+      const merged = await readFile(rel2abs(root, f.path + ".conflict"), "utf8").catch(missingConflictFile);
       if (mode === "merged" && merged !== null && !markers.test(merged)) {
         // the user merged inside the .conflict file; it becomes the file (the old one is kept for recovery)
         await replaceGuarded(rel2abs(root, f.path), Buffer.from(merged, "utf8"), { expectedHash: await diskHash(root, f.path), recoveryDir, force: true });
@@ -1481,20 +1565,21 @@ export async function resolveConflict(root: string, state: StateStore, path: str
         throw new WorkspaceError("CONFLICT_MARKERS", `${f.path} still contains conflict markers${merged !== null ? ` (so does ${f.path}.conflict)` : ""}`);
       } else if (
         mode === "merged" &&
-        merged !== null &&
-        markers.test(merged) &&
-        (st.conflict?.local?.[f.path] !== undefined ? (await diskHash(root, f.path)) === st.conflict.local[f.path] : normalizeText(primary) === normalizeText(fileSide(merged)))
+        (st.conflict?.local?.[f.path] !== undefined ? (await diskHash(root, f.path)) === st.conflict.local[f.path] : merged !== null && normalizeText(primary) === normalizeText(fileSide(merged)))
       ) {
         // nothing was merged: the file is as it was when the conflict came (an older state: still only its own
         // side). Taken as it is, TIA Portal's side would be lost
+        const detail = merged === null
+          ? `${f.path} still matches your side of the conflict: merge into ${f.path}`
+          : `${f.path}.conflict still contains conflict markers: merge it there, or merge into ${f.path} and delete ${f.path}.conflict`;
         throw new WorkspaceError(
           "CONFLICT_MARKERS",
-          `${f.path}.conflict still contains conflict markers: merge it there, or merge into ${f.path} and delete ${f.path}.conflict; rung resolve ${f.path} --ours keeps your file; rung resolve ${f.path} --theirs takes TIA Portal's`,
+          `${detail}; rung resolve ${f.path} --ours keeps your file; rung resolve ${f.path} --theirs takes TIA Portal's`,
         );
       }
     }
     // Base = the TIA version the conflict saw: the next pass sees "file modified, TIA unchanged" and imports.
-    state.upsert({ ...st, files: tiaFiles, fileHash: bundleHash(tiaFiles), tiaFingerprint, status: "fileDirty", conflict: undefined });
+    resolved = { ...st, files: tiaFiles, fileHash: bundleHash(tiaFiles), tiaFingerprint, status: "fileDirty", conflict: undefined };
   }
   // the helper files go to .rung/recovery instead of being deleted: nothing a person typed is lost
   for (const f of tiaFiles)
@@ -1502,8 +1587,9 @@ export async function resolveConflict(root: string, state: StateStore, path: str
       const from = rel2abs(root, f.path + suffix);
       if (!existsSync(from)) continue;
       await mkdir(join(recoveryDir, dirname(f.path)), { recursive: true });
-      await rename(from, join(recoveryDir, f.path + suffix)).catch(() => unlink(from).catch(() => {}));
+      await rename(from, join(recoveryDir, f.path + suffix));
     }
+  state.upsert(resolved);
   await state.flush();
 }
 

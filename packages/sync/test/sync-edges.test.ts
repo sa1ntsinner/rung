@@ -203,7 +203,7 @@ describe("sync and watch: the edges", () => {
       writeFileSync(fileB, b);
       const r = await t.pass();
       expect(r.created).toBe(0);
-      expect(r.diagnostics.filter((d) => d.code === "CAME_BACK").map((d) => d.message.split(";")[0])).toEqual(["A was deleted in TIA Portal", "B is gone from TIA Portal (renamed or deleted there)"]);
+      expect(r.diagnostics.filter((d) => d.code === "CAME_BACK").map((d) => d.message.split(";")[0])).toEqual(["A was deleted by rung", "B is gone from TIA Portal (renamed or deleted there)"]);
       // changed, it is meant as a new block
       writeFileSync(fileA, a.replace("#x := 1;", "#x := 2;"));
       expect((await t.pass()).created).toBe(1);

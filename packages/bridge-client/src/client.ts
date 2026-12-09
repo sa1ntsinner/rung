@@ -8,7 +8,10 @@ import {
   PROTOCOL_VERSION,
   type BridgeEvent,
   type CompileMessage,
+  type ScratchInput,
+  type ScratchCompileResult,
   type ConnectionOptions,
+  type ConnectionScan,
   type ConnectionTarget,
   type OnlineCredentials,
   type DownloadOutcome,
@@ -65,6 +68,12 @@ const MUTATIONS = new Set(["objects.import", "objects.delete", "objects.rename",
 const MAX_NOISE = 200;
 const MAX_MALFORMED = 50;
 
+/** The line of a crash report worth showing: an error or exception line, else the last one; never a stack frame or a runtime banner. */
+export function lastErrorLine(text: string): string | undefined {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^at\s/.test(l) && !/^Node\.js v\d/.test(l) && !/^\^+$/.test(l));
+  return lines.findLast((l) => /error|exception|denied|not found|cannot|could not|failed/i.test(l)) ?? lines.at(-1);
+}
+
 export class BridgeClient {
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
@@ -82,27 +91,40 @@ export class BridgeClient {
     private readonly child: ChildProcessWithoutNullStreams,
     private readonly opts: Required<Pick<BridgeClientOptions, "requestTimeoutMs" | "firstRequestTimeoutMs" | "maxLineBytes">> & { remote: boolean; closeTimeoutMs: number; onSlowStart?: () => void; slowStartMs?: number },
   ) {
+    let lastError = "";
+    let stderrEnded = false;
     this.exitPromise = new Promise((resolve) => {
-      const done = () => {
+      const done = (why: string) => {
         if (this.exited) return;
         this.exited = true;
-        this.failAll(new BridgeError(ErrorCodes.BRIDGE_EXITED, "rung-bridge exited"));
-        this.emit({ event: "exit", params: {} });
-        // the TIA Portal the bridge started inherits its pipes and may keep them open: let go of them, or this
-        // process waits for that TIA Portal to end
-        setTimeout(() => [child.stdout, child.stderr, child.stdin].forEach((s) => s.destroy()), 1000).unref();
-        resolve();
+        // the bridge's last words (missing Openness, a .NET error) usually arrive just after its exit
+        const finish = () => {
+          this.failAll(new BridgeError(ErrorCodes.BRIDGE_EXITED, `${why}${lastError ? `: ${lastError}` : ""}`));
+          this.emit({ event: "exit", params: {} });
+          // the TIA Portal the bridge started inherits its pipes and may keep them open: let go of them, or this
+          // process waits for that TIA Portal to end
+          setTimeout(() => [child.stdout, child.stderr, child.stdin].forEach((s) => s.destroy()), 1000).unref();
+          resolve();
+        };
+        if (stderrEnded) return finish();
+        const t = setTimeout(finish, 200);
+        child.stderr.once("end", () => { clearTimeout(t); finish(); });
       };
-      child.on("exit", done);
+      child.on("exit", (code, signal) => done(code ? `rung-bridge exited with code ${code}` : signal ? `rung-bridge was stopped (${signal})` : "rung-bridge exited"));
       child.on("error", (e) => {
         this.emit({ event: "spawn-error", params: { message: e.message } });
-        done();
+        done(`could not start ${child.spawnfile}${(e as NodeJS.ErrnoException).code === "ENOENT" ? ": the file is missing" : ` (${e.message})`}`);
       });
     });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => this.onData(chunk));
     child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (chunk: string) => this.emit({ event: "stderr", params: chunk }));
+    child.stderr.on("data", (chunk: string) => {
+      const line = lastErrorLine(chunk);
+      if (line) lastError = line.slice(0, 300);
+      this.emit({ event: "stderr", params: chunk });
+    });
+    child.stderr.on("end", () => { stderrEnded = true; });
     child.stdin.on("error", () => {}); // EPIPE after the child died surfaces via "exit"
   }
 
@@ -264,6 +286,10 @@ export class BridgeClient {
     return this.request("plc.compile", { device, addresses }) as Promise<CompileMessage[]>;
   }
 
+  compileScratch(device: string, inputs: ScratchInput[]): Promise<ScratchCompileResult> {
+    return this.request("plc.compileScratch", { device, inputs }, 600_000) as Promise<ScratchCompileResult>;
+  }
+
   compileHardware(device: string): Promise<CompileMessage[]> {
     return this.request("plc.compile", { device, hardware: true }, 600_000) as Promise<CompileMessage[]>;
   }
@@ -278,8 +304,9 @@ export class BridgeClient {
     return this.request("plc.compare", { device, ...(target ? { target } : {}), ...(credentials ? { credentials } : {}) }, 600_000) as Promise<CompareOutcome>;
   }
 
-  connections(device: string, scan = false): Promise<ConnectionOptions> {
-    return this.request("plc.connections", { device, scan }, scan ? 180_000 : 60_000) as Promise<ConnectionOptions>;
+  /** scan: the one PG/PC interface to search; no other is ever searched. */
+  connections(device: string, scan?: ConnectionScan): Promise<ConnectionOptions> {
+    return this.request("plc.connections", { device, ...(scan ? { scan } : {}) }, scan ? 180_000 : 60_000) as Promise<ConnectionOptions>;
   }
 
   /** A download can take minutes (hardware, large programs); it is never retried. */

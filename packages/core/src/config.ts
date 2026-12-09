@@ -7,6 +7,7 @@ import { writeFileAtomic } from "./atomic.js";
 import { WorkspaceError } from "./errors.js";
 import { readWrites, writesGranted } from "./writes.js";
 import { plcReadOnly } from "./plcReadOnly.js";
+import { tomlLine } from "./tomlLocation.js";
 
 export interface RungConfig {
   format: 1;
@@ -110,59 +111,67 @@ export function defaultConfig(projectPath: string, tiaVersion: EngineeringVersio
   };
 }
 
-function fail(msg: string): never {
-  throw new WorkspaceError("CONFIG_INVALID", `rung.toml: ${msg}`);
-}
-
-function table(value: unknown, path: string): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${path} must be a table`);
-  return value as Record<string, unknown>;
-}
-
-function parseWebApi(value: unknown, path: string): LiveWebApiConfig {
-  const v = table(value, path);
-  if ("password" in v) fail(`${path}.password must not be stored in rung.toml; use RUNG_WEBAPI_PASSWORD`);
-  let url: URL;
-  try { url = new URL(String(v.url)); } catch { fail(`${path}.url must be an http(s) URL`); }
-  if (typeof v.url !== "string" || !["http:", "https:"].includes(url.protocol) || url.username || url.password) fail(`${path}.url must be an http(s) URL without credentials`);
-  if (typeof v.user !== "string" || !v.user) fail(`${path}.user is required`);
-  if (v.insecure !== undefined && typeof v.insecure !== "boolean") fail(`${path}.insecure must be true or false`);
-  return { url: v.url, user: v.user, ...(v.insecure !== undefined ? { insecure: v.insecure as boolean } : {}) };
-}
-
 export function parseConfig(text: string): RungConfig {
+  function fail(msg: string, setting: string | string[]): never {
+    const line = tomlLine(text, typeof setting === "string" ? setting.split(".") : setting);
+    throw new WorkspaceError("CONFIG_INVALID", `rung.toml: ${msg}`, { line });
+  }
+  function table(value: unknown, path: string[]): Record<string, unknown> {
+    if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${path.join(".")} must be a table`, path);
+    return value as Record<string, unknown>;
+  }
+
+  function parseWebApi(value: unknown, path: string[]): LiveWebApiConfig {
+    const v = table(value, path);
+    const name = path.join(".");
+    if ("password" in v) fail(`${name}.password must not be stored in rung.toml; use RUNG_WEBAPI_PASSWORD`, [...path, "password"]);
+    let url: URL;
+    try { url = new URL(String(v.url)); } catch { fail(`${name}.url must be an http(s) URL`, [...path, "url"]); }
+    if (typeof v.url !== "string" || !["http:", "https:"].includes(url.protocol) || url.username || url.password) fail(`${name}.url must be an http(s) URL without credentials`, [...path, "url"]);
+    if (typeof v.user !== "string" || !v.user) fail(`${name}.user is required`, [...path, "user"]);
+    if (v.insecure !== undefined && typeof v.insecure !== "boolean") fail(`${name}.insecure must be true or false`, [...path, "insecure"]);
+    return { url: v.url, user: v.user, ...(v.insecure !== undefined ? { insecure: v.insecure as boolean } : {}) };
+  }
+
   let raw: Record<string, unknown>;
   try {
     raw = parse(text) as Record<string, unknown>;
   } catch (e) {
-    fail(String(e));
+    // smol-toml's message ends with a code frame; the line number says it in one line
+    const { line, message } = e as { line?: number; message?: string };
+    const what = String(message ?? e).split("\n")[0]!.replace(/^Invalid TOML document: /, "");
+    throw new WorkspaceError("CONFIG_INVALID", `rung.toml: ${line ? `line ${line}: ` : ""}${what}`, { line: line ?? 1 });
   }
-  if (raw.format !== 1) fail(`unsupported format ${String(raw.format)}`);
+  if (raw.format === undefined) fail("the line format = 1 is missing", "format");
+  if (typeof raw.format === "number" && raw.format > 1) fail(`a newer rung wrote this file (format ${raw.format}); update rung to work in this workspace`, "format");
+  if (raw.format !== 1) fail(`unsupported format ${typeof raw.format === "object" ? JSON.stringify(raw.format) : String(raw.format)}`, "format");
   const project = raw.project as Record<string, unknown> | undefined;
-  if (!project || typeof project.path !== "string" || !project.path) fail("project.path is required");
-  if (!ENGINEERING_VERSIONS.includes(project.tiaVersion as EngineeringVersion)) fail("project.tiaVersion must be V18, V19, V20, V21 or CODESYS");
+  if (!project || typeof project.path !== "string" || !project.path) fail("project.path is required", "project.path");
+  if (!ENGINEERING_VERSIONS.includes(project.tiaVersion as EngineeringVersion)) fail("project.tiaVersion must be V18, V19, V20, V21 or CODESYS", "project.tiaVersion");
   const bridge = (raw.bridge ?? {}) as Record<string, unknown>;
-  if (bridge.command !== undefined && typeof bridge.command !== "string") fail("bridge.command must be a path");
-  if (bridge.host !== undefined && (typeof bridge.host !== "string" || !/^[^\s"']+$/.test(bridge.host))) fail("bridge.host must be an ssh destination such as elmir@tia-pc");
+  if (bridge.command !== undefined && typeof bridge.command !== "string") fail("bridge.command must be a path", "bridge.command");
+  if (bridge.host !== undefined && (typeof bridge.host !== "string" || !/^[^\s"']+$/.test(bridge.host))) fail("bridge.host must be an ssh destination such as elmir@tia-pc", "bridge.host");
+  if (Array.isArray(bridge.args) && bridge.args.some((a) => typeof a === "object")) fail("bridge.args must be a list of strings", "bridge.args");
   const base = defaultConfig(project.path, project.tiaVersion as EngineeringVersion, (bridge.command as string | undefined) ?? "");
   const sync = { ...base.sync, ...((raw.sync as object) ?? {}) } as RungConfig["sync"];
-  if (!(sync.pollMs >= 250)) fail("sync.pollMs must be >= 250");
-  if (!["fingerprint", "vci"].includes(sync.detect)) fail("sync.detect must be fingerprint or vci");
-  if (!["affected", "none", "all"].includes(sync.compile)) fail("sync.compile must be affected, none or all");
-  if (!["confirm", "never"].includes(sync.delete)) fail("sync.delete must be confirm or never");
-  if (!["auto", "manual"].includes(sync.import)) fail("sync.import must be auto or manual");
-  if (!["after-import", "never"].includes(sync.save)) fail("sync.save must be after-import or never");
-  if (!["daily", "off"].includes(sync.backup)) fail("sync.backup must be daily or off");
-  if (sync.backupDir !== undefined && typeof sync.backupDir !== "string") fail("sync.backupDir must be a folder path");
+  if (!(typeof sync.pollMs === "number" && sync.pollMs >= 250)) fail("sync.pollMs must be >= 250", "sync.pollMs");
+  if (!["fingerprint", "vci"].includes(sync.detect)) fail("sync.detect must be fingerprint or vci", "sync.detect");
+  if (!["affected", "none", "all"].includes(sync.compile)) fail("sync.compile must be affected, none or all", "sync.compile");
+  if (!["confirm", "never"].includes(sync.delete)) fail("sync.delete must be confirm or never", "sync.delete");
+  if (!["auto", "manual"].includes(sync.import)) fail("sync.import must be auto or manual", "sync.import");
+  if (!["after-import", "never"].includes(sync.save)) fail("sync.save must be after-import or never", "sync.save");
+  if (!["daily", "off"].includes(sync.backup)) fail("sync.backup must be daily or off", "sync.backup");
+  if (sync.backupDir !== undefined && typeof sync.backupDir !== "string") fail("sync.backupDir must be a folder path", "sync.backupDir");
   const plc: Record<string, PlcConnection> = {};
   for (const [name, v] of Object.entries((raw.plc ?? {}) as Record<string, Record<string, unknown>>)) {
-    if (typeof v !== "object" || v === null) fail(`plc.${name} must be a table`);
-    if (typeof v.mode !== "string" || typeof v.pc_interface !== "string") fail(`plc.${name} needs mode and pc_interface (run rung interfaces)`);
+    const path = ["plc", name];
+    if (typeof v !== "object" || v === null) fail(`plc.${name} must be a table`, path);
+    if (typeof v.mode !== "string" || typeof v.pc_interface !== "string") fail(`plc.${name} needs mode and pc_interface (run rung interfaces)`, [...path, typeof v.mode !== "string" ? "mode" : "pc_interface"]);
     const n = v.pc_interface_number ?? 1;
-    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) fail(`plc.${name}.pc_interface_number must be a positive integer`);
-    if (v.target_interface !== undefined && typeof v.target_interface !== "string") fail(`plc.${name}.target_interface must be a string`);
-    if (v.address !== undefined && (typeof v.address !== "string" || !isIPv4(v.address))) fail(`plc.${name}.address must be an IPv4 address`);
-    if (v.read_only !== undefined && typeof v.read_only !== "boolean") fail(`plc.${name}.read_only must be true or false`);
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1) fail(`plc.${name}.pc_interface_number must be a positive integer`, [...path, "pc_interface_number"]);
+    if (v.target_interface !== undefined && typeof v.target_interface !== "string") fail(`plc.${name}.target_interface must be a string`, [...path, "target_interface"]);
+    if (v.address !== undefined && (typeof v.address !== "string" || !isIPv4(v.address))) fail(`plc.${name}.address must be an IPv4 address`, [...path, "address"]);
+    if (v.read_only !== undefined && typeof v.read_only !== "boolean") fail(`plc.${name}.read_only must be true or false`, [...path, "read_only"]);
     plc[name] = { mode: v.mode, pcInterface: v.pc_interface, pcInterfaceNumber: n, ...(v.read_only !== undefined ? { readOnly: v.read_only as boolean } : {}), ...(typeof v.target_interface === "string" ? { targetInterface: v.target_interface } : {}), ...(typeof v.address === "string" ? { address: v.address } : {}) };
   }
   const rawDl = (raw.download ?? {}) as Record<string, unknown>;
@@ -175,41 +184,45 @@ export function parseConfig(text: string): RungConfig {
     confirm: rawDl.confirm ?? base.download.confirm,
     compileFirst: rawDl.compile_first ?? base.download.compileFirst,
   } as DownloadSettings;
-  for (const k of ["enabled", "startAfter", "onlyChanges", "hardware", "compileFirst"] as const) if (typeof download[k] !== "boolean") fail(`download.${k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())} must be true or false`);
-  if (!Array.isArray(download.allow) || !download.allow.every((a) => typeof a === "string")) fail("download.allow must be a list of names such as \"stop-cpu\"");
-  if (!["type-name", "yes-no"].includes(download.confirm)) fail("download.confirm must be type-name or yes-no");
+  for (const k of ["enabled", "startAfter", "onlyChanges", "hardware", "compileFirst"] as const) if (typeof download[k] !== "boolean") {
+    const key = `download.${k.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}`;
+    fail(`${key} must be true or false`, key);
+  }
+  if (!Array.isArray(download.allow) || !download.allow.every((a) => typeof a === "string")) fail("download.allow must be a list of names such as \"stop-cpu\"", "download.allow");
+  if (!["type-name", "yes-no"].includes(download.confirm)) fail("download.confirm must be type-name or yes-no", "download.confirm");
   const rawTia = (raw.tia ?? {}) as Record<string, unknown>;
   const tia = { start: (rawTia.start ?? base.tia.start) as RungConfig["tia"]["start"] };
-  if (!["headless", "never"].includes(tia.start)) fail('tia.start must be "headless" or "never"');
+  if (!["headless", "never"].includes(tia.start)) fail('tia.start must be "headless" or "never"', "tia.start");
   const devices = raw.devices ?? [];
-  if (!Array.isArray(devices) || !devices.every((d) => typeof d === "string" && d)) fail("devices must be a list of names");
+  if (!Array.isArray(devices) || !devices.every((d) => typeof d === "string" && d)) fail("devices must be a list of names", "devices");
   const ro = (raw.readOnly ?? {}) as Record<string, unknown>;
-  for (const k of ["failsafe", "knowHow", "system", "graph"]) if (ro[k] === false) fail(`readOnly.${k} cannot be disabled in this version`);
+  for (const k of ["failsafe", "knowHow", "system", "graph"]) if (ro[k] === false) fail(`readOnly.${k} cannot be disabled in this version`, ["readOnly", k]);
   let live: RungConfig["live"];
   if (raw.live !== undefined) {
-    const v = table(raw.live, "live");
-    if ("password" in v) fail("live.password must not be stored in rung.toml");
+    const v = table(raw.live, ["live"]);
+    if ("password" in v) fail("live.password must not be stored in rung.toml", "live.password");
     const targets: Record<string, LivePlcConfig> = {};
-    if (v.plc !== undefined) for (const [name, entry] of Object.entries(table(v.plc, "live.plc"))) {
-      const p = table(entry, `live.plc.${name}`);
-      if ("password" in p) fail(`live.plc.${name}.password must not be stored in rung.toml; use RUNG_PLC_PASSWORD`);
-      if (p.transport !== "s7commplus" && p.transport !== "webapi") fail(`live.plc.${name}.transport must be s7commplus or webapi`);
-      if (typeof p.address !== "string" || !isIPv4(p.address)) fail(`live.plc.${name}.address must be a canonical IPv4 literal`);
-      if (p.allow_writes !== undefined && typeof p.allow_writes !== "boolean") fail(`live.plc.${name}.allow_writes must be true or false`);
-      if (p.read_only !== undefined && typeof p.read_only !== "boolean") fail(`live.plc.${name}.read_only must be true or false`);
-      if (p.certificate_sha256 !== undefined && (typeof p.certificate_sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(p.certificate_sha256))) fail(`live.plc.${name}.certificate_sha256 must be a SHA-256 fingerprint`);
-      if (p.user !== undefined && (typeof p.user !== "string" || !p.user)) fail(`live.plc.${name}.user must be a nonempty string`);
-      const webapi = p.webapi === undefined ? undefined : parseWebApi(p.webapi, `live.plc.${name}.webapi`);
-      if (webapi && new URL(webapi.url).hostname !== p.address) fail(`live.plc.${name}.webapi must bind to the same PLC address`);
-      if (p.transport === "webapi" && !webapi) fail(`live.plc.${name}.webapi is required`);
+    if (v.plc !== undefined) for (const [name, entry] of Object.entries(table(v.plc, ["live", "plc"]))) {
+      const path = ["live", "plc", name];
+      const p = table(entry, path);
+      if ("password" in p) fail(`live.plc.${name}.password must not be stored in rung.toml; use RUNG_PLC_PASSWORD`, [...path, "password"]);
+      if (p.transport !== "s7commplus" && p.transport !== "webapi") fail(`live.plc.${name}.transport must be s7commplus or webapi`, [...path, "transport"]);
+      if (typeof p.address !== "string" || !isIPv4(p.address)) fail(`live.plc.${name}.address must be a canonical IPv4 literal`, [...path, "address"]);
+      if (p.allow_writes !== undefined && typeof p.allow_writes !== "boolean") fail(`live.plc.${name}.allow_writes must be true or false`, [...path, "allow_writes"]);
+      if (p.read_only !== undefined && typeof p.read_only !== "boolean") fail(`live.plc.${name}.read_only must be true or false`, [...path, "read_only"]);
+      if (p.certificate_sha256 !== undefined && (typeof p.certificate_sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(p.certificate_sha256))) fail(`live.plc.${name}.certificate_sha256 must be a SHA-256 fingerprint`, [...path, "certificate_sha256"]);
+      if (p.user !== undefined && (typeof p.user !== "string" || !p.user)) fail(`live.plc.${name}.user must be a nonempty string`, [...path, "user"]);
+      const webapi = p.webapi === undefined ? undefined : parseWebApi(p.webapi, [...path, "webapi"]);
+      if (webapi && new URL(webapi.url).hostname !== p.address) fail(`live.plc.${name}.webapi must bind to the same PLC address`, [...path, "webapi"]);
+      if (p.transport === "webapi" && !webapi) fail(`live.plc.${name}.webapi is required`, [...path, "webapi"]);
       targets[name] = { transport: p.transport, address: p.address, allowWrites: p.allow_writes === true,
         ...(p.read_only !== undefined ? { readOnly: p.read_only as boolean } : {}),
         ...(p.certificate_sha256 ? { certificateSha256: (p.certificate_sha256 as string).toUpperCase() } : {}),
         ...(p.user ? { user: p.user as string } : {}), ...(webapi ? { webapi } : {}) };
     }
-    const webapi = v.webapi === undefined ? undefined : parseWebApi(v.webapi, "live.webapi");
+    const webapi = v.webapi === undefined ? undefined : parseWebApi(v.webapi, ["live", "webapi"]);
     const boundDevices = new Set([...devices as string[], ...Object.keys(plc), ...Object.keys(targets)]);
-    if (webapi && boundDevices.size > 1) fail("live.webapi must be bound per PLC in a multi-PLC workspace (live.plc.<device>.webapi)");
+    if (webapi && boundDevices.size > 1) fail("live.webapi must be bound per PLC in a multi-PLC workspace (live.plc.<device>.webapi)", "live.webapi");
     live = { ...(webapi ? { webapi } : {}), ...(v.plc !== undefined ? { plc: targets } : {}) };
   }
   return {

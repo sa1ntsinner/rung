@@ -255,8 +255,7 @@ export class OwnerClient {
     }
     if (info.protocol !== OWNER_PROTOCOL || !alive(info.pid)) return null;
     try {
-      // owner.json travels with the folder (a clone, a zip): its pipe could name another program's pipe or one on
-      // another computer (\\host\pipe\…, which logs in with the person's Windows account). Only rung's own name counts.
+      // The marker is workspace data. Live credentials may only go to this workspace's local broker.
       const pipe = await pipeName(root, options.service);
       if (info.pipe !== pipe) return null;
       const sock = await new Promise<Socket>((resolve, reject) => {

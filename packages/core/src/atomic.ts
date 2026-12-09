@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, mkdir, open, readFile, rename, unlink, link, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { chmod, copyFile, mkdir, open, readFile, rename, unlink, link, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { WorkspaceError } from "./errors.js";
 
@@ -15,7 +16,13 @@ export function normalizeText(s: string): string {
   return t;
 }
 
+/** Siemens external sources need a UTF-8 BOM when they contain non-ASCII text. */
+export function sourceWithBom(path: string, text: string): string {
+  return /\.(?:scl|stl|awl|db|udt)$/i.test(path) && !text.startsWith("\uFEFF") && /[^\x00-\x7f]/.test(text) ? "\uFEFF" + text : text;
+}
+
 const RETRYABLE = new Set(["EPERM", "EBUSY", "EACCES"]);
+const LINK_UNAVAILABLE = new Set(["EXDEV", "ENOTSUP", "EPERM", "ENOSYS"]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Windows antivirus/indexers briefly lock fresh files; retry a bounded number of times. */
@@ -36,10 +43,15 @@ async function writeTemp(target: string, data: string | Uint8Array): Promise<str
   const tmp = join(dirname(target), `.${basename(target)}.rung-tmp-${randomBytes(6).toString("hex")}`);
   const fh = await open(tmp, "wx");
   try {
-    await fh.writeFile(data);
-    await fh.sync();
-  } finally {
-    await fh.close();
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
   }
   return tmp;
 }
@@ -92,16 +104,13 @@ export async function replaceGuarded(path: string, data: string | Uint8Array, op
     if (await exists(path)) {
       mode = (await stat(path)).mode & 0o777; // a read-only file stays read-only
       await mkdir(opts.recoveryDir, { recursive: true });
-      preimage = join(opts.recoveryDir, `${Date.now()}-${randomBytes(4).toString("hex")}-${basename(path)}`);
-      await retry(() => rename(path, preimage!));
+      const saved = join(opts.recoveryDir, `${Date.now()}-${randomBytes(4).toString("hex")}-${basename(path)}`);
+      await retry(() => rename(path, saved));
+      preimage = saved;
       const captured = sha256(await readFile(preimage));
       // the same text with other line endings (a git checkout with core.autocrlf) is what was expected
       const unexpected = opts.expectedHash === "absent" || (captured !== opts.expectedHash && sha256(normalizeText((await readFile(preimage)).toString("utf8"))) !== opts.expectedHash);
-      if (unexpected && !opts.force) {
-        // put the user's file back where it was, unless something recreated it meanwhile
-        if (!(await exists(path))) await retry(() => rename(preimage!, path));
-        throw new WorkspaceError("LOCAL_CHANGES", `${path} changed locally; not overwritten`);
-      }
+      if (unexpected && !opts.force) throw new WorkspaceError("LOCAL_CHANGES", `${path} changed locally; not overwritten`);
     }
     try {
       // link fails with EEXIST if an editor recreated the file; no retry on EPERM (no hard links on FAT/exFAT/shares)
@@ -110,17 +119,29 @@ export async function replaceGuarded(path: string, data: string | Uint8Array, op
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "EEXIST") throw new WorkspaceError("LOCAL_CHANGES", `${path} was recreated during publication; new content kept at ${tmp}`);
-      if (code === "EXDEV" || code === "ENOTSUP" || code === "EPERM" || code === "ENOSYS") {
-        if (await exists(path)) throw new WorkspaceError("LOCAL_CHANGES", `${path} was recreated during publication`);
-        await retry(() => rename(tmp, path)); // filesystems without hard links
-      } else throw e;
+      if (code && LINK_UNAVAILABLE.has(code))
+        throw new WorkspaceError("RECOVERY_REQUIRED", `Could not publish ${path}: the filesystem refused hard links (${code})`);
+      throw e;
     }
     if (mode !== undefined && !(mode & 0o200)) await chmod(path, mode).catch(() => {});
     return preimage ? { preimage } : {};
   } catch (e) {
-    // Never leave the destination empty: if the new file did not land, put the previous one back.
-    if (preimage && !(await exists(path))) await retry(() => rename(preimage!, path)).catch(() => {});
     if (!(e instanceof WorkspaceError && e.message.includes(tmp))) await unlink(tmp).catch(() => {});
+    if (preimage) {
+      try {
+        // Restore only if the destination is still free. The retained copy survives a concurrent save.
+        try {
+          await link(preimage, path);
+          await unlink(preimage).catch(() => {});
+        } catch (restore) {
+          const code = (restore as NodeJS.ErrnoException).code;
+          if (!code || !LINK_UNAVAILABLE.has(code)) throw restore;
+          await copyFile(preimage, path, constants.COPYFILE_EXCL);
+        }
+      } catch {
+        throw new WorkspaceError("RECOVERY_REQUIRED", `${(e as Error).message}. The previous file is at ${preimage}`);
+      }
+    }
     throw e;
   }
 }

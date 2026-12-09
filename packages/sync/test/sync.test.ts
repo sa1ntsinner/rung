@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { rename } from "node:fs/promises";
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, readFileSync, renameSync, writeFileSync, existsSync, unlinkSync, mkdirSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,19 +10,28 @@ import { pull, syncOnce, syncQuick, confirmDelete, resolveConflict, restoreFile 
 import { referencedNames, withoutLayout } from "../src/sync.js";
 import { FakeBridge } from "./fake-bridge.js";
 
+vi.mock("node:fs/promises", async (load) => {
+  const fs = await load<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
+
 /** TIA stand-in with import/compile/delete. `canon` models TIA re-formatting imported source. */
 class TiaFake extends FakeBridge {
   canon: (s: string) => string = (s) => s;
-  imports: { address: string; expected: string; text: string }[] = [];
+  imports: { address: string; expected: string; text: string; base?: string }[] = [];
   deletes: string[] = [];
   compileCalls: string[][] = [];
   failImport = new Map<string, string>();
+  failMessage = new Map<string, string>();
   compileErrors = new Map<string, string>();
   hangImport = false;
   /** the rung process dies (Ctrl+C) before or after TIA Portal carried out the import */
   killed: "before" | "after" | undefined;
   /** TIA Portal took the import, but its answer is this error (another Openness client replaced the block meanwhile) */
   failAfter: string | undefined;
+  /** what the bridge adds to an import's answer (SAVE_FAILED, SAVE_HELD) */
+  importWarnings: string[] = [];
+  newIdOnImport = false;
 
   /** the operations TIA Portal committed: the bridge's receipts (undefined: a bridge that keeps none) */
   landed: Set<string> | undefined = new Set();
@@ -31,11 +41,11 @@ class TiaFake extends FakeBridge {
 
   async importObject(address: string, form: string, path: string, expected: string, op = ""): Promise<ExportResult> {
     const text = readFileSync(path, "utf8");
-    this.imports.push({ address, expected, text });
+    this.imports.push({ address, expected, text, ...(existsSync(path + ".rung-base") ? { base: readFileSync(path + ".rung-base", "utf8") } : {}) });
     if (this.hangImport) throw new BridgeError("OUTCOME_UNKNOWN", "timed out");
     if (this.killed === "before") throw new Error("killed");
     const code = this.failImport.get(address);
-    if (code) throw new BridgeError(code, "import refused: " + code);
+    if (code) throw new BridgeError(code, this.failMessage.get(address) ?? "import refused: " + code);
     const o = this.objects.get(address);
     if (expected === "absent") {
       if (o) throw new BridgeError("STALE_REVISION", "exists");
@@ -46,12 +56,15 @@ class TiaFake extends FakeBridge {
       const files: Record<string, string> = { ["." + form]: this.canon(text) };
       for (const [suffix, content] of Object.entries(o.files)) if (suffix !== "." + form) files[suffix] = content;
       this.edit(address, files);
+      // TIA Portal generates a block from a source anew: an interface change gives it a new identity
+      if (this.newIdOnImport) this.objects.get(address)!.id = `id-new-${this.imports.length}`;
     }
     this.landed?.add(op);
     if (this.killed === "after") throw new Error("killed"); // TIA Portal has it; rung never heard back
     if (this.failAfter) throw new BridgeError(this.failAfter, "No object at " + address);
     const dir = mkdtempSync(join(tmpdir(), "rung-bridge-out-"));
-    return this.exportObject(address, "auto", dir);
+    const r = await this.exportObject(address, "auto", dir);
+    return this.importWarnings.length ? { ...r, warnings: [...(r.warnings ?? []), ...this.importWarnings] } : r;
   }
   async compile(_device: string, addresses: string[] = []): Promise<CompileMessage[]> {
     this.compileCalls.push(addresses);
@@ -99,6 +112,23 @@ function setup(fill?: (b: TiaFake) => void, cfg: (c: RungConfig) => void = () =>
 const pA = "plc/PLC_1/blocks/Fx_A.scl";
 
 describe("syncOnce", () => {
+  it("sends a non-ASCII external source with a UTF-8 BOM and leaves the file's bytes alone", async () => {
+    const t = setup();
+    await t.sync();
+    const edited = srcA.replace("#x := 1;", "#x := 1; // Überwachung");
+    t.write(pA, edited);
+    expect(await t.sync(2000)).toMatchObject({ imported: 1, warnings: [] });
+    expect(t.bridge.imports[0]?.text).toBe("\uFEFF" + edited.replaceAll("\n", "\r\n"));
+    expect(t.read(pA)).toBe(edited);
+    expect(await t.sync(3000)).toMatchObject({ imported: 0, exported: 0, warnings: [] });
+    expect(t.read(pA)).toBe(edited);
+    // a file saved with a BOM keeps it
+    t.write(pA, "\uFEFF" + edited.replace("Überwachung", "Überwachung 2"));
+    expect(await t.sync(4000)).toMatchObject({ imported: 1, warnings: [] });
+    expect(t.read(pA)).toBe("\uFEFF" + edited.replace("Überwachung", "Überwachung 2"));
+    expect(await t.sync(5000)).toMatchObject({ imported: 0, exported: 0, warnings: [] });
+  });
+
   it("behaves like pull on a fresh workspace", async () => {
     const t = setup();
     const r = await t.sync();
@@ -133,6 +163,24 @@ describe("syncOnce", () => {
     const back = await t.sync(3000);
     expect(back.warnings).toEqual([]);
     expect(t.read(pA)).toContain("#z := 30;");
+  });
+
+  it("a call TIA Portal only filled with placeholders after the callee's interface changed is no edit of TIA's: the file's call goes in", async () => {
+    // V21, measured: LO renamed to Low in Fx_Lim, the call edited the same way in the file; Fx_Lim's import made TIA
+    // Portal add "Low:=_real_in_" to the call in its own copy, and the file's import of the caller was refused as stale
+    const call = (args: string) => `FUNCTION "Fx_A" : Void\nBEGIN\n  #x := "Fx_Lim"(IN := #x, ${args});\n  #y := 2;\nEND_FUNCTION\n`;
+    const t = setup((b) => b.add(A, { content: call("LO := 0.0, HI := 1.0") }));
+    await t.sync();
+    t.write(pA, call("Low := 0.0, HI := 1.0"));
+    t.bridge.edit(A, { ".scl": call("LO := 0.0, Low:=_real_in_, HI := 1.0") });
+    const r = await t.sync(2000);
+    expect(r.conflicts).toBe(0);
+    expect(t.read(pA)).toBe(call("Low := 0.0, HI := 1.0"));
+    expect(t.bridge.imports.map((i) => i.text)).toEqual([call("Low := 0.0, HI := 1.0")]);
+    // anything else TIA Portal changed on that line is still a conflict
+    t.write(pA, call("Low := 0.5, HI := 1.0"));
+    t.bridge.edit(A, { ".scl": call("Low := 0.0, HI := 2.0, Q => _bool_out_") });
+    expect((await t.sync(3000)).conflicts).toBe(1);
   });
 
   it("imports a file edit, rewrites the file canonically and then stays quiet (no loop)", async () => {
@@ -232,6 +280,64 @@ describe("syncOnce", () => {
     expect(conflict).toContain("#z := 33;"); // TIA's z merged cleanly into the .conflict
     const err = await t.withState((s) => resolveConflict(t.root, s, pA, "merged")).catch((e: Error) => e);
     expect((err as Error).message).toMatch(/still contains conflict markers/);
+  });
+
+  it("refuses a partly edited merge helper after its opening marker is removed", async () => {
+    const t = setup();
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 21;"));
+    t.bridge.edit(A, { ".scl": srcA.replace("#y := 2;", "#y := 22;") });
+    await t.sync();
+    t.write(pA + ".conflict", t.read(pA + ".conflict").replace("<<<<<<< file", ""));
+    await expect(t.withState((s) => resolveConflict(t.root, s, pA, "merged"))).rejects.toMatchObject({ code: "CONFLICT_MARKERS" });
+    expect(t.bridge.imports).toEqual([]);
+  });
+
+  it("removing the helper alone cannot resolve an unchanged workspace file as merged", async () => {
+    const t = setup();
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 21;"));
+    t.bridge.edit(A, { ".scl": srcA.replace("#y := 2;", "#y := 22;") });
+    await t.sync();
+    unlinkSync(t.f(pA + ".conflict"));
+    await expect(t.withState((s) => resolveConflict(t.root, s, pA, "merged"))).rejects.toMatchObject({ code: "CONFLICT_MARKERS" });
+    await t.sync();
+    expect(t.bridge.imports).toEqual([]);
+    t.write(pA, srcA.replace("#y := 2;", "#y := 23;"));
+    await t.withState((s) => resolveConflict(t.root, s, pA, "merged"));
+    expect((await t.sync()).imported).toBe(1);
+  });
+
+  it("keeps the conflict pending when the merge helper cannot be read", async () => {
+    const t = setup();
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 21;"));
+    t.bridge.edit(A, { ".scl": srcA.replace("#y := 2;", "#y := 22;") });
+    await t.sync();
+    renameSync(t.f(pA + ".conflict"), t.f(pA + ".saved"));
+    mkdirSync(t.f(pA + ".conflict"));
+    await expect(t.withState((s) => resolveConflict(t.root, s, pA, "merged"))).rejects.toThrow();
+    await t.withState(async (s) => expect(s.get(A)?.status).toBe("conflicted"));
+  });
+
+  it("preserves an edited helper and its pending conflict when the recovery move fails", async () => {
+    const t = setup();
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 21;"));
+    t.bridge.edit(A, { ".scl": srcA.replace("#y := 2;", "#y := 22;") });
+    await t.sync();
+    t.write(pA + ".conflict", "work in progress");
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(rename).mockImplementation((from, to) => String(from) === t.f(pA + ".conflict")
+      ? Promise.reject(new Error("recovery move failed")) : fs.rename(from, to));
+    try {
+      await expect(t.withState((s) => resolveConflict(t.root, s, pA, "ours"))).rejects.toThrow("recovery move failed");
+    } finally {
+      vi.mocked(rename).mockReset();
+    }
+    expect(t.read(pA + ".conflict")).toBe("work in progress");
+    await t.withState(async (s) => expect(s.get(A)?.status).toBe("conflicted"));
+    await t.withState((s) => resolveConflict(t.root, s, pA, "ours"));
   });
 
   it("resolve --merged takes a hand-merged .conflict file and keeps a recovery copy of the rest", async () => {
@@ -472,6 +578,105 @@ describe("syncOnce", () => {
     expect(r.diagnostics).toContainEqual(expect.objectContaining({ address: T, code: "IMPORT_FAILED" }));
     expect(r.diagnostics).toContainEqual(expect.objectContaining({ address: "plc:PLC_1/blocks/Fx_User", code: "DEPENDENCY_BLOCKED" }));
     expect(t.bridge.imports.map((i) => i.address)).toEqual([T]);
+  });
+
+  it("a block TIA Portal generated anew on import is still recognised when it is renamed in TIA Portal later", async () => {
+    const t = setup();
+    t.bridge.identities = true;
+    await t.sync();
+    t.bridge.newIdOnImport = true;
+    t.write(pA, "changed\n");
+    expect((await t.sync()).imported).toBe(1);
+    await t.bridge.renameInTia(A, "plc:PLC_1/blocks/Fx_Renamed");
+    const r = await t.sync();
+    expect(r.warnings).toContainEqual(expect.objectContaining({ code: "RENAMED_IN_TIA" }));
+    expect(r.removed).toBe(0);
+  });
+
+  it("an update goes with the text TIA Portal last exported, for a start-value check when TIA Portal cannot export it", async () => {
+    const t = setup();
+    await t.sync();
+    t.write(pA, "changed\n");
+    await t.sync();
+    expect(t.bridge.imports.at(-1)!.base).toBe(srcA);
+    // a base exported while TIA Portal held the block uncompiled was never checked itself: it proves nothing
+    t.bridge.objects.get(A)!.entry.isConsistent = false;
+    t.bridge.edit(A, { ".scl": "in tia\n" });
+    await t.sync();
+    t.write(pA, "changed again\n");
+    await t.sync();
+    expect(t.bridge.imports.at(-1)!.base).toBeUndefined();
+  });
+
+  it("an import TIA Portal did not save says so", async () => {
+    const t = setup();
+    await t.sync();
+    t.write(pA, "changed\n");
+    t.bridge.importWarnings = ["SAVE_HELD"];
+    const r = await t.sync();
+    expect(r.imported).toBe(1);
+    expect(r.warnings).toContainEqual(expect.objectContaining({ address: A, code: "SAVE_HELD", message: expect.stringMatching(/unsaved changes of its own/) }));
+    t.write(pA, "changed again\n");
+    t.bridge.importWarnings = ["SAVE_FAILED"];
+    expect((await t.sync()).warnings.map((w) => w.code)).toContain("SAVE_FAILED");
+  });
+
+  it("a block TIA Portal holds uncompiled is recorded for rung status on every pass, until it compiles", async () => {
+    const t = setup((b) => b.add(A, { content: srcA }).add("plc:PLC_1/blocks/Main", { content: "// main\n", isConsistent: false }));
+    // the first pass names it by the file it just wrote
+    expect((await t.sync()).diagnostics.find((d) => d.code === "INCONSISTENT")?.path).toMatch(/Main\.scl$/);
+    const saved = () => (JSON.parse(readFileSync(join(t.root, ".rung", "diagnostics.json"), "utf8")).items as { code: string; address: string }[]).filter((d) => d.code === "INCONSISTENT").map((d) => d.address);
+    await t.sync();
+    expect(saved()).toEqual(["plc:PLC_1/blocks/Main"]);
+    t.bridge.objects.get("plc:PLC_1/blocks/Main")!.entry.isConsistent = true;
+    await t.sync();
+    expect(saved()).toEqual([]);
+  });
+
+  it("a block the pass itself compiled is not reported uncompiled from the inventory before", async () => {
+    const t = setup((b) => b.add(A, { content: srcA, isConsistent: false }));
+    await t.sync();
+    t.write(pA, "changed\n");
+    const r = await t.sync();
+    expect(r.imported).toBe(1);
+    expect(r.diagnostics.filter((d) => d.code === "INCONSISTENT")).toEqual([]);
+  });
+
+  it("a failed update of an object TIA Portal already holds does not hold back its users", async () => {
+    const t = setup((b) => {
+      b.add(A, { content: srcA });
+      b.add(T, { form: "udt", kind: "type", content: 'TYPE "Fx_T"\nSTRUCT\n  a : Bool;\nEND_STRUCT;\nEND_TYPE\n' });
+      b.add("plc:PLC_1/blocks/Fx_User", { content: 'FUNCTION "Fx_User" : Void\nVAR_TEMP\n  t : "Fx_T";\nEND_VAR\nBEGIN\nEND_FUNCTION\n' });
+    });
+    await t.sync();
+    t.write("plc/PLC_1/types/Fx_T.udt", 'TYPE "Fx_T"\nSTRUCT\n  a : Bool;\n  b : Int;\nEND_STRUCT;\nEND_TYPE\n');
+    t.write("plc/PLC_1/blocks/Fx_User.scl", 'FUNCTION "Fx_User" : Void\nVAR_TEMP\n  t : "Fx_T";\n  n : Int;\nEND_VAR\nBEGIN\nEND_FUNCTION\n');
+    t.bridge.failImport.set(T, "IMPORT_FAILED");
+    const r = await t.sync();
+    expect(r.diagnostics).toContainEqual(expect.objectContaining({ address: T, code: "IMPORT_FAILED" }));
+    expect(r.diagnostics.map((d) => d.code)).not.toContain("DEPENDENCY_BLOCKED");
+    expect(t.bridge.imports.map((i) => i.address)).toEqual([T, "plc:PLC_1/blocks/Fx_User"]);
+  });
+
+  it("a syntax error TIA Portal found while importing points at its file line", async () => {
+    const t = setup(() => {});
+    await t.sync();
+    t.write("plc/PLC_1/types/Fx_T.udt", 'TYPE "Fx_T"\nSTRUCT\n  Name : Int;\nEND_STRUCT;\nEND_TYPE\n');
+    t.bridge.failImport.set(T, "IMPORT_FAILED");
+    t.bridge.failMessage.set(T, 'An error occurred during code generation. External source files rung_1 Generating block "Fx_T"...  1 errors, 0 warnings: Import of rung_1 failed.     Row 000003: Syntax error: The specified value "Name" is invalid.');
+    const r = await t.sync();
+    expect(r.diagnostics).toContainEqual(expect.objectContaining({ address: T, code: "IMPORT_FAILED", line: 3 }));
+  });
+
+  it("in an SCL code block TIA Portal counts the rows of a source from 0 (measured on V20 and V21)", async () => {
+    const t = setup(() => {});
+    await t.sync();
+    const F = "plc:PLC_1/blocks/Fx_Rows";
+    t.write("plc/PLC_1/blocks/Fx_Rows.scl", 'FUNCTION_BLOCK "Fx_Rows"\nVERSION : 0.1\n   VAR\n      Name : Int;\n   END_VAR\nBEGIN\nEND_FUNCTION_BLOCK\n');
+    t.bridge.failImport.set(F, "IMPORT_FAILED");
+    t.bridge.failMessage.set(F, 'Import of rung_1 completed with errors.     Row 000003: Syntax error: The specified value "Name" is invalid.   Row 000005: The block "Fx_Rows" will be created with the "Optimized block access" attribute.');
+    const r = await t.sync();
+    expect(r.diagnostics).toContainEqual(expect.objectContaining({ address: F, code: "IMPORT_FAILED", line: 4 }));
   });
 
   it("reports cyclic dependencies instead of guessing an order", async () => {
@@ -1441,6 +1646,30 @@ describe("a table whose form changes in TIA Portal's export (tags.xml → tags.s
   });
 });
 
+it("keeps a source edit out of TIA, without a conflict, when the text cannot carry the start values", async () => {
+  const t = setup(b => b.add(A, { content: srcA }));
+  await t.sync();
+  const old = t.bridge.objects.get(A)!;
+  old.form = "xml";
+  t.bridge.edit(A, { ".xml": "<Block><StartValue>0.5</StartValue></Block>\n" });
+  const exported = t.bridge.exportObject.bind(t.bridge);
+  const note = "kept as SimaticML XML: TIA Portal's SCL text leaves out the start values Smooth.Lag = 0.5, so sending that text back would reset them";
+  t.bridge.exportObject = async (...args) => ({ ...await exported(...args), warnings: ["START_VALUES_XML_FALLBACK"], notes: [note] });
+  const edited = srcA.replace("#y := 2;", "#y := 20;");
+  t.write(pA, edited);
+  const result = await t.sync(2000);
+  expect(result.conflicts).toBe(0);
+  expect(result.warnings).toContainEqual({ address: A, path: pA, code: "START_VALUES", message: expect.stringMatching(/Smooth\.Lag.*rung restore/) });
+  expect(t.bridge.imports).toEqual([]);
+  expect(t.read(pA)).toBe(edited);
+  expect(existsSync(join(t.root, pA + ".tia"))).toBe(false);
+  // the next pass says it again and still sends nothing
+  const again = await t.sync(4000);
+  expect(again.conflicts).toBe(0);
+  expect(again.warnings.map(w => w.code)).toContain("START_VALUES");
+  expect(t.bridge.imports).toEqual([]);
+});
+
 describe("network settings (plc/<PLC>/hardware/network.yaml)", () => {
   const N = "plc:PLC_1/hardware/network";
   const pN = "plc/PLC_1/hardware/network.yaml";
@@ -1561,6 +1790,23 @@ describe("syncQuick: the files rung watch saw change, without listing the projec
 });
 
 describe("compile scope after an import", () => {
+  it.each(["none", "all"] as const)("keeps start-value warnings when sync.compile = %s", async (compile) => {
+    const t = setup((b) => b.add(A, { content: srcA }));
+    const imported = t.bridge.importObject.bind(t.bridge);
+    t.bridge.importObject = async (...args) => ({
+      ...await imported(...args),
+      startValueChanges: ["DelayTimer.PT: T#750ms → T#600ms"],
+      startValueWarnings: ["TIA changed a nested start value — Filter.Lag: 0.5 → 25.0"],
+    });
+    t.config.sync.compile = compile;
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 20;"));
+    const report = await t.sync(2000);
+    expect(report.imported).toBe(1);
+    expect(report.warnings).toContainEqual({ address: A, path: pA, code: "START_VALUE_CHANGED", message: "DelayTimer.PT: T#750ms → T#600ms" });
+    expect(report.warnings).toContainEqual({ address: A, path: pA, code: "START_VALUES", message: expect.stringContaining("Filter.Lag: 0.5 → 25.0") });
+  });
+
   /** A bridge that, like rung's, tells what its compile during the import said. */
   class Telling extends TiaFake {
     override async importObject(address: string, form: string, path: string, expected: string, op = ""): Promise<ExportResult> {
@@ -1615,6 +1861,27 @@ describe("compile scope after an import", () => {
     const r = await t.sync(2000);
     expect(r.imported).toBe(1);
     expect(t.bridge.compileCalls).toEqual([[B]]);
+  });
+
+  it("recompiles an edited caller after refreshing the DB that uses its renamed UDT member", async () => {
+    const type = "plc:PLC_1/types/Fx_Type";
+    const db = "plc:PLC_1/blocks/Fx_Db";
+    const udt = 'TYPE "Fx_Type"\nSTRUCT\n  Old : Bool;\nEND_STRUCT;\nEND_TYPE\n';
+    const source = 'FUNCTION "Fx_B" : Bool\nBEGIN\n  #Fx_B := "Fx_Db".Data.Old;\nEND_FUNCTION\n';
+    const t = setup((b) => b.add(type, { form: "udt", content: udt })
+      .add(db, { form: "db", content: 'DATA_BLOCK "Fx_Db"\nVAR\n  Data : "Fx_Type";\nEND_VAR\nBEGIN\nEND_DATA_BLOCK\n' })
+      .add(B, { content: source }));
+    const imported = t.bridge.importObject.bind(t.bridge);
+    t.bridge.importObject = async (address, ...args) => ({
+      ...await imported(address, ...args),
+      compile: address === B ? [{ address, severity: "error", description: 'Tag "Fx_Db".Data.New not defined.' }] : [],
+    });
+    await t.sync();
+    t.write("plc/PLC_1/types/Fx_Type.udt", udt.replace("Old", "New"));
+    t.write("plc/PLC_1/blocks/Fx_B.scl", source.replace(".Old", ".New"));
+    const report = await t.sync(2000);
+    expect(t.bridge.compileCalls).toEqual([[db, B]]);
+    expect(report.diagnostics.filter((d) => d.code === "COMPILE")).toEqual([]);
   });
 
   it("a parameter renamed in the block and its call in one pass: the caller's old text compiled by the first import is not reported", async () => {

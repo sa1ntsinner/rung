@@ -46,6 +46,15 @@ describe("pull", () => {
     for (const r of [first, second]) expect(r.warnings).toContainEqual({ address: MOTOR, path: "plc/PLC_1/blocks/10_Drives/Motors/Fx_Motor.scl", code: "INCONSISTENT", message: "not compiled in TIA Portal since its last change (rung compile)" });
   });
 
+  it("says why an object is kept as XML for its start values", async () => {
+    const t = setup((b) => b.add(MOTOR, { form: "xml", content: "<Document/>\n" }));
+    const exported = t.bridge.exportObject.bind(t.bridge);
+    const note = "kept as SimaticML XML: TIA Portal's SCL text leaves out the start values Smooth.Lag = 0.5, so sending that text back would reset them";
+    t.bridge.exportObject = async (...args) => ({ ...await exported(...args), warnings: ["START_VALUES_XML_FALLBACK"], notes: [note] });
+    const r = await t.run();
+    expect(r.warnings).toContainEqual({ address: MOTOR, path: "plc/PLC_1/blocks/10_Drives/Motors/Fx_Motor.xml", code: "START_VALUES_XML_FALLBACK", message: note });
+  });
+
   it("exports everything on first pull with normalized text", async () => {
     const t = setup();
     const r = await t.run();

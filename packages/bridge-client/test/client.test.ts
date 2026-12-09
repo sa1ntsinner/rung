@@ -39,8 +39,9 @@ describe("BridgeClient", () => {
     expect(events).toContain("exit");
   });
   it("reports an online commit timeout as unknown and sends it once", async () => {
-    const c = await spawn(fake("ok", { requestTimeoutMs: 300 }));
-    await expect(c.request("online.commit", { operationId: "op" })).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
+    const c = await spawn(fake("ok"));
+    await c.listObjects("PLC_1");
+    await expect(c.request("online.commit", { operationId: "op" }, 300)).rejects.toMatchObject({ code: "OUTCOME_UNKNOWN" });
     expect(c.sentMethods.filter((m) => m === "online.commit")).toHaveLength(1);
   });
   it("handshakes and lists", async () => {
@@ -58,6 +59,19 @@ describe("BridgeClient", () => {
     const c = await spawn(fake("crash-after-hello"));
     await new Promise((r) => setTimeout(r, 100));
     await expect(c.listObjects("PLC_1")).rejects.toMatchObject({ code: "BRIDGE_EXITED" });
+  });
+
+  it("says why the bridge did not start: a missing program", async () => {
+    const missing = join(tmpdir(), "no-such-rung-bridge.exe");
+    await expect(BridgeClient.spawn({ command: missing, args: [] })).rejects.toThrow(/^could not start .*no-such-rung-bridge\.exe: the file is missing$/);
+  });
+
+  it("says why the bridge did not start: its exit code and last error line", async () => {
+    const e = await BridgeClient.spawn({ command: process.execPath, args: ["-e", "console.error('loading Openness'); console.error('Siemens.Engineering.dll not found'); process.exit(3)"] }).catch((x) => x);
+    expect(e).toMatchObject({ code: "BRIDGE_EXITED" });
+    expect(e.message).toBe("rung-bridge exited with code 3: Siemens.Engineering.dll not found");
+    const crash = await BridgeClient.spawn({ command: process.execPath, args: ["-e", "throw new TypeError('bad project path')"] }).catch((x) => x);
+    expect(crash.message).toBe("rung-bridge exited with code 1: TypeError: bad project path");
   });
 
   it("lets go of the pipes when the bridge dies and what it started keeps them open", async () => {

@@ -12,6 +12,7 @@ import {
   parseAddress,
   pathKey,
   sha256,
+  sourceWithBom,
   type ObjectState,
   type StateStore,
   type PublishTarget,
@@ -129,11 +130,18 @@ export async function planPublication(root: string, prevFiles: readonly StateFil
   let localEdit = false;
   for (const f of files) {
     const old = baseByKey.get(pathKey(f.path));
-    const cur = await diskHash(root, f.path, old?.hash ?? f.hash);
+    const bytes = await readFile(rel2abs(root, f.path)).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+      return undefined;
+    });
+    const text = bytes?.toString("utf8") ?? "";
+    const raw = bytes ? sha256(bytes) : "absent";
+    const cur = bytes ? sha256(normalizeText(text)) : "absent";
     const base = old?.hash ?? "absent";
-    if (cur !== base && cur !== f.hash && cur !== "absent") localEdit = true;
+    if (raw !== base && cur !== base && cur !== f.hash && cur !== "absent") localEdit = true;
     // a case-only rename must republish even identical bytes so the on-disk name follows TIA
-    if (cur !== f.hash || (old && old.path !== f.path)) targets.push({ path: f.path, hash: f.hash, prevHash: cur });
+    if (cur !== f.hash || (old && old.path !== f.path))
+      targets.push({ path: f.path, hash: f.hash, prevHash: raw });
   }
   const removes: { path: string; prevHash: string }[] = [];
   for (const old of prevFiles) {
@@ -195,7 +203,8 @@ export async function stageForImport(root: string, form: string, bundle: Record<
   await mkdir(dir, { recursive: true });
   for (const [suffix, text] of Object.entries(bundle)) {
     if (!SAFE_SUFFIX.test(suffix)) throw new WorkspaceError("PATH_ESCAPE", `bad suffix ${suffix}`);
-    await writeFile(join(dir, STAGED_STEM + suffix), text);
+    const source = sourceWithBom(suffix, text);
+    await writeFile(join(dir, STAGED_STEM + suffix), source === text ? text : source.replace(/\r?\n/g, "\r\n"));
   }
   return { dir, primary: join(dir, STAGED_STEM + "." + form) };
 }
@@ -295,6 +304,26 @@ export function caseOrphan(address: string, o: ObjectState | undefined, recogniz
  * TIA Portal keeps uses symbolic: after a rename there, the files that name the old object come back with the new
  * name, though TIA reports them unchanged. Marked stale, the pass exports them again.
  */
+/**
+ * Files that still name an object renamed in TIA Portal by its old name: TIA Portal writes the new name into a
+ * user's text only when it compiles that user, so until then the file holds the old one.
+ */
+export async function stillNamingOld(root: string, state: StateStore, renamed: ReadonlyMap<string, ObjectState>): Promise<{ address: string; path: string; message: string }[]> {
+  const pairs = [...renamed].map(([to, o]) => [parseAddress(o.address).name, parseAddress(to).name] as const).filter(([a, b]) => a !== b);
+  if (!pairs.length) return [];
+  const out = [];
+  for (const s of state.all()) {
+    if (renamed.has(s.address)) continue;
+    for (const f of s.files) {
+      const text = await readFile(join(root, f.path), "utf8").catch(() => "");
+      const hit = pairs.find(([from]) => mentions(text, from));
+      if (hit) out.push({ address: s.address, path: f.path, message: `still names ${hit[0]}, which was renamed to ${hit[1]} in TIA Portal; TIA Portal writes the new name into it when it compiles it (rung compile), and the next sync brings that in` });
+      if (hit) break;
+    }
+  }
+  return out;
+}
+
 export async function markUsersStale(root: string, state: StateStore, renamed: ReadonlyMap<string, ObjectState>): Promise<void> {
   const names = [...renamed].filter(([to, o]) => parseAddress(to).name !== parseAddress(o.address).name).map(([, o]) => parseAddress(o.address).name);
   if (!names.length) return;

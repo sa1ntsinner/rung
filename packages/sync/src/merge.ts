@@ -23,6 +23,7 @@ export function mergeText(base: string | null, file: string, tia: string): Merge
   const b = normalizeText(base);
   if (f === b) return { kind: "clean", text: t };
   if (t === b) return { kind: "clean", text: f };
+  if (layoutConflict(b, f, t)) return { kind: "conflict", text: markers(lines(f), lines(b), lines(t)), conflicts: 1 };
   const regions = diff3Merge(lines(f), lines(b), lines(t), { excludeFalseConflicts: true });
   let conflicts = 0;
   const out: string[] = [];
@@ -31,7 +32,7 @@ export function mergeText(base: string | null, file: string, tia: string): Merge
     else if (r.conflict) {
       // declarations both sides added at the end of a section (a variable here, another in TIA Portal) both stay
       const c = r.conflict;
-      if (!c.o.length && inDeclarations(out) && c.a.every(isDeclaration) && c.b.every(isDeclaration)) {
+      if (!c.o.length && inDeclarations(out) && distinctDeclarations(c.a, c.b)) {
         out.push(...c.a, ...c.b);
         continue;
       }
@@ -47,8 +48,30 @@ function markerLines(file: string[], base: string[], tia: string[]): string[] {
 }
 const markers = (a: string[], o: string[], b: string[]) => join(markerLines(a, o, b));
 
+// In a standard-access block, choosing the declaration order chooses the absolute byte offsets.
+const standardAccess = (source: string) => /\bS7_Optimized_Access\s*:=\s*'FALSE'/i.test(source);
+function layoutConflict(base: string, ours: string, theirs: string): boolean {
+  if (![base, ours, theirs].some(standardAccess)) return false;
+  const header = (text: string) => {
+    const end = text.toUpperCase().lastIndexOf("END_VAR");
+    return end < 0 ? text : text.slice(0, end + "END_VAR".length);
+  };
+  const before = header(base), file = header(ours), tia = header(theirs);
+  return file !== before && tia !== before && file !== tia;
+}
 const DECLARATION = /^\s*("[^"]+"|[A-Za-z_]\w*)\s*(\{[^}]*\}\s*)?(AT\s+%\S+\s*)?:\s*[^;]+;\s*(\/\/.*)?$/i;
-const isDeclaration = (l: string) => !l.trim() || /^\s*\/\//.test(l) || DECLARATION.test(l);
+function distinctDeclarations(ours: string[], theirs: string[]): boolean {
+  const names = new Set<string>();
+  for (const line of [...ours, ...theirs]) {
+    if (!line.trim() || /^\s*\/\//.test(line)) continue;
+    const match = DECLARATION.exec(line);
+    if (!match) return false;
+    const name = match[1]!.replace(/^"|"$/g, "").toUpperCase();
+    if (names.has(name)) return false;
+    names.add(name);
+  }
+  return true;
+}
 /** Whether the merged lines so far end inside a VAR section (or a STRUCT in one): where declarations stand. */
 function inDeclarations(out: string[]): boolean {
   for (let i = out.length - 1; i >= 0; i--) {
@@ -77,6 +100,9 @@ export function mergeSource(base: string, ours: string, theirs: string, path = "
   const o = normalizeText(base);
   if (a === b || b === o) return { kind: "clean", text: a };
   if (a === o) return { kind: "clean", text: b };
+  if (layoutConflict(o, a, b)) {
+    return { kind: "conflict", text: join(["<<<<<<< ours", ...lines(a), "||||||| base", ...lines(o), "=======", ...lines(b), ">>>>>>> theirs"]), conflicts: 1 };
+  }
   const yaml = /\.ya?ml$/i.test(path);
   const out: string[] = [];
   let conflicts = 0;
@@ -86,7 +112,8 @@ export function mergeSource(base: string, ours: string, theirs: string, path = "
       continue;
     }
     const c = r.conflict!;
-    const both = !c.o.length && (yaml ? yamlItems(c.b, yamlItems(c.a, undefined)) !== undefined : inDeclarations(out) && c.a.every(isDeclaration) && c.b.every(isDeclaration));
+    const indent = yaml ? yamlItems(c.a, undefined) : undefined;
+    const both = !c.o.length && (yaml ? indent !== undefined && yamlItems(c.b, indent) !== undefined : inDeclarations(out) && distinctDeclarations(c.a, c.b));
     if (both) out.push(...c.a, ...c.b);
     else {
       conflicts++;

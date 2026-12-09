@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { Journal, WorkspaceError, parseAddress, pathKey, publishBundle, shellPath, type ObjectState, type RungConfig, type StateStore } from "@rung/core";
 import { BridgeError } from "@rung/bridge-client";
 import { takeInventory, type Warning } from "./inventory.js";
-import { buildState, diskHash, isLockError, isReadOnlyEntry, isStrong, localStatus, markUsersStale, planPublication, renameInTests, renamesInTia, caseOrphan, stageExport, type BridgeLike } from "./objects.js";
+import { buildState, diskHash, isLockError, isReadOnlyEntry, isStrong, localStatus, markUsersStale, stillNamingOld, planPublication, renameInTests, renamesInTia, caseOrphan, stageExport, type BridgeLike } from "./objects.js";
 import { recordTombstone, tombstoneOf } from "./tombstones.js";
 
 export { STAGED_STEM, isReadOnlyEntry, type BridgeLike } from "./objects.js";
@@ -36,6 +36,8 @@ const INCONSISTENT_HINT = "not compiled in TIA Portal since its last change (run
 const EXPORT_HINTS: Readonly<Record<string, string>> = {
   INCONSISTENT: INCONSISTENT_HINT,
   SD_FALLBACK: "kept as SimaticML XML: SD text would lose something it holds (OB type, network titles or comments)",
+  START_VALUES_XML_FALLBACK: "kept as SimaticML XML: its text form would lose nested start values",
+  START_VALUES_UNCHECKED: "TIA Portal could not export the interface for a start-value check",
   TAGS_XML_FALLBACK: "kept as SimaticML XML (.tags.xml): the one-line-per-tag form would lose something it holds (comments in several languages, other settings)",
 };
 
@@ -149,7 +151,7 @@ export async function pull(root: string, bridge: BridgeLike, state: StateStore, 
           warn(entry.address, "RENAMED_IN_TIA", `${from.name === to.name ? "moved" : `renamed from ${from.name}`} in TIA Portal; its file moved here from ${was.path}${tests.length ? `, and the tests that named it: ${tests.join(", ")}` : ""}`);
         }
       }
-      for (const w of staged.result.warnings ?? []) warn(entry.address, w, EXPORT_HINTS[w]);
+      for (const w of staged.result.warnings ?? []) warn(entry.address, w, (w === "START_VALUES_XML_FALLBACK" && staged.result.notes?.length ? staged.result.notes.join("; ") : undefined) ?? EXPORT_HINTS[w]);
       // re-verified objects without a fingerprint (force tables) whose bytes did not change are not "exported"
       if (plan.targets.length || plan.removes.length || !prev) report.exported++;
       else report.unchanged++;
@@ -200,6 +202,7 @@ export async function pull(root: string, bridge: BridgeLike, state: StateStore, 
     report.removed++;
   }
 
+  for (const w of await stillNamingOld(root, state, recognized)) report.warnings.push({ address: w.address, code: "OLD_NAME", message: w.message, path: w.path });
   await state.flush();
   return report;
 }

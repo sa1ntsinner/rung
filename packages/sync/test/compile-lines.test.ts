@@ -54,5 +54,6 @@ describe("compile message lines", () => {
   it("ignores BEGIN inside comments and strings", () => {
     const src = 'FUNCTION "F" : Void\n// BEGIN is not here\n   VAR_TEMP\n      s : String := \'BEGIN\';\n   END_VAR\nBEGIN\n\t#x := 1;\nEND_FUNCTION\n';
     expect(fileLineOf(src, { description: "Tag #x not defined.", bodyLine: 1, section: "body" })).toBe(7);
+    expect(fileLineOf("(/*\nBEGIN\n*/)\n" + src, { description: "Tag #x not defined.", bodyLine: 1, section: "body" })).toBe(10);
   });
 });

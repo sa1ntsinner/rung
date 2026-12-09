@@ -171,7 +171,11 @@ export class StateStore {
             `${join(dir, "state.json")} is unreadable (${e instanceof Error ? e.message : String(e)}). Rename it to state.json.bad and run rung pull: files that match TIA Portal are taken over, edited ones are kept and reported`,
           );
       }
-      if (doc && doc.format !== STATE_FORMAT) throw new WorkspaceError("STATE_FORMAT", `state format ${doc.format} is not supported`);
+      if (doc && doc.format !== STATE_FORMAT)
+        throw new WorkspaceError(
+          "STATE_FORMAT",
+          doc.format > STATE_FORMAT ? `a newer rung wrote ${join(dir, "state.json")} (format ${doc.format}); update rung to work in this workspace` : `state format ${doc.format} is not supported`,
+        );
       // a clone of a workspace has its rung.toml but not the machine state, which stays out of git
       if (!doc && !binding) throw new WorkspaceError("NOT_A_WORKSPACE", existsSync(join(root, "rung.toml")) ? `${root} has no local state yet (a fresh clone?): run rung pull` : `${root} has no rung state; run rung init`);
       if (doc && binding && !opts.rebind && !sameBinding(doc.binding, binding))
@@ -311,9 +315,12 @@ export class StateStore {
 
   async close(): Promise<void> {
     if (this.closed) return;
-    await this.flush();
-    this.closed = true;
-    await StateStore.releaseLock(StateStore.rungDir(this.root), this.lockNonce);
+    try {
+      await this.flush();
+    } finally {
+      this.closed = true;
+      await StateStore.releaseLock(StateStore.rungDir(this.root), this.lockNonce);
+    }
   }
 
   private assertOpen() {

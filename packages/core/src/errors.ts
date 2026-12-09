@@ -6,6 +6,7 @@ export type WorkspaceErrorCode =
   | "STATE_LOCKED"
   | "NOT_MIRRORED"
   | "NO_TARGET"
+  | "NAME_IN_USE"
   | "STATE_FORMAT"
   | "BINDING_MISMATCH"
   | "LOCAL_CHANGES"
@@ -26,6 +27,8 @@ export type WorkspaceErrorCode =
   | "BRIDGE_UNREACHABLE"
   | "CHECK_UNREACHABLE"
   | "NOT_A_WORKSPACE"
+  /** a TIA Portal command on Linux or macOS without a Windows PC to reach over ssh */
+  | "NOT_WINDOWS"
   | "READ_ONLY"
   | "PLC_READ_ONLY"
   /** this copy of the workspace was not given the right to write into its project (rung writes on) */

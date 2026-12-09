@@ -124,7 +124,7 @@ describe("StateStore", () => {
     const s = await StateStore.open(r, binding);
     await s.close();
     writeFileSync(join(r, ".rung", "state.json"), JSON.stringify({ format: 99, objects: {} }));
-    await expect(StateStore.open(r, binding)).rejects.toMatchObject({ code: "STATE_FORMAT" });
+    await expect(StateStore.open(r, binding)).rejects.toMatchObject({ code: "STATE_FORMAT", message: expect.stringMatching(/a newer rung wrote .*state\.json \(format 99\); update rung/) });
   });
 });
 

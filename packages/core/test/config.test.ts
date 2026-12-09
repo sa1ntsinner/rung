@@ -8,10 +8,23 @@ import { defaultConfig, formatConfig, parseConfig, preflight, isContained, loadC
 describe("config", () => {
   const liveBase = () => formatConfig(defaultConfig("p", "V20", "", ["PLC_1"]));
   const online = '\n[live.plc.PLC_1]\ntransport = "s7commplus"\naddress = "192.168.250.1"\n';
+  it.each([
+    ['# format = 1\n[project]\npath = "demo.ap20"\n', 1, "the line format = 1 is missing"],
+    ['format = 1\n[project]\ntiaVersion = "V20"\n', 2, "project.path is required"],
+    ['format = 1\n[project]\npath = "demo.ap20"\ntiaVersion = "V20"\n[bridge.args]\ninline = true\n[sync.pollMs]\nvalue = 1\n', 7, "sync.pollMs must be >= 250"],
+    ['format = 1\nproject = { path = "demo.ap20", tiaVersion = "V20" }\nnote = """\nsync.pollMs = 500\n"""\nsync . "pollMs" = "slow"\n', 6, "sync.pollMs must be >= 250"],
+  ] as const)("locates an invalid or missing setting", (text, line, message) => {
+    expect(() => parseConfig(text)).toThrow(expect.objectContaining({ code: "CONFIG_INVALID", message: `rung.toml: ${message}`, details: { line } }));
+  });
   it("round trips per-PLC live configuration and defaults to read-only", () => {
     const c = parseConfig(liveBase() + online + 'certificate_sha256 = "' + "AB".repeat(32) + '"\n[live.plc.PLC_1.webapi]\nurl = "https://192.168.250.1"\nuser = "monitor"\n');
     expect(c.live?.plc?.PLC_1).toMatchObject({ transport: "s7commplus", address: "192.168.250.1", allowWrites: false, certificateSha256: "AB".repeat(32) });
     expect(parseConfig(formatConfig(c))).toEqual(c);
+  });
+  it("says a newer rung wrote a rung.toml of a format this one does not know, and what to do", () => {
+    const text = formatConfig(defaultConfig("p", "V20"));
+    expect(() => parseConfig(text.replace("format = 1", "format = 2"))).toThrow("rung.toml: a newer rung wrote this file (format 2); update rung to work in this workspace");
+    expect(() => parseConfig(text.replace(/^format = 1\n/m, ""))).toThrow("rung.toml: the line format = 1 is missing");
   });
   it("keeps legacy Web API and simulator configuration", () => {
     const c = parseConfig(liveBase() + '\n[live.webapi]\nurl = "http://127.0.0.1:8000"\nuser = "sim"\ninsecure = true\n');

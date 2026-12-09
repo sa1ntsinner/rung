@@ -133,11 +133,22 @@ describe("recoverJournal", () => {
 
   it("keeps the journal entry when asked, so state can be flushed first", async () => {
     const root = ws();
-    const h = await new BlobStore(root).put("x\n");
+    const h = await new BlobStore(root).put("// Überwachung\n");
     await publishBundle(root, { opId: "keep", address: "plc:P/blocks/K", targets: [{ path: "plc/P/blocks/K.scl", hash: h, prevHash: "absent" }], removes: [], nextState: next("plc:P/blocks/K", "plc/P/blocks/K.scl", h) }, { keepJournal: true });
     expect((await new Journal(root).pending()).map((i) => i.opId)).toEqual(["keep"]);
+    // a new file gets no BOM: only TIA Portal's staging copy has one
+    expect(readFileSync(join(root, "plc/P/blocks/K.scl"), "utf8")).toBe("// Überwachung\n");
     const r = await recoverJournal(root);
     expect(r.completed).toHaveLength(1);
+  });
+
+  it("keeps the BOM a file has when its content is replaced", async () => {
+    const root = ws();
+    mkdirSync(join(root, "plc/P/blocks"), { recursive: true });
+    writeFileSync(join(root, "plc/P/blocks/B.scl"), "\uFEFF// alt\n");
+    const h = await new BlobStore(root).put("// Überwachung\n");
+    await publishBundle(root, { opId: "bom", address: "plc:P/blocks/B", targets: [{ path: "plc/P/blocks/B.scl", hash: h, prevHash: sha256("\uFEFF// alt\n") }], removes: [], nextState: next("plc:P/blocks/B", "plc/P/blocks/B.scl", h) });
+    expect(readFileSync(join(root, "plc/P/blocks/B.scl"), "utf8")).toBe("\uFEFF// Überwachung\n");
   });
 
   it("does not trash the new file on a case-only rename", async () => {

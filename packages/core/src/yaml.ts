@@ -12,9 +12,8 @@ function scalar(v: unknown): string {
   return s;
 }
 
-function key(k: string): string {
-  return PLAIN.test(k) && !RESERVED.test(k) && !/^\d/.test(k) ? k : JSON.stringify(k);
-}
+/** A key is quoted when a value of that text would be ("true ", " x": the reader drops the spaces). */
+const key = (k: string): string => scalar(k);
 
 function emit(v: unknown, indent: string, out: string[]): void {
   if (Array.isArray(v)) {
@@ -29,9 +28,11 @@ function emit(v: unknown, indent: string, out: string[]): void {
           const prefix = i === 0 ? `${indent}- ` : `${indent}  `;
           line(prefix, k, val, indent + "  ", out);
         });
-      } else {
-        out.push(`${indent}- ${item && typeof item === "object" ? (Array.isArray(item) ? "[]" : "{}") : scalar(item)}`);
-      }
+      } else if (item && typeof item === "object") {
+        // a list in a list, or an empty map: its own block under the dash ("- []" and "- {}" when empty)
+        out.push(`${indent}-`);
+        emit(item, indent + "  ", out);
+      } else out.push(`${indent}- ${scalar(item)}`);
     }
     return;
   }

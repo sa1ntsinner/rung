@@ -111,9 +111,13 @@ async function apply(root: string, intent: PublishIntent, force: boolean): Promi
   const blobs = new BlobStore(root);
   const recoveryDir = join(root, ".rung", "recovery", intent.opId);
   for (const t of intent.targets) {
-    const now = await currentHash(abs(root, t.path));
-    if (now === t.hash && (await exactName(abs(root, t.path)))) continue;
-    await replaceGuarded(abs(root, t.path), await blobs.get(t.hash), { expectedHash: t.prevHash, recoveryDir, force });
+    const path = abs(root, t.path);
+    const blob = await blobs.get(t.hash);
+    // the file keeps the BOM it has (TIA Portal's copy gets one in staging only); a new file gets none
+    const hadBom = await readFile(path).then((b) => b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf, () => false);
+    const bytes = hadBom ? Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), blob]) : blob;
+    if (await currentHash(path) === sha256(bytes) && await exactName(path)) continue;
+    await replaceGuarded(path, bytes, { expectedHash: t.prevHash, recoveryDir, force });
   }
   const targetKeys = new Set(intent.targets.map((t) => fold(t.path)));
   for (const r of intent.removes) {
@@ -138,7 +142,8 @@ export async function publishBundle(root: string, intent: PublishIntent, opts: {
   if (!opts.force) {
     for (const t of intent.targets) {
       const now = await currentHash(abs(root, t.path), t.prevHash);
-      if (now !== t.prevHash && now !== t.hash) throw new WorkspaceError("LOCAL_CHANGES", `${t.path} changed locally; not overwritten`);
+      if (now !== t.prevHash && now !== t.hash && await currentHash(abs(root, t.path), t.hash) !== t.hash)
+        throw new WorkspaceError("LOCAL_CHANGES", `${t.path} changed locally; not overwritten`);
     }
     const targetKeys = new Set(intent.targets.map((t) => fold(t.path)));
     for (const r of intent.removes) {
@@ -202,7 +207,7 @@ export async function recoverJournal(root: string): Promise<RecoveryReport> {
     let consistent = true;
     for (const t of intent.targets) {
       const now = await currentHash(abs(root, t.path), t.prevHash);
-      if (now === t.hash || now === t.prevHash) continue;
+      if (now === t.hash || now === t.prevHash || await currentHash(abs(root, t.path), t.hash) === t.hash) continue;
       if (now === "absent" && (await hasPreimage(root, intent.opId, t.prevHash))) continue;
       consistent = false;
     }

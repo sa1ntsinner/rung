@@ -40,24 +40,10 @@ export function fileLineOf(text: string, m: CompilePosition): number | undefined
 
 /** 0-based index of the BEGIN line, skipping comments and strings. */
 function beginLine(lines: string[]): number | undefined {
-  let inBlock = false;
-  for (let i = 0; i < lines.length; i++) {
-    let l = lines[i]!;
-    if (inBlock) {
-      const e = l.indexOf("*)");
-      if (e < 0) continue;
-      l = l.slice(e + 2);
-      inBlock = false;
-    }
-    l = l.replace(/\(\*[\s\S]*?\*\)/g, " ");
-    const open = l.indexOf("(*");
-    if (open >= 0) {
-      inBlock = true;
-      l = l.slice(0, open);
-    }
-    if (/^\s*BEGIN\s*$/i.test(stripComment(l))) return i;
-  }
-  return undefined;
+  const commentsOrQuotes = /"[^"\n]*"|'(?:[^'$\n]|\$[^\n]|'')*'|\/\/[^\n]*|\(\/\*[\s\S]*?(?:\*\/\)|$)|\(\*[\s\S]*?(?:\*\)|$)/g;
+  const code = lines.join("\n").replace(commentsOrQuotes, (t) => t.startsWith('"') || t.startsWith("'") ? t : t.replace(/[^\n]/g, " "));
+  const line = code.split("\n").findIndex((l) => /^\s*BEGIN\s*$/i.test(l));
+  return line < 0 ? undefined : line;
 }
 
 function stripComment(l: string): string {

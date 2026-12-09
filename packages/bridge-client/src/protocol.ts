@@ -114,12 +114,16 @@ export const WarningCodes = {
   UNSUPPORTED_UNIT: "UNSUPPORTED_UNIT",
   INCONSISTENT: "INCONSISTENT",
   SD_FALLBACK: "SD_FALLBACK",
+  START_VALUES_XML_FALLBACK: "START_VALUES_XML_FALLBACK",
+  START_VALUES_UNCHECKED: "START_VALUES_UNCHECKED",
   /** a tag table stays .tags.xml: the text form would lose something it holds */
   TAGS_XML_FALLBACK: "TAGS_XML_FALLBACK",
   /** TIA asked for a know-how password during an import (project has protected blocks); rung cancelled it. */
   PASSWORD_PROMPT_CANCELLED: "PASSWORD_PROMPT_CANCELLED",
   /** the import is in TIA, but saving the project failed */
   SAVE_FAILED: "SAVE_FAILED",
+  /** the import is in TIA, not saved: the person's TIA Portal had unsaved changes of its own */
+  SAVE_HELD: "SAVE_HELD",
 } as const;
 
 export class BridgeError extends Error {
@@ -130,6 +134,19 @@ export class BridgeError extends Error {
   ) {
     super(message);
   }
+}
+
+export interface ScratchInput {
+  address: string;
+  form: string;
+  primary: string;
+  files: { name: string; content: string }[];
+}
+
+export interface ScratchCompileResult {
+  messages: CompileMessage[];
+  startValues: { address: string; member: string; before?: string; after?: string; typeChanged?: boolean }[];
+  unchecked: CompileMessage[];
 }
 
 export interface HelloResult {
@@ -195,6 +212,11 @@ export interface ExportResult {
   bundleHash: string;
   /** An import's answer: what TIA Portal's compile of the imported object said (absent from bridges that do not tell). */
   compile?: CompileMessage[];
+  /** What a warning means for this object, in words (why it is kept as SimaticML XML). */
+  notes?: string[];
+  /** Import warnings that apply even if the workspace skips its follow-up compile. */
+  startValueWarnings?: string[];
+  startValueChanges?: string[];
 }
 
 export interface XRefEntry {
@@ -238,6 +260,12 @@ export interface ConnectionTarget {
   pcInterface: string;
   pcInterfaceNumber?: number;
   targetInterface?: string;
+}
+
+/** The one PG/PC interface to search for reachable devices: TIA Portal's search sends to the network on it. */
+export interface ConnectionScan {
+  name: string;
+  number?: number;
 }
 
 export interface OnlineStatus {
@@ -296,6 +324,7 @@ export interface DownloadRequest {
   allow?: string[];
   startAfter?: boolean;
   target: ConnectionTarget;
+  password?: string;
 }
 
 export interface DownloadDecision {
@@ -318,7 +347,7 @@ export interface DownloadOutcome {
   needsAllow: string[];
 }
 
-/** TIA Portal's "Upload device as new station"; a read password comes from RUNG_PLC_PASSWORD in the bridge's environment. */
+/** TIA Portal's "Upload device as new station". */
 export interface UploadRequest {
   /** The PLC's IP address. */
   address: string;
@@ -328,6 +357,7 @@ export interface UploadRequest {
   pcInterfaceNumber?: number;
   /** Trust the certificate the PLC shows for this upload (--trust-certificate). */
   trustCertificate?: boolean;
+  password?: string;
 }
 
 /** A project archive TIA Portal wrote (Project → Retrieve opens it). */

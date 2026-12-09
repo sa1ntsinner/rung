@@ -27,6 +27,8 @@ export interface CheckItem {
 export interface WindowsInventory {
   installed: { name: string; version: string }[];
   opennessApis: string[];
+  /** Openness assemblies TIA Portal setup registered (HKLM\SOFTWARE\Siemens\Automation\Openness\<tia>\PublicAPI), wherever TIA Portal is installed */
+  opennessRegistered?: { version: string; path: string }[];
   inOpennessGroup: boolean | null;
   twincatDir: string | null;
   codesys: string[];
@@ -42,7 +44,16 @@ export interface Probes {
   exists(path: string): boolean;
   home: string;
   bridgeWhitelisted(): Promise<"ok" | "missing" | "stale" | "unknown">;
+  /** how this rung was installed: the release zip (rung.exe), npm, the VS Code extension or a source checkout */
+  install?: "exe" | "npm" | "vscode" | "source";
 }
+
+const BRIDGE_BACK = {
+  exe: "Keep the bridge folder of the release next to rung.exe",
+  npm: "Reinstall rung (npm install -g @rung-plc/cli)",
+  vscode: "Reinstall the rung extension in VS Code",
+  source: "Build the bridge (dotnet build bridge/src/Rung.Bridge.V20 -c Release)",
+};
 
 export const LINKS = {
   tia: "https://www.siemens.com/tia-portal",
@@ -64,7 +75,7 @@ export const LINKS = {
 };
 
 const find = (inv: WindowsInventory | null, re: RegExp) => inv?.installed.filter((i) => re.test(i.name)) ?? [];
-const versions = (xs: { name: string; version: string }[]) => [...new Set(xs.map((x) => /V\d{2}/.exec(x.name)?.[0] ?? x.version))].join(", ");
+const versions = (xs: { name: string; version: string }[]) => [...new Set(xs.map((x) => /V\d{2}/.exec(x.name)?.[0] ?? x.version))].sort((a, b) => a.localeCompare(b, "en", { numeric: true })).join(", ");
 
 export async function runChecks(p: Probes): Promise<CheckItem[]> {
   const win = p.platform === "win32" ? await p.windows() : null;
@@ -81,7 +92,8 @@ export async function runChecks(p: Probes): Promise<CheckItem[]> {
     out.push({ id: "tia", group: "plc", name: "TIA Portal + Openness", status: "na", detail: `not available on ${p.platform}`, enables: "two-way sync, compile, online and download for Siemens PLCs", fix: "TIA Portal runs on Windows only. From here rung works with the TIA Portal of a Windows PC or VM over ssh: rung init --host <user@windows-pc> --project <project path there> (that PC needs OpenSSH Server and rung). The editor, language server and tests work here as they are." });
   } else {
     const tia = find(win, /Totally Integrated Automation Portal V\d+(?!.*(Update|Upd))/i).filter((x) => /STEP 7|Portal V\d+ *$|Portal V\d+ -/.test(x.name));
-    const openness = win?.opennessApis ?? [];
+    // the bridge finds Openness through the registry, so a TIA Portal on another drive counts too
+    const openness = [...new Set([...(win?.opennessApis ?? []), ...(win?.opennessRegistered ?? []).filter((r) => p.exists(r.path)).map((r) => r.version)])].sort();
     out.push({
       id: "tia",
       group: "plc",
@@ -118,7 +130,7 @@ export async function runChecks(p: Probes): Promise<CheckItem[]> {
         // unknown on Windows: there is no bridge file to look up (rung setup openness would fail the same way)
         ...(wl === "stale" ? { detail: "registered, but the bridge changed since" } : wl === "unknown" ? { detail: "rung's bridge (bridge\\rung-bridge-v20.exe) was not found, so rung cannot tell" } : {}),
         enables: "no \"Openness access\" prompt; a TIA Portal without window never hangs on it",
-        ...(wl === "ok" ? {} : { fix: wl === "unknown" ? "Keep the bridge folder of the release next to rung.exe, then run rung setup openness" : "rung setup openness" }),
+        ...(wl === "ok" ? {} : { fix: wl === "unknown" ? `${BRIDGE_BACK[p.install ?? "exe"]}, then run rung setup openness` : "rung setup openness" }),
       });
     }
     const plcsim = find(win, /S7-PLCSIM V\d+/i).filter((x) => !/Advanced/i.test(x.name));
@@ -173,7 +185,7 @@ export async function runChecks(p: Probes): Promise<CheckItem[]> {
     status: code ? (vsExt?.some((e) => /\.rung-scl$/i.test(e)) ? "ok" : "warn") : "missing",
     ...(code ? { detail: vsExt?.some((e) => /\.rung-scl$/i.test(e)) ? "rung extension installed" : "rung extension not installed" } : {}),
     enables: "rung sidebar, PLC actions, SCL language server",
-    ...(code ? (vsExt?.some((e) => /\.rung-scl$/i.test(e)) ? {} : { fix: "rung setup (installs the extension), or: code --install-extension rung-scl.vsix" }) : { link: LINKS.vscode }),
+    ...(code ? (vsExt?.some((e) => /\.rung-scl$/i.test(e)) ? {} : { fix: "rung setup, or: code --install-extension sa1ntsinner.rung-scl" }) : { link: LINKS.vscode }),
   });
   const zedCmd = p.which("zed") ?? (p.exists(join(p.home, "AppData", "Local", "Programs", "Zed", "Zed.exe")) ? "Zed.exe" : null);
   // the rung extension (siemens-scl was its earlier id)
@@ -224,15 +236,17 @@ $ErrorActionPreference = 'SilentlyContinue'
 $keys = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
 $apps = Get-ItemProperty $keys | Where-Object { $_.DisplayName -match 'Totally Integrated Automation|PLCSIM|TwinCAT|Beckhoff|CODESYS' } | ForEach-Object { @{ name = [string]$_.DisplayName; version = [string]$_.DisplayVersion } }
 $api = @(@(Get-ChildItem 'C:\\Program Files\\Siemens\\Automation\\Portal V*\\PublicAPI\\V*\\Siemens.Engineering.dll' | ForEach-Object { $_.Directory.Name }) + @(Get-ChildItem 'C:\\Program Files\\Siemens\\Automation\\Portal V*\\PublicAPI\\V*\\net48\\Siemens.Engineering.Base.dll' | ForEach-Object { $_.Directory.Parent.Name }) | Sort-Object -Unique)
+$reg = @(Get-ChildItem 'HKLM:\\SOFTWARE\\Siemens\\Automation\\Openness\\*\\PublicAPI\\*' | ForEach-Object { $k = Get-ItemProperty $_.PSPath; $n = Get-ItemProperty (Join-Path $_.PSPath 'net48'); $p = if ($k.'Siemens.Engineering') { $k.'Siemens.Engineering' } else { $n.'Siemens.Engineering.Base' }; if ($p -and $k.EngineeringVersion) { @{ version = [string]$k.EngineeringVersion; path = [string]$p } } })
 $groups = & "$env:SystemRoot\\System32\\whoami.exe" /groups 2>$null | Out-String
 $tc = $null; foreach ($d in 'C:\\TwinCAT\\3.1','C:\\Program Files (x86)\\Beckhoff\\TwinCAT\\3.1') { if (Test-Path $d) { $tc = $d; break } }
 $cs = @(Get-ChildItem 'C:\\Program Files\\CODESYS*\\CODESYS\\Common\\CODESYS.exe','C:\\Program Files (x86)\\CODESYS*\\CODESYS\\Common\\CODESYS.exe' | ForEach-Object { $_.Directory.Parent.Parent.Name })
-@{ installed = @($apps); opennessApis = $api; inOpennessGroup = ($groups -match 'Siemens TIA Openness'); twincatDir = $tc; codesys = $cs } | ConvertTo-Json -Depth 4 -Compress
+@{ installed = @($apps); opennessApis = $api; opennessRegistered = $reg; inOpennessGroup = ($groups -match 'Siemens TIA Openness'); twincatDir = $tc; codesys = $cs } | ConvertTo-Json -Depth 4 -Compress
 `;
 
-export function realProbes(env: Record<string, string | undefined>, bridge: () => Promise<"ok" | "missing" | "stale" | "unknown">): Probes {
+export function realProbes(env: Record<string, string | undefined>, bridge: () => Promise<"ok" | "missing" | "stale" | "unknown">, install?: Probes["install"]): Probes {
   const home = homedir();
   return {
+    ...(install ? { install } : {}),
     platform: process.platform,
     nodeVersion: process.version,
     home,
@@ -243,7 +257,7 @@ export function realProbes(env: Record<string, string | undefined>, bridge: () =
       try {
         const { stdout } = await run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", INVENTORY_PS], { windowsHide: true, timeout: 30_000, maxBuffer: 4 << 20 });
         const j = JSON.parse(stdout) as Partial<WindowsInventory>;
-        return { installed: j.installed ?? [], opennessApis: j.opennessApis ?? [], inOpennessGroup: j.inOpennessGroup ?? null, twincatDir: j.twincatDir ?? null, codesys: j.codesys ?? [] };
+        return { installed: j.installed ?? [], opennessApis: j.opennessApis ?? [], opennessRegistered: j.opennessRegistered ?? [], inOpennessGroup: j.inOpennessGroup ?? null, twincatDir: j.twincatDir ?? null, codesys: j.codesys ?? [] };
       } catch {
         return null;
       }

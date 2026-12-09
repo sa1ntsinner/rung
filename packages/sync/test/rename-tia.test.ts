@@ -115,6 +115,23 @@ describe("an object renamed or moved in TIA Portal", () => {
     await state.close();
   });
 
+  it("a user TIA Portal has not compiled since still names the old block: the warning sits on the new file and says so", async () => {
+    const { root, bridge, config, state } = await setup();
+    await bridge.renameInTia(OLD, "plc:PLC_1/blocks/Drives/Fx_Pulse");
+    // real TIA Portal (V20, V21) writes the new name into a caller's text only when it compiles the caller
+    bridge.objects.get("plc:PLC_1/blocks/Fx_CounterDB")!.files = { ".db": DB };
+    const r = await syncOnce(root, bridge as unknown as SyncBridge, state, { config });
+    expect(r.warnings).toContainEqual(expect.objectContaining({ code: "RENAMED_IN_TIA", path: "plc/PLC_1/blocks/Drives/Fx_Pulse.scl" }));
+    expect(r.warnings).toContainEqual(expect.objectContaining({ code: "OLD_NAME", path: "plc/PLC_1/blocks/Fx_CounterDB.db", message: expect.stringContaining("Fx_Counter") }));
+    await state.close();
+    const viaPull = await setup();
+    await viaPull.bridge.renameInTia(OLD, "plc:PLC_1/blocks/Drives/Fx_Pulse");
+    viaPull.bridge.objects.get("plc:PLC_1/blocks/Fx_CounterDB")!.files = { ".db": DB };
+    const p = await pull(viaPull.root, viaPull.bridge, viaPull.state, { config: viaPull.config });
+    expect(p.warnings).toContainEqual(expect.objectContaining({ code: "OLD_NAME", path: "plc/PLC_1/blocks/Fx_CounterDB.db" }));
+    await viaPull.state.close();
+  });
+
   it("rung sync and rung watch follow it too", async () => {
     const { root, bridge, config, state, read } = await setup();
     await bridge.renameInTia(OLD, "plc:PLC_1/blocks/Drives/Fx_Pulse");
