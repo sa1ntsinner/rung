@@ -1,5 +1,13 @@
 import { defineConfig } from "vitest/config";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+// every run in a temp folder of its own (tests/temp-isolation.test.ts says why); its workers and the programs
+// they start inherit it
+const runTemp = process.env.RUNG_TEST_TEMP ?? mkdtempSync(join(tmpdir(), "rung-tests-"));
+Object.assign(process.env, { RUNG_TEST_TEMP: runTemp, TEMP: runTemp, TMP: runTemp, TMPDIR: runTemp });
 
 const src = (p: string) => fileURLToPath(new URL(`./packages/${p}/src/index.ts`, import.meta.url));
 
@@ -10,6 +18,8 @@ export default defineConfig({
       "@rung/bridge-client": src("bridge-client"),
       "@rung/sync": src("sync"),
       "@rung/cli": src("cli"),
+      // before @rung/lsp, which would match it as a prefix
+      "@rung/lsp/server": fileURLToPath(new URL("./packages/lsp/src/server.ts", import.meta.url)),
       "@rung/lsp": src("lsp"),
       "@rung/graph": src("graph"),
       "@rung/mcp": src("mcp"),
@@ -18,6 +28,8 @@ export default defineConfig({
     },
   },
   test: {
+    env: { TEMP: runTemp, TMP: runTemp, TMPDIR: runTemp },
+    globalSetup: ["./tests/temp-setup.ts"],
     include: ["packages/*/test/**/*.test.ts", "editors/vscode/test/**/*.test.ts", "tests/**/*.test.ts"],
     testTimeout: 20000,
     // live e2e suites share one TIA Portal instance: run their files one after another

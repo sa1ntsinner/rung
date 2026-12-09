@@ -15,11 +15,21 @@
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-0.3-24292f?style=flat" alt="Changelog" /></a>
 </p>
 
+Git can't diff a TIA Portal project, and testing a block takes PLCSIM or the machine. With rung:
+
+- SCL in VS Code, Zed or Neovim, with go to definition, find usages and rename. LAD blocks come along as files that sync and run in tests.
+- Save a block, and TIA Portal compiles it; its errors land on your line. Edits made in TIA Portal come back to the file.
+- Blocks in git: diff a change, review it, merge SCL by line and LAD by network.
+- Unit tests in YAML on your PC and in Linux CI, without a PLC or PLCSIM.
+- Online from the editor: values beside each line, compare with the PLC, download.
+
+```bash
+code --install-extension sa1ntsinner.rung-scl
+```
+
 <p align="center">
   <img src="docs/media/sync.gif" width="100%" alt="A number changed in the file goes to TIA Portal and compiles; changed back in TIA Portal, it comes back to the file" />
 </p>
-
-**rung** puts a Siemens S7 project in your code editor. You write SCL and LAD as files in VS Code, Zed or Neovim, test them on your PC or in CI, and rung keeps the TIA Portal project in step both ways.
 
 <table>
   <tr>
@@ -32,22 +42,18 @@
   </tr>
 </table>
 
-TIA Portal stays the compiler and the source of truth; rung gives you the editor around it: go to definition, find usages, rename, TIA's compile errors on the line, a diff of the logic before you sync, and unit tests that run without a PLC.
+TIA Portal still compiles, configures the hardware and downloads; rung drives it through Openness.
 
 **Two ways to start**
 
 - **Without TIA Portal**, on Windows, Linux or macOS: try a test in your browser on the [playground](https://sa1ntsinner.github.io/rung/#play), or open the [conveyor example](examples/conveyor) and run `npx -y @rung-plc/cli test` in it (Node.js 22 or later).
-- **With your TIA project**: Windows, your own TIA Portal V18–V21 licence and Openness. Install the extension below and run **rung: Open TIA Project…**. Setting up Openness the first time means adding your Windows user to a group and signing in again; after that the first sync of a project takes a few minutes.
+- **With your TIA project**: Windows, your own TIA Portal V18–V21 licence and Openness. Install the extension above and run **rung: Open TIA Project…**. Setting up Openness the first time means adding your Windows user to a group and signing in again; after that the first sync of a project takes a few minutes.
 
 Stuck somewhere, or something does not work as you expected? Ask in [Discussions](https://github.com/sa1ntsinner/rung/discussions), open an [issue](https://github.com/sa1ntsinner/rung/issues/new/choose), or write to rungprojectplc@gmail.com.
 
-## Install
+## Setup
 
-```bash
-code --install-extension sa1ntsinner.rung-scl
-```
-
-The extension brings rung with it. Run **rung: Open TIA Project…** and pick your `.ap18`, `.ap19`, `.ap20` or `.ap21`. Your Windows user has to be in the group "Siemens TIA Openness"; `rung check` tells you what is missing.
+The extension from the install line above brings rung with it. Run **rung: Open TIA Project…** and pick your `.ap18`, `.ap19`, `.ap20` or `.ap21`. Your Windows user has to be in the group "Siemens TIA Openness"; `rung check` tells you what is missing.
 
 <details>
 <summary>Command line</summary>

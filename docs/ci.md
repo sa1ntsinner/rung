@@ -5,7 +5,7 @@ Two kinds of jobs:
 1. **Anywhere (Linux or Windows, no TIA Portal):** the workspace is plain files, so parsing, unit tests and policy checks run on any runner.
 2. **Trusted Windows host with TIA Portal** (self-hosted runner): syncing with TIA Portal and compiling there. Never run untrusted pull-request code on this machine.
 
-## Unit tests in three lines (GitHub Actions)
+## Unit tests (GitHub Actions)
 
 ```yaml
 name: plc
@@ -38,7 +38,6 @@ jobs:
       - run: rung lint
       - run: rung test --junit plc-tests.xml
       - run: rung review --base origin/main > review.md
-      - run: rung-pro check . --git origin/main      # rung Pro: rung.policy.toml gate
       - uses: actions/upload-artifact@v4
         with: { name: plc-review, path: "review.md\nplc-tests.xml" }
 
@@ -54,9 +53,17 @@ jobs:
 
 `rung lint [dir] [--file f]... [--json] [--max-warnings n]` runs the language server's checks without an editor or TIA Portal. Repeat `--file` to select files; `--json` returns structured diagnostics. Errors exit with code 1; warnings alone exit with code 0, unless there are more than `--max-warnings` (`--max-warnings 0` fails on any). The last line counts errors, warnings and notes. Run it alongside `rung test` on any CI runner.
 
-The free `rung review` creates an offline change report from the files and git. It does not run tests or compile. The Pro policy gate is separate. Fetch the base branch before reviewing it.
+The following Siemens SCL checks also appear in editor Problems.
 
-`rung sync` exits with code 2 when there are warnings, compile errors or conflicts, so the job fails visibly.
+| Code | What it flags |
+| --- | --- |
+| `RESERVED_PARAMETER` | `EN` or `ENO` declared as a block parameter, regardless of case. Rename the parameter. Quoted names and OB parameters generate warnings. |
+| `EN_ARGUMENT` | An `EN :=` argument in a call. Use `IF` to call conditionally. Unquoted arguments to resolved FCs generate errors. Other cases generate warnings. |
+| `DIVISION_BY_ZERO` | A divisor that evaluates to zero, such as `x / (1 / 159)`. Floating-point arithmetic, named constants with literal values and mixed-width integer arithmetic generate warnings. |
+
+`rung review` writes an offline change report from the files and git ([review](review.md)). It does not run tests or compile. Fetch the base branch before reviewing it (`fetch-depth: 0` above).
+
+`rung sync` exits with code 2 on a conflict, a refused import, a compile error or another warning, so the job fails.
 
 ## Merging branches
 
@@ -67,11 +74,3 @@ git config merge.rung.driver "rung merge-driver %O %A %B %P"
 ```
 
 Without that setting git merges these files as text, as before.
-
-## Review record for FAT/SAT
-
-```
-rung-pro review . --git v1.4.0 --fat --out FAT-v1.5.md
-```
-
-produces a change record with interface changes per variable, logic changes per REGION, affected callers and instance DBs, safety-relevant names, unit-test results and a sign-off table.

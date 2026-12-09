@@ -75,20 +75,25 @@ rung picks the inputs from the block's interface:
 - **Other inputs** (a TIME preset, a string, an array) are not driven: they keep their
   start values, and the report lists them.
 
-An input rests at its start value: when the story says "all other inputs at their start
-values", that is what the others hold.
 - **Timers**: when the block, its types or the blocks it calls contain time literals such as
   `T#30s`, the scan time is set so that the longest one runs out within the search, and
   inputs are held for about as long as each preset.
 
-The search starts with each value alone and short changes from one value to another. Then
-it explores: a sequence that reaches something no earlier one did (a new step number, a
-flag, a branch of the code that had not run) is kept, and the search continues from it by
-changing one or two inputs at a time, as you would at the machine. That is how it walks a
-CASE sequencer through its steps without being told the order. Sequences have up to 12
-changes and 32 scans (more when timers need it). Every scan is compared, so a difference
-that lasts one scan is found too. A found sequence is then shortened for as long as it
-still shows the same difference.
+An input rests at its start value: when the story says "all other inputs at their start
+values", that is what the others hold.
+
+How the search goes:
+
+1. It starts with each value alone, and short changes from one value to another.
+2. It keeps a sequence that reaches something no earlier one did: a new step number, a
+   flag, a branch of the code that had not run.
+3. It goes on from there, changing one or two inputs at a time, as you would at the
+   machine. That is how it walks a CASE sequencer through its steps without being told
+   the order.
+4. A sequence it found is shortened for as long as it still shows the same difference.
+
+Sequences have up to 12 changes and 32 scans (more when timers need it). Every scan is
+compared, so a difference that lasts one scan is found too.
 
 The sequences that reached new states are kept in `.rung/discover/corpus/`, one file per
 block, and the next run starts from them, so a sequencer the last run walked deep into is

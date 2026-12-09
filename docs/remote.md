@@ -5,7 +5,7 @@ TIA Portal runs only on Windows. rung on Linux or macOS works with the TIA Porta
 
 ## On the Windows PC
 
-- TIA Portal V20 with Openness, and your Windows user in the group "Siemens TIA Openness".
+- TIA Portal V18, V19, V20 or V21 with Openness, and your Windows user in the group "Siemens TIA Openness".
 - A TIA Portal licence for everyone who uses that PC at the same time, and for a CI server: several engineers working through one TIA Portal still need their own licences under Siemens' terms.
 - rung, so that `rung bridge` runs in a new terminal (rung on the PATH; `npm install -g @rung-plc/cli` does it). Run `rung setup openness` there once, so TIA Portal does not ask for Openness access.
 - OpenSSH Server (Settings → System → Optional features → OpenSSH Server), with your public key in `C:\Users\<you>\.ssh\authorized_keys` (for an administrator account: `C:\ProgramData\ssh\administrators_authorized_keys`). rung logs in with the key only; it never waits for a password.
@@ -14,18 +14,18 @@ TIA Portal runs only on Windows. rung on Linux or macOS works with the TIA Porta
 
 ```
 npm install -g @rung-plc/cli          # Node.js 22 or newer
-ssh elmir@tia-pc rung --version       # logs in without a password and finds rung
-rung init --host elmir@tia-pc --project "D:\Projects\Line3\Line3.ap20"
+ssh engineer@tia-pc rung --version       # logs in without a password and finds rung
+rung init --host engineer@tia-pc --project "D:\Projects\Line3\Line3.ap20"
 rung pull
 ```
 
-`rung check --host elmir@tia-pc` checks what is installed on that PC; add `--json` for the unchanged JSON answer.
+`rung check --host engineer@tia-pc` checks what is installed on that PC; add `--json` for JSON.
 
 `--project` is the path on the Windows PC. `rung.toml` then holds:
 
 ```toml
 [bridge]
-host = "elmir@tia-pc"
+host = "engineer@tia-pc"
 ```
 
 Everything else works as on Windows: `rung sync`, `rung watch`, compile, compare, views, downloads (you still type the PLC name). The bridge on that PC behaves as it does there: it uses the TIA Portal that has the project open, or opens the project without a window. *Open in TIA Portal* needs a desktop on that PC, which an ssh session does not have: open the project in TIA Portal there yourself (Remote Desktop), and rung attaches to that TIA Portal.
@@ -36,6 +36,6 @@ When nothing answers, rung says so and what to check: that `ssh <host>` logs in 
 
 ## From VS Code
 
-Run **rung: Open TIA Project…**, choose **TIA Portal on another PC (ssh)…**, then enter the SSH destination and the Windows project path (`.ap18`, `.ap19`, `.ap20` or `.ap21`). The last destination is remembered; `rung.remote.host` supplies a default. rung checks TIA Portal and Openness on that PC before opening the project. Register Openness with `rung setup openness` on the Windows PC if prompted.
+Run **rung: Open TIA Project…**, choose **TIA Portal on another PC (ssh)…**, then enter the SSH destination and the Windows project path (`.ap18`, `.ap19`, `.ap20` or `.ap21`). The last destination is remembered; the `rung.remote.host` setting gives a default. rung checks TIA Portal and Openness on that PC before opening the project. Register Openness with `rung setup openness` on the Windows PC if prompted.
 
 The mirror uses your open local folder, or asks you to choose one. rung initializes it, pulls the project files and starts Watch as for a local project. Project writes stay off. **Open in TIA Portal** still needs an interactive desktop on the Windows PC; SSH does not provide one.

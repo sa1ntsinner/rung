@@ -1,11 +1,10 @@
 # Unit tests for SCL, LAD, FBD and STL blocks (`rung test`)
 
-Changed a block and want to know what else the change changed? [`rung discover`](discovery.md)
-searches the input sequence on which the old and the new version differ and saves it as a test.
+`rung test` runs unit tests for function blocks, functions and OB bodies in SCL, LAD, FBD and STL on rung's offline simulator. It needs no PLC and no PLCSIM licence, and it runs on Linux CI.
 
-rung runs unit tests for SCL, LAD, FBD and STL function blocks, functions and OB bodies on an **offline simulator** — no PLC, no PLCSIM licence, works on Linux CI.
+Changed a block and want to know what else the change changed? [`rung discover`](discovery.md) searches for an input sequence on which the old and the new version differ, and saves it as a test.
 
-For a cyclic OB, use `block: Main`: each explicit `cycle` calls its body, with fresh TEMP and persistent global DB/tag memory within that case. Set and expect globals with quoted names, for example `{ '"Plant".Run': true }`. Each case starts with fresh simulator memory. This tests the OB's logic; startup order, interrupt scheduling, hardware I/O updates and safety execution are not reproduced. Testing an OB body does not validate those PLC behaviours.
+## Running tests
 
 ```
 rung test                       # all tests/**/*.test.yaml
@@ -16,9 +15,15 @@ rung test --case tests/drives/motor.test.yaml#2   # exactly the third case of th
 rung test --junit report.xml    # JUnit XML for CI
 rung test --strict              # a case that checks nothing fails (for CI)
 rung test --json                # every result with the line of its case, of each failing step and of the step an error stopped in (VS Code's Testing view uses it)
+rung test --coverage lcov.info  # which SCL lines ran (see Coverage)
+rung test --against main        # what behaves differently than at that git revision
 ```
 
-In GitHub Actions, `rung test` also writes each failure as an annotation on the line of its step, so it shows in the pull request; `uses: sa1ntsinner/rung@v1` runs it in three lines ([CI](ci.md)).
+- `--filter` matches a path substring or the exact `block:` name, case-insensitively on every platform. Paths accept `/` or `\`. Otherwise it runs the cases whose name contains it (`--filter stuck`).
+- `--case <file>#<n>` runs one case and nothing else. The file is still read and checked as a whole; the other cases do not run. A number past the file's cases, or a file that is not there, is an error, never "all cases". `--json` gives every case its `index` in the file.
+- Exit codes: 0 all passed, 1 rung could not run, 2 a case failed, 3 no tests matched.
+
+In GitHub Actions, `rung test` also writes each failure as an annotation on the line of its step, so it shows in the pull request. `uses: sa1ntsinner/rung@v1` runs it ([CI](ci.md)).
 
 ## Test file
 
@@ -39,27 +44,70 @@ cases:
       - expect: { Debounce.Q: false, Elapsed: "T#0ms" }
 ```
 
-- Every case needs a nonempty `name:` unique within its file, and at least one step.
-- `set` writes inputs, statics, instance members (`Timer.PT`) or globals (`"DB".member`, `"Tag"`). Array elements are addressed as `'pts[2].x'` or `'grid[1,2]'` (quote them inside `{ … }`). The value must fit the variable: `true`/`false` for BOOL, a whole number within range for integer types (40000 is refused for an Int), numbers for reals, strings within their declared length. Set arrays and structs element by element (`'Levels[1]'`, `Data.Cmd.Start`); whole lists and maps are refused.
-- With several PLCs that each have a block of that name, say which: `plc: PLC_1` in the file, or keep the test under `tests/PLC_1/`. rung refuses to guess.
-- 64-bit integers (`LWord`, `LInt`, `ULInt`) past 2^53 are written as `16#…` (`'16#3075_0000_0000_0000'`, a CANopen word in an LWord's top word); rung refuses one a double cannot hold exactly, and a plain number past 2^53, which YAML may already have rounded.
-- `expect` compares with a small tolerance for reals; TIME values accept the same durations as `advance` (`500ms`, `T#500ms`, `2s`).
+Every case needs a nonempty `name:`, unique within its file, and at least one step.
+
+With several PLCs that each have a block of that name, say which: `plc: PLC_1` in the file, or keep the test under `tests/PLC_1/`. rung refuses to guess.
+
+### Steps
+
+| Key | Does |
+|---|---|
+| `set` | writes values before the step runs |
+| `cycle: n` | runs n cycles; time advances by `cycle` each |
+| `advance: 2s` | runs whole cycles for at least that long |
+| `expect` | compares values after the step ran |
+| `within`, `always`, `never` | check `expect` over time ([below](#over-time-within-always-never)) |
+
+- One step may combine several keys: `- { set: { Start: true }, cycle: 1, expect: { Running: true } }`. They always run in the order `set`, `cycle`, `advance`, `expect`, whatever order you write them in. Unknown keys are refused.
 - `advance` needs a unit (`200ms`, not `200`). It runs whole cycles, rounded up, at least one: at `cycle: 10ms`, `15ms` runs two cycles and `0ms` runs one.
-- `--case <file>#<n>` runs one case and nothing else: the file is still read and checked as a whole, the other cases do not run. A number past the file's cases, or a file that is not there, is an error, never "all cases". `--json` gives every case its `index` in the file.
-- Every case counts each name in an `expect:` as one check, including each name in a `within`/`always`/`never` step, regardless of how many cycles it runs. A `never` step with two names counts as two checks. A case without any passes by running and says `(checks nothing)`; the totals say how many did. `--strict` fails those cases, so CI cannot report a test that only ran as one that checked behaviour. `--json`, the VS Code Testing view and `rung_test` give the count as `assertions`.
-- `--filter` matches a path substring or the exact `block:` name, case-insensitively on every platform. Paths accept `/` or `\\`. Otherwise it runs the cases whose name contains it (`--filter stuck`).
-- One step may combine several keys, e.g. `- { set: { Start: true }, cycle: 1, expect: { Running: true } }`. They always run in the order `set`, `cycle`, `advance`, `expect`, whatever order they are written in. Unknown keys are rejected.
-- A step runs at most 10 000 000 cycles: `advance: T#1d` at the default 10 ms is 8 640 000. For longer times, set a longer `cycle:` at the top of the file.
-- For an FC, the return value is expected under the block's own name; IN_OUT parameters keep the value the FC wrote, like the caller's variable would.
-- A case that stops with an error (a misspelt name in a `set`, an instruction the simulator refuses) says in which step: `step 2: Strat does not exist (did you mean Start?)`. `--json` gives that step and its line as `errorStep` and `errorLine`, so editors and GitHub annotations point at the step, not at the case. File-level YAML errors carry `errorLine` and `errorColumn` when the parser can place them.
+- A step runs at most 10 000 000 cycles. `advance: T#1d` at the default 10 ms is 8 640 000. For longer times, set a longer `cycle:` at the top of the file.
+
+### Setting values
+
+- `set` writes inputs, statics, instance members (`Timer.PT`) or globals (`"DB".member`, `"Tag"`).
+- Array elements: `'pts[2].x'` or `'grid[1,2]'`. Quote them inside `{ … }`.
+- Arrays and structs are set element by element (`'Levels[1]'`, `Data.Cmd.Start`). Whole lists and maps are refused.
+- The value must fit the variable: `true`/`false` for BOOL, a whole number within range for integer types (40000 is refused for an Int), numbers for reals, strings within their declared length.
+- 64-bit integers (`LWord`, `LInt`, `ULInt`) past 2^53 are written as `16#…`, for example `'16#3075_0000_0000_0000'` (a CANopen word in an LWord's top word). rung refuses one a double cannot hold exactly, and a plain number past 2^53, which YAML may already have rounded.
+
+### Expecting values
+
+- Reals are compared with a small tolerance.
+- TIME values accept the same durations as `advance` (`500ms`, `T#500ms`, `2s`).
+- For an FC, expect the return value under the block's own name. IN_OUT parameters keep the value the FC wrote, as the caller's variable would.
+
+### Cases that check nothing
+
+Each name in an `expect:` counts as one check, also in a `within`/`always`/`never` step, however many cycles it runs. A `never` step with two names counts as two.
+
+- A case without any check passes by running and says `(checks nothing)`. The totals say how many did.
+- `--strict` fails those cases, so CI cannot report a test that only ran as one that checked behaviour.
+- `--json`, the VS Code Testing view and `rung_test` give the count as `assertions`.
+
+### Errors
+
+A case that stops with an error (a misspelt name in a `set`, an instruction the simulator refuses) names the step: `step 2: Strat does not exist (did you mean Start?)`.
+
+- `--json` gives that step and its line as `errorStep` and `errorLine`, so editors and GitHub annotations point at the step, not at the case.
+- YAML errors in the file carry `errorLine` and `errorColumn` when the parser can place them.
+
+### Testing an OB
+
+For a cyclic OB, use `block: Main`.
+
+- Each explicit `cycle` calls its body, with fresh TEMP memory, while global DB and tag memory persist within the case.
+- Set and expect globals with quoted names: `{ '"Plant".Run': true }`.
+- Each case starts with fresh simulator memory.
+
+This tests the OB's logic. Startup order, interrupt scheduling, hardware I/O updates and safety execution are not reproduced, so an OB test does not validate them.
 
 ## From the machine: a recording as a test
 
-In VS Code's Live Values, pin an FB's inputs and outputs through its instance DB (`"Conveyor_DB".Start`, `"Conveyor_DB".Motor`) and let the machine run. *Export Recording as Test…* writes `tests/<FB>.recorded.test.yaml`: a step at each change of the inputs that sets what changed, runs as long as the machine ran until the next change and expects the outputs as they were just before it (settled, not at a cycle the PLC and the simulator count differently). From the start of the recording (the last ten minutes) or a bookmark. What the machine did yesterday is then a test that says when the code stops doing it.
+In VS Code's Live Values, pin an FB's inputs and outputs through its instance DB (`"Conveyor_DB".Start`, `"Conveyor_DB".Motor`) and let the machine run. *Export Recording as Test…* writes `tests/<FB>.recorded.test.yaml`: a step at each change of the inputs that sets what changed, runs as long as the machine ran until the next change and expects the outputs as they were just before it (settled, not at a cycle the PLC and the simulator count differently). From the start of the recording (the last ten minutes) or a bookmark. What the machine did yesterday becomes a test that fails when the code stops doing it.
 
 ## Over time: within, always, never
 
-A machine's promises are about time: the motor runs no later than 2 s after start, the alarm holds for 5 s, the valve never opens while stopped. A step with `within`, `always` or `never` checks its `expect:` as things are when the step starts, then after every cycle for that long (after a `set:`, run a `cycle: 1` first when the outputs must already follow it):
+Many requirements are about time: the motor runs no later than 2 s after start, the alarm holds for 5 s, the valve never opens while stopped. A step with `within`, `always` or `never` checks its `expect:` as things are when the step starts, then after every cycle for that long (after a `set:`, run a `cycle: 1` first when the outputs must already follow it):
 
 ```yaml
       - { within: 2s, expect: { Motor: true } }      # true at some cycle within 2 s (then the next step)
@@ -69,7 +117,7 @@ A machine's promises are about time: the motor runs no later than 2 s after star
 
 With several names in `expect:`, all must match in the same cycle. `within` waits for all of them at once; `always` requires all of them after every cycle; `never` requires that they never all match at the same time. For example, `never: 3s` with `expect: { Valve: true, Stopped: true }` forbids that combination, while either value alone may be true.
 
-A broken promise says when: `step 4: Fault expected true got false (within 1s: not reached)`, `(always for 3s: broken after 2.01 s)`, `(never for 3s: happened after 2.01 s)`. `within` ends its step as soon as the expectation holds, so the next step starts from that cycle.
+A failure says when: `step 4: Fault expected true got false (within 1s: not reached)`, `(always for 3s: broken after 2.01 s)`, `(never for 3s: happened after 2.01 s)`. `within` ends its step as soon as the expectation holds, so the next step starts from that cycle.
 
 ## What a change does to behaviour
 
@@ -110,10 +158,10 @@ cases:
 ```
 
 - **An FB** named there (a system FB, a user FB, one the workspace does not have) runs no code. A call puts its arguments into the instance (`rd.REQ`), and its outputs keep what they hold: the stub's values first, then what a step `set`s (`rd.VALID`). Its instances in the block under test, in the blocks it calls and in instance DBs are all stubs.
-  - For a type nothing describes, a member is created the first time a call argument or a test names it. A member the code only reads must be given a value in the stub; the error says so.
+  - For a type without an exported interface, a call argument, an SCL assignment or a test's `set` can create a member. Give a member that the code reads before any of these a start value in the stub.
   - Arguments with `:=` are inputs.
 - **An FC or instruction** named there returns `RET_VAL` from the stub, or else 0 (for a workspace FC: its type's default). It writes the outputs the stub names; an output it does not name keeps the caller's value.
-- **A technology object**, named with its quotes, has the members the stub names. They are readable and settable (`'"Axis_1".StatusWord'`), and the object can be called like an instance.
+- **A technology object**, named with its quotes, can be called like an FB instance. The call stores named inputs in the stub, so a test can check them with `expect` (for example `'"Controller".GAIN'`). Its members can also be read or set, such as `'"Axis_1".StatusWord'`.
 - **A data block the workspace does not have** (often a library or system FB's instance DB that was not exported, such as a PID's), named with its quotes, has the members the stub names, readable and settable (`'"Pid_Steer".ER'`). Without a stub the error says how to give one.
 - **Program_Alarm** needs no stub: a call keeps its arguments in the instance, so a test can expect the alarm's signal (`faultAlarm.SIG: true`); Error and Status stay FALSE and 0. A stub of its own replaces that.
 - **A hardware identifier** (`"Rack~Gateway"`, a system constant) has no value offline. The test gives it one, a number, where the code passes it on (to a stubbed RDREC, for example).
@@ -124,17 +172,35 @@ cases:
 
 ## Debugging a case
 
-A case runs in the debugger like a program: breakpoints in the SCL blocks it calls (with conditions such as `#speed > 100`), step over, into and out of calls, the block's variables and the data blocks, and expressions in the Debug Console. A value changed while stopped stays changed when you step on. A case that fails stops before it ends, with the reason: where the failed expectation's values are (after the cycles before its step), or at the statement that raised an error. A breakpoint on a line without a statement (`ELSE`, `END_IF`) moves to the next statement; one on a declaration is marked as not stopping. Values set while stopped are checked like a test's `set:` (a number out of range, text into a number, a whole structure are refused). In VS Code, *Debug Test* in the test explorer (or the gutter of a case) starts it; `rung debug` is the Debug Adapter Protocol server behind it, for nvim-dap and other editors (launch with `test`, `case` from 0, `stopOnEntry`).
+A case runs in the debugger like a program.
 
-**Why?** While stopped, right-click a variable (or select a name in the code) and pick *Why?*: rung shows the statement that last wrote it, with the time of that cycle, the values its operands had just before it ran (each explained in turn, three levels deep), and the IF or CASE branch that made it run, with that condition's value. A value no statement wrote says so: an input the test set, a start value, or something a call wrote inside. The writes are found by where the value lives, so `"Pump_DB".Running` and `#Running` inside the FB are the same value. In Neovim: `:Rung why`. The copy button on the view puts the answer on the clipboard as Markdown, each statement with its file and line, for a report or a ticket.
+- **Start it**: in VS Code, *Debug Test* in the Testing view or the gutter of a case. In Neovim, `:Rung debug`. `rung debug` is the Debug Adapter Protocol server behind both, for nvim-dap and other editors (launch with `test`, `case` from 0, `stopOnEntry`).
+- **Breakpoints** in the SCL blocks the case calls, also with conditions such as `#speed > 100`. A breakpoint on a line without a statement (`ELSE`, `END_IF`) moves to the next statement. One on a declaration is marked as not stopping.
+- **Stepping**: over, into and out of calls. *Step Out* in the block the test calls goes on to its next cycle. LAD/FBD networks run without stopping inside them.
+- **Stepping back**: *Step Back* and *Reverse Continue*. A case is deterministic (its inputs come from the steps, its time from its cycles), so rung runs it again from the start to the statement before.
+- **Values**: the block's variables, the data blocks and expressions in the Debug Console. While stopped, the values of `#names` show beside the code, and the stopped event shows the virtual time of the cycle.
+- **Changing values** while stopped: the change stays when you step on. Values are checked like a test's `set:`, so a number out of range, text into a number or a whole structure is refused.
+- **A failing case** stops before it ends, with the reason: where the failed expectation's values are (after the cycles before its step), or at the statement that raised an error.
 
-Stepping goes backwards too: *Step Back* and *Reverse Continue*. A case is deterministic (its inputs come from the steps, its time from its cycles), so rung runs it again from the start to the statement before. *Step Out* in the block the test calls goes on to its next cycle. While stopped, the values of `#names` show next to the code, and the stopped event shows the virtual time of the cycle. LAD/FBD networks run without stopping inside them.
+### Why?
+
+While stopped, right-click a variable (or select a name in the code) and pick *Why?*. In Neovim: `:Rung why`. rung shows:
+
+- the statement that last wrote it, with the time of that cycle;
+- the values its operands had just before it ran, each explained in turn, three levels deep;
+- the IF or CASE branch that made it run, with that condition's value.
+
+A value no statement wrote says so: an input the test set, a start value, or something a call wrote inside. The writes are found by where the value lives, so `"Pump_DB".Running` and `#Running` inside the FB are the same value.
+
+The copy button on the view puts the answer on the clipboard as Markdown, each statement with its file and line, for a report or a ticket.
+
 ## Recording expectations
 
 Writing `expect:` by hand means knowing the values first. *Record Expectations* (right-click in a test file, on a step with `cycle:` or `advance:`) runs the case, lists the block's outputs and statics after that step, and writes the ones you pick into the step's `expect:`. Nothing is written that you did not pick; a value that differs from the one already expected is shown with both. `rung test --case <file#n> --json --observe` gives the same values to scripts and other editors.
 ## Coverage
 
 `rung test --coverage lcov.info` also writes which SCL lines the cases ran, as an lcov file for CI tools (Codecov, GitLab, SonarQube), and prints how much of the program ran. Every block the simulator can run counts, tested or not: a block no test calls shows as not run. In VS Code, *Run with Coverage* in the test explorer marks the lines in the editor and fills the Test Coverage view. Lines, not branches: an IF counts as run when its condition was evaluated; the lines inside show whether its branches ran. LAD, FBD and STL blocks and DB start values are not counted.
+
 ## What the simulator covers
 
 - SCL statements: assignment (also `a := b := 0;`), IF/ELSIF/ELSE, CASE (lists, ranges), FOR/WHILE/REPEAT with EXIT/CONTINUE, RETURN, REGION, GOTO to a label.
@@ -155,6 +221,7 @@ Writing `expect:` by hand means knowing the values first. *Record Expectations* 
   - `HTA` (the bytes of IN as hex digits, most significant first), `Strg_TO_Chars` and `Chars_TO_Strg`; instructions with the type in their name, as V15 projects write them (`CEIL_DINT`, `ROR_DWORD`, `CONCAT_STRING`, `LIMIT_INT`), run as the instruction they name.
   - `VAL_STRG` in decimal notation: right-aligned in SIZE characters (SIZE 0: as many as needed), PREC decimals (an integer gets its decimal point PREC places from the right), FORMAT's separator and sign bits.
   - VARIANT and ARRAY[*] parameters (inputs, outputs and in/outs) are bound to the caller's variable by its place (it stays bound when the structure or array around it is assigned anew during the call) and know its declared type: `TypeOf` and `TypeOfElements` compared with a data type (`TypeOf(#in) = Int`, `TypeOfElements(#a) = "UDT_X"`, `CASE TypeOf(#in) OF Int: …`) or with each other, `VariantGet`, `VariantPut`, `MOVE_BLK_VARIANT` (SRC_INDEX and DEST_INDEX count from 0 whatever the low bound; a variable that is no array is one element; returns 0), `CountOfElements`, and `IS_NULL` / `NOT_NULL` of a REF_TO or VARIANT.
+  - `READ_LITTLE`, `WRITE_LITTLE`, `READ_BIG` and `WRITE_BIG` transfer one elementary value to or from a BYTE array. `Serialize` and `Deserialize` also handle arrays and structures with the S7 standard byte layout, using a BYTE or CHAR buffer. `POS` counts bytes from zero regardless of the array's lower bound, and advances after a successful transfer. The return value is a signed `Int`. The simulator uses zero for padding bytes.
   - Where the PLC's result is not modelled, the test stops and says why instead of guessing: a TIME beyond ±24 days, a TOD past midnight, overlapping or too long block moves, VAL_STRG into the middle of a string or wider than SIZE, an ARRAY of BOOL for CountOfElements, TypeOf of an ARRAY (use TypeOfElements), copies between two data types, multi-dimensional arrays for MOVE_BLK_VARIANT.
 - LAD blocks mirrored as SIMATIC SD (`.s7dcl`): each network becomes the same graph of parts and wires TIA Portal keeps in SimaticML and runs through the same translation, so everything listed below for SimaticML runs in SD too (edge contacts and coils, P_TRIG, SR and RS, ENO, branches); the same tests give the same results on TIA Portal's SD and SimaticML exports of one block. A block with anything else is refused with the element as SD writes it.
 - LAD and FBD blocks kept as SimaticML (`.xml`: every LAD block with network titles or comments, and every FBD block), read network by network from TIA Portal's export: contacts (negated, P and N edge contacts), coils (negated, set, reset, P and N coils), P_TRIG/N_TRIG, NOT, parallel branches and branches that split, FBD AND/OR/XOR with negated inputs, SR and RS, comparisons, IN_RANGE/OUT_RANGE, MOVE, ADD/SUB/MUL/DIV/MOD/NEG, ABS/SQRT/SQR/LN/EXP and the trigonometric functions, MIN/MAX/LIMIT/SEL, SHL/SHR, CONVERT/ROUND/TRUNC/CEIL/FLOOR, INC/DEC, IEC timers, counters and triggers, and calls of FBs and FCs with EN and ENO. Where a branch splits, the power flow is taken once, as the PLC does. A network with anything else is refused with the network and what it holds.
@@ -179,4 +246,9 @@ IEC FB inheritance (`EXTENDS`) shares inherited variables and their start values
 
 ## What it does not do
 
-It is a logic simulator, not an emulation of the S7-1500 runtime: no other system instructions (communication such as TSEND, TRCV, MB_CLIENT; motion and technology objects; diagnostics such as RDREC, WRREC; data logging; `S_CONV`, `STRG_VAL`, `T_CONV`, `T_COMBINE` and VAL_STRG in exponential notation), which stop the test with their name; no GRAPH blocks, no STL beyond the instructions above, no OB scheduling or interrupts, no pointer arithmetic, and timing is exactly the virtual cycle you configure. Use it for logic regression tests; validate timing and hardware behaviour in PLCSIM or on the machine.
+It is a logic simulator, not an emulation of the S7-1500 runtime. Use it for logic regression tests; check timing and hardware behaviour in PLCSIM or on the machine.
+
+- No other system instructions: communication (TSEND, TRCV, MB_CLIENT), motion and technology objects, diagnostics (RDREC, WRREC), data logging, `S_CONV`, `STRG_VAL`, `T_CONV`, `T_COMBINE`, and VAL_STRG in exponential notation. They stop the test with their name; a [stub](#stubs) can stand in for them.
+- No GRAPH blocks, and no STL beyond the instructions above.
+- No OB scheduling or interrupts, and no pointer arithmetic.
+- Timing is exactly the virtual cycle you configure.

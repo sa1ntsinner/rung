@@ -38,7 +38,20 @@ END_PROPERTY
 
 Without SET it is read-only. The language server knows properties as members of the FB, and `rung test` runs GET when a property is read and SET when it is written, in CODESYS files and in TwinCAT's `.TcPOU` alike. Visualizations, the task configuration, libraries and devices stay in CODESYS.
 
-The language server, `rung test` (the offline simulator) and the editors read these files as IEC 61131-3 structured text: METHODs with `THIS^`, enumerations, `POINTER TO`, `REFERENCE TO`. Also: several names in one declaration (`Q0, Q1 : BOOL;`), FB instances with start values (`tDelay : TON(PT := T#1S);`), `STRING(20)`, a library's namespace before a type (`OSCAT.GEN_SIN`), `VAR PERSISTENT`, type aliases (`TYPE T_Buf : ARRAY[0..9] OF BYTE; END_TYPE`), INTERFACEs (`.TcIO`) and the members an FB or interface gets with EXTENDS. A variable of an interface refers to the FB instance assigned to it, so its methods run on that instance. The simulator includes inherited variables and their start values at every level. A child runs its own body; `SUPER^()` runs its parent's body on the same instance. Methods are inherited unless overridden, `SUPER^.Method()` calls the parent version, and `THIS^` refers to the child instance.
+The language server, `rung test` (the offline simulator) and the editors read these files as IEC 61131-3 structured text:
+
+- METHODs with `THIS^`, enumerations, `POINTER TO`, `REFERENCE TO`;
+- several names in one declaration (`Q0, Q1 : BOOL;`);
+- FB instances with start values (`tDelay : TON(PT := T#1S);`);
+- `STRING(20)`, `VAR PERSISTENT`, a library's namespace before a type (`OSCAT.GEN_SIN`);
+- type aliases (`TYPE T_Buf : ARRAY[0..9] OF BYTE; END_TYPE`);
+- INTERFACEs (`.TcIO`). A variable of an interface refers to the FB instance assigned to it, so its methods run on that instance.
+
+Inheritance with EXTENDS works in the simulator too:
+
+- an FB or interface gets its parent's members, and inherited variables keep their start values at every level;
+- a child runs its own body; `SUPER^()` runs its parent's body on the same instance;
+- methods are inherited unless overridden, `SUPER^.Method()` calls the parent version, and `THIS^` refers to the child instance.
 
 ## Compile
 
@@ -60,8 +73,8 @@ rung download --allow stop-cpu
 
 Afterwards rung starts the application only if it ran before the download (a full download stopped it), if the download was the first, or in CODESYS's simulation. An application someone had stopped stays stopped, and so does one whose state rung could not read before the download; rung says so.
 
-By default a person starts downloads and live changes, as for TIA Portal ([downloads](downloads.md)). A person may set an [agent mode](agents/modes.md) that permits selected actions. `RUNG_READ_ONLY` and read-only locks always win. The bridge downloads only when `rung download` started it.
+As for TIA Portal, a person or an agent starts downloads and live changes ([downloads](downloads.md)), and the person can restrict agents with an [agent mode](agents/modes.md). `RUNG_READ_ONLY` and read-only locks always win. The bridge downloads only when `rung download` started it.
 
 ## Monitoring
 
-`rung live watch --file plc/Device/blocks/FB_Count.st` (or the eye button in VS Code) shows the values of the block's lines twice a second: a PROGRAM or GVL by its own name, an FB through the PROGRAM variable that holds it (`PLC_PRG.fbCount`, found by itself when there is one, else `--instance`). In CODESYS's simulation the application runs inside the CODESYS that `rung watch` holds, so monitor while `rung watch` runs.
+`rung live watch --file plc/Device/blocks/FB_Count.st` (or **Show Values in Code** in VS Code) shows the values of the block's lines twice a second: a PROGRAM or GVL by its own name, an FB through the PROGRAM variable that holds it (`PLC_PRG.fbCount`, found by itself when there is one, else `--instance`). In CODESYS's simulation the application runs inside the CODESYS that `rung watch` holds, so monitor while `rung watch` runs.

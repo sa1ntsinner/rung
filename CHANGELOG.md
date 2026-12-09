@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.3.7 — 2026-12-09
+
+**Fixed**
+- [Issue #3](https://github.com/sa1ntsinner/rung/issues/3): opening a mirrored project in VS Code on Windows reported every open block as a duplicate (`DUPLICATE_BLOCK`). An open file is no longer its own twin.
+- Start values of data blocks survive a sync: nested values, positional values and values of an uncompiled block are kept as TIA Portal exports them, and an intended edit of a start value goes through without a conflict.
+- After a data block or its type changes, sync compiles the blocks that use it, also the ones it had already compiled in the same pass. A renamed UDT member no longer leaves a stale "undefined" error on its users.
+- A block renamed in TIA Portal after an interface change is still recognised. A failed update no longer holds back the blocks that use it.
+- An import into a TIA Portal window with unsaved work does not save that work. A keeper whose TIA Portal ended no longer holds up the next sync.
+- Sync and watch leave the bytes of a workspace source alone; an interrupted write keeps the file.
+- The language server forgets deleted files, also after a restart, and overlapping restarts leave one server running.
+
+**PLC passwords and downloads**
+- rung sends the PLC password only after you approve its address. In scripts, CI and MCP, set `RUNG_PLC_HOSTS` to the approved addresses. TIA commands need an explicit address to use the password.
+- A download lists every block it will load before you confirm it, and names what TIA Portal loaded beyond that list.
+- An edit goes in while TIA Portal is online with the PLC. `rung backup` reads a PLC into a V21 project.
+
+**Editor**
+- Completion past an array index, statement templates, tags by name. Hover shows start values and tag comments. Signature help and hover for the system instructions.
+- New checks: a tag and a block of one name, a DB of a missing FB, a member on an Int, a write to a constant, a missing `;` before a statement keyword, EN/ENO parameters, division by zero, reserved member names.
+- `rung lint` and the editor point to invalid settings in `rung.toml`.
+- Long blocks and large workspaces: checks, completion and format run in linear time.
+- Neovim: completion while typing, folds and inlay hints, tag tables and TwinCAT files, `:Rung who` and `:Rung open`. Zed highlights blocks and types as such.
+- VS Code needs 1.101 or newer.
+
+**Command line and agents**
+- `rung --help` is grouped by what you want to do; every option says what it does.
+- `rung why` says when live values are missing because no connection is set up for the PLC.
+- `rung status` names the blocks TIA Portal holds uncompiled. `rung setup --remove` takes out what setup wrote.
+- MCP pages long lists of warnings, errors and failing tests by 100.
+
+**Simulator**
+- Checked against S7-PLCSIM V21 with generated programs. Live comparisons tell NaN, positive infinity and negative infinity apart. REGION names may contain punctuation.
+
 ## 0.3.6 — 2026-12-05
 
 A security release. Until now a repository you cloned or a folder you opened could make rung run programs, delete files outside the folder, or send your credentials somewhere else. Update to 0.3.6, and until you have, open only folders you trust.

@@ -20,8 +20,10 @@ ok   FB_Conveyor: counts every part once
 Now break it: in [blocks/FB_Conveyor.scl](blocks/FB_Conveyor.scl), take `OR #Fault` out of the line that stops the motor and run the tests again:
 
 ```
-FAIL FB_Conveyor: a contactor that does not answer within 2 s is a fault until reset
+FAIL tests/conveyor.test.yaml:25 FB_Conveyor: a contactor that does not answer within 2 s is a fault until reset
        step 7: Motor expected false got true
+       step 10: Motor expected false got true
+       step 13: Fault expected false got true
 ```
 
 - [tests/conveyor.test.yaml](tests/conveyor.test.yaml): set inputs, run cycles or virtual time (`advance: 2s`), expect outputs. The format is in [docs/testing.md](../../docs/testing.md).
