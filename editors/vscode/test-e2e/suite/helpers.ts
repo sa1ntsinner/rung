@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Shared helpers for the integration tests: the extension's API, dialog stubs, CLI capture, tree outlines.
 import * as assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import * as vscode from "vscode";
 import type { RungExtensionApi } from "../../src/extension";
 import type { Finished } from "../../src/runner/cli";
@@ -62,6 +63,8 @@ export class Dialogs {
   private picks: PickAnswer[] = [];
   private inputs: InputAnswer[] = [];
   private opens: (vscode.Uri[] | undefined)[] = [];
+  /** Answers when nothing is scripted (the UI monkey answers at random); default Esc. */
+  fallback: { message?: MessageAnswer; pick?: PickAnswer; input?: InputAnswer; open?: (call: DialogCall) => vscode.Uri[] | undefined } = {};
 
   install(): void {
     const w = vscode.window as unknown as Record<string, unknown>;
@@ -79,7 +82,7 @@ export class Dialogs {
         const items = rest.map((r) => (typeof r === "string" ? r : (r as vscode.MessageItem).title));
         const call: DialogCall = { kind, message: msg, items, ...(options?.detail ? { detail: options.detail } : {}), ...(options?.modal ? { modal: true } : {}) };
         this.calls.push(call);
-        const answer = this.messages.shift();
+        const answer = this.messages.shift() ?? this.fallback.message;
         const title = answer ? await answer(call) : undefined;
         if (title === undefined) return undefined;
         assert.ok(items.includes(title), `answer "${title}" is not a button of "${msg}" (${items.join(", ")})`);
@@ -93,7 +96,7 @@ export class Dialogs {
       const list = (await items).map((i) => (typeof i === "string" ? { label: i } : i));
       const call: DialogCall = { kind: "quickPick", message: options?.title ?? options?.placeHolder ?? "", items: list, options };
       this.calls.push(call);
-      const answer = this.picks.shift();
+      const answer = this.picks.shift() ?? this.fallback.pick;
       const r = answer ? await answer(list, options, call) : undefined;
       if (r === undefined) return undefined;
       const raw = await items;
@@ -103,12 +106,13 @@ export class Dialogs {
     });
     replace(w, "showInputBox", async (options?: vscode.InputBoxOptions) => {
       this.calls.push({ kind: "inputBox", message: options?.title ?? options?.prompt ?? "", items: [], options });
-      const answer = this.inputs.shift();
+      const answer = this.inputs.shift() ?? this.fallback.input;
       return answer ? answer(options) : undefined;
     });
     replace(w, "showOpenDialog", async (options?: vscode.OpenDialogOptions) => {
-      this.calls.push({ kind: "openDialog", message: options?.title ?? "", items: [], options });
-      return this.opens.shift();
+      const call: DialogCall = { kind: "openDialog", message: options?.title ?? "", items: [], options };
+      this.calls.push(call);
+      return this.opens.length ? this.opens.shift() : this.fallback.open?.(call);
     });
     replace(vscode.env as unknown as Record<string, unknown>, "openExternal", async (uri: vscode.Uri) => {
       this.calls.push({ kind: "openExternal", message: uri.toString(), items: [] });
@@ -182,9 +186,9 @@ export class CliLog implements vscode.Disposable {
     this.sub = api.cli.onDidFinish((f) => this.runs.push(f));
   }
 
-  /** What the test ran; the agent-mode poll can land in any test, so it is left out. */
+  /** What the test ran; background polls can land in any test, so they are left out. */
   lines(): string[] {
-    return this.runs.map((r) => r.args.join(" ")).filter((l) => l !== "agent-mode --json");
+    return this.runs.map((r) => r.args.join(" ")).filter((l) => l !== "agent-mode --json" && l !== "sync --preview --json");
   }
 
   find(cmd: string): Finished | undefined {
@@ -281,4 +285,56 @@ export function positionOf(doc: vscode.TextDocument, needle: string, offset = 0,
 
 export async function closeAll(): Promise<void> {
   await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+}
+
+// ---------------------------------------------------------------------------------------------- Problems and rung lint
+
+export function rungSync(...args: string[]): { code: number | null; out: string } {
+  const r = spawnSync(process.execPath, [join(process.env.RUNG_E2E_REPO!, "packages", "cli", "dist", "index.js"), ...args], { cwd: root(), encoding: "utf8", windowsHide: true });
+  return { code: r.status, out: `${r.stdout}${r.stderr}` };
+}
+
+interface Item {
+  line: number;
+  severity: string;
+  message: string;
+  /** TIA Portal's line of the body; the editor shows it after the message, as rung lint prints it */
+  tiaLine?: number;
+}
+const SEV = ["error", "warning", "info", "hint"];
+const key = (i: Item) => `${i.line} ${i.severity === "information" ? "info" : i.severity} ${i.message}${i.tiaLine ? ` (TIA line ${i.tiaLine})` : ""}`;
+
+/** rung lint --json, by file path relative to the workspace. */
+export function lintByFile(): Map<string, string[]> {
+  const r = rungSync("lint", "--json");
+  let items: (Item & { path: string })[];
+  try { items = (JSON.parse(r.out.slice(r.out.indexOf("{"))) as { items: (Item & { path: string })[] }).items; }
+  catch { throw new Error(`rung lint --json exited ${r.code}: ${r.out.trim().slice(0, 400)}`); }
+  const out = new Map<string, string[]>();
+  for (const i of items) out.set(i.path, [...(out.get(i.path) ?? []), key(i)].sort());
+  return out;
+}
+
+/** The language server's problems in VS Code (TIA Portal's compile problems left out), by relative path. */
+export function problemsByFile(): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [uri, list] of vscode.languages.getDiagnostics()) {
+    const mine = list.filter((d) => d.source === "rung");
+    if (!mine.length || uri.scheme !== "file") continue;
+    const rel = relative(root(), uri.fsPath).split("\\").join("/");
+    out.set(rel, mine.map((d) => key({ line: d.range.start.line + 1, severity: SEV[d.severity]!, message: d.message })).sort());
+  }
+  return out;
+}
+
+export function lintDifferences(): string[] {
+  const want = lintByFile();
+  const got = problemsByFile();
+  const out: string[] = [];
+  for (const f of new Set([...want.keys(), ...got.keys()])) {
+    const a = JSON.stringify(got.get(f) ?? []);
+    const b = JSON.stringify(want.get(f) ?? []);
+    if (a !== b) out.push(`${f}: Problems ${a}, rung lint ${b}`);
+  }
+  return out;
 }

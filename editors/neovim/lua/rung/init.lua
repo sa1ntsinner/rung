@@ -11,6 +11,11 @@ M.config = {
   lsp_env = nil,
   -- run the case under the cursor after writing a test file
   test_on_save = false,
+  -- in SCL buffers: the completion list while typing (not with nvim-cmp or blink.cmp), the server's folds, inlay
+  -- hints (live values); false leaves each to your own config
+  completion = true,
+  folding = true,
+  inlay_hints = true,
 }
 
 function M.setup(opts)

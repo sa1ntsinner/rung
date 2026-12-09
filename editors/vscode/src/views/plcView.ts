@@ -182,7 +182,7 @@ export class PlcView implements vscode.TreeDataProvider<PlcItem>, vscode.Disposa
     const it = new PlcItem({ type: "watch" }, "rung watch", vscode.TreeItemCollapsibleState.None);
     it.id = "watch";
     it.description = text[status];
-    it.iconPath = new vscode.ThemeIcon(status === "running" ? "sync" : status === "stopped" ? "circle-slash" : "sync~spin", status === "running" ? new vscode.ThemeColor("testing.iconPassed") : undefined);
+    it.iconPath = new vscode.ThemeIcon(status === "running" ? "sync" : status === "stopped" ? "eye-closed" : "sync~spin", status === "running" ? new vscode.ThemeColor("testing.iconPassed") : undefined);
     it.contextValue = status === "running" || status === "starting" ? "rung.watch.running" : "rung.watch.stopped";
     it.tooltip =
       status === "running"

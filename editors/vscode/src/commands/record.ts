@@ -8,7 +8,7 @@ import type { Lsp } from "../lsp";
 import type { TCase, TestFileModel } from "../protocol/tests";
 import { RungCli } from "../runner/cli";
 import { applyTestOp } from "../tests/testEditor";
-import type { RungWorkspace } from "../workspace";
+import { serverDown, type RungWorkspace } from "../workspace";
 
 interface Observed {
   step: number;
@@ -32,7 +32,7 @@ export async function recordExpectations(ws: RungWorkspace, cli: RungCli, lsp: L
   }
   const file = await lsp.request<TestFileModel | null>("rung/testModel", { textDocument: { uri: doc.uri.toString() } }).catch(() => undefined);
   if (!file) {
-    void vscode.window.showWarningMessage("The rung language server is not running.");
+    serverDown();
     return false;
   }
   const offset = editor?.document === doc ? doc.offsetAt(editor.selection.active) : 0;

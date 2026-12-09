@@ -146,6 +146,28 @@ local tree
 require("rung.why").ask("Motor", function(t) tree = t or false end)
 vim.wait(30000, function() return tree ~= nil end, 50)
 check("why outside the debugger", tree and tree.kind == "value" and tree.text == "#Motor" and #tree.children > 0, tree)
+-- an SCL buffer gets completion as you type, the server's folds (REGIONs) and inlay hints (live values)
+local scl_buf = vim.api.nvim_get_current_buf()
+if wait("language server on the SCL file", function() return require("rung.lsp").client(scl_buf) ~= nil end, 60000) then
+  check("folds from the server", vim.wo.foldmethod == "expr" and vim.wo.foldexpr == "v:lua.vim.lsp.foldexpr()", vim.wo.foldexpr)
+  check("nothing folded on open", vim.wo.foldlevel >= 99, vim.wo.foldlevel)
+  check("inlay hints on", vim.lsp.inlay_hint.is_enabled({ bufnr = scl_buf }))
+  check("completion as you type", #vim.api.nvim_get_autocmds({ buffer = scl_buf, event = "InsertCharPre" }) > 0)
+  -- who writes and who reads the name under the cursor, in the quickfix list
+  local motor = vim.iter(ipairs(vim.api.nvim_buf_get_lines(scl_buf, 0, -1, false))):find(function(_, l) return l:match("#Motor%s*:=") end)
+  vim.api.nvim_win_set_cursor(0, { motor, (vim.api.nvim_buf_get_lines(scl_buf, motor - 1, motor, false)[1]:find("#Motor")) })
+  local who
+  require("rung.who").show(scl_buf, function(r) who = r or false end)
+  wait("who writes", function() return who ~= nil end)
+  local qf = vim.fn.getqflist({ title = 0, items = 0 })
+  check("who writes #Motor", who and #who.writes > 0 and qf.title == "rung: who writes and reads Motor" and qf.items[1].text:find("^write") ~= nil, qf)
+  vim.cmd("cclose")
+end
+local opened = {}
+cli_module.terminal = function(args) table.insert(opened, args) end
+require("rung.commands").commands.open({})
+cli_module.terminal = original_terminal
+check(":Rung open opens the file's object in TIA Portal", opened[1] and opened[1][1] == "open" and opened[1][2]:find("FB_Conveyor%.scl$") ~= nil, opened)
 local md = tree and require("rung.why").markdown(tree) or ""
 check("why as markdown", md:find("^%- %*%*`#Motor`%*%* = `") ~= nil and md:find("\n  %- ← `.-` %(blocks/FB_Conveyor%.scl:%d+%)") ~= nil, md)
 

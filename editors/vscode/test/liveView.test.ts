@@ -10,7 +10,7 @@ vi.mock("vscode", () => ({
   TreeItem: class { constructor(public label: string, public collapsibleState?: number) {} },
   TreeItemCollapsibleState: { Expanded: 2 },
   ThemeIcon: class {}, ThemeColor: class {},
-  window: { createTreeView: () => (fake.view = { visible: true, onDidChangeVisibility(callback: () => void) { this.changed = callback; return { dispose() {} }; }, changed() {}, dispose() {} }) },
+  window: { showInputBox: async () => "start pressed", setStatusBarMessage() {}, createTreeView: () => (fake.view = { visible: true, onDidChangeVisibility(callback: () => void) { this.changed = callback; return { dispose() {} }; }, changed() {}, dispose() {} }) },
   commands: { registerCommand: (name: string, action: (...args: unknown[]) => unknown) => { fake.commands.set(name, action); return { dispose() {} }; }, executeCommand() {} },
 }));
 vi.mock("../src/runner/terminal", () => ({ stopLive: vi.fn() }));
@@ -78,5 +78,13 @@ it("releases hidden and paused leases, accepts fresh session epochs and rejects 
     scope = "B"; changed();
     expect(view.seen.size).toBe(0);
     expect(view.recorder.frames).toHaveLength(0);
+  } finally { view.dispose(); }
+});
+
+it("a bookmark called with something else than a label (a file from a menu) asks for the label (UI monkey)", async () => {
+  const view = new LiveView({ onDidChange: () => ({ dispose() {} }) } as never, {} as never, { get: (_key: string, value: unknown) => value, update() {} } as never, undefined, { scope: "A" } as never);
+  try {
+    await fake.commands.get("rung.live.bookmark")!({ scheme: "file", fsPath: "/w/rung.toml" });
+    expect((view as any).recorder.bookmarks.map((b: { label: string }) => b.label)).toEqual(["start pressed"]);
   } finally { view.dispose(); }
 });

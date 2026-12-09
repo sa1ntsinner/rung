@@ -61,11 +61,11 @@ export async function initCommand(ws: RungWorkspace, cli: RungCli, context: vsco
   if (!pre.ok) return void vscode.window.showErrorMessage(host ? `${host}: ${pre.message}` : pre.message, { modal: true });
   if (pre.whitelist) {
     if (host) {
-      const pick = await vscode.window.showWarningMessage(`The rung bridge is not registered with TIA Portal Openness on ${host}. Run rung setup openness on that PC, or TIA Portal may ask "Openness access" first.`, "Go On");
+      const pick = await vscode.window.showWarningMessage(`The rung bridge is not registered with TIA Portal Openness on ${host}. Run rung setup openness on that PC, or TIA Portal may ask "Openness access" first.`, "Continue");
       if (!pick) return;
     } else {
       const fix = FIXES.whitelist!;
-      const pick = await vscode.window.showWarningMessage("The rung bridge is not registered with TIA Portal Openness, so TIA Portal may ask \"Openness access\" first.", fix.label, "Go On");
+      const pick = await vscode.window.showWarningMessage("The rung bridge is not registered with TIA Portal Openness, so TIA Portal may ask \"Openness access\" first.", fix.label, "Continue");
       if (pick === fix.label) await cli.run(fix.args);
       else if (!pick) return;
     }

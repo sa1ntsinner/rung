@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import * as vscode from "vscode";
 import type { RungCli } from "../runner/cli";
-import type { RungWorkspace } from "../workspace";
+import { offerInit, type RungWorkspace } from "../workspace";
 
 type Outcome = { block: string; status: "found" | "not-found" | "unavailable"; summary: string; directory?: string };
 
@@ -13,7 +13,7 @@ type Outcome = { block: string; status: "found" | "not-found" | "unavailable"; s
  */
 export async function discoverBehaviour(context: vscode.ExtensionContext, ws: RungWorkspace, cli: RungCli): Promise<void> {
   const doc = vscode.window.activeTextEditor?.document, root = ws.root;
-  if (!root) { void vscode.window.showWarningMessage("Open a rung workspace to find a behavioural change."); return; }
+  if (!root) { offerInit(); return; }
   const single = !!doc && doc.uri.scheme === "file" && /\.(scl|st)$/i.test(doc.uri.fsPath);
   if (single && doc.isDirty) { void vscode.window.showWarningMessage("Save the file first: discovery compares the saved file with its previous version."); return; }
   const args = ["discover", ...(single ? ["--file", doc.uri.fsPath] : []), "--json"];
@@ -22,6 +22,8 @@ export async function discoverBehaviour(context: vscode.ExtensionContext, ws: Ru
   let reply: { version?: number; status?: string; directory?: string; reason?: string; referenceTest?: string; results?: Outcome[] };
   try { reply = JSON.parse(result.output) as typeof reply; }
   catch { void vscode.window.showErrorMessage("Discovery did not return evidence. See rung Output for the error."); return; }
+  // nothing changed is no error, and the CLI's --file means nothing here
+  if (!single && /^No changed FB or FC since/.test(reply.reason ?? "")) { void vscode.window.showInformationMessage("No FB or FC has changed since the last commit. Open a block to compare it with its previous version."); return; }
   if (![0, 2].includes(result.code ?? -1) || reply.version !== 1) { void vscode.window.showErrorMessage(reply.reason ?? "Discovery is unavailable for this block. See rung Output."); return; }
   if (reply.results) {
     const found = reply.results.filter(r => r.status === "found");

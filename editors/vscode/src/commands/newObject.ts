@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import * as vscode from "vscode";
 import type { Lsp } from "../lsp";
-import type { RungWorkspace } from "../workspace";
+import { offerInit, type RungWorkspace } from "../workspace";
 
 type Kind = "FB" | "FC" | "OB" | "DB" | "UDT" | "TAGS";
 interface Request {
@@ -60,7 +60,7 @@ export async function createNew(file: vscode.Uri, text: string): Promise<boolean
 
 export async function newObjectCommand(lsp: Lsp, ws: RungWorkspace): Promise<vscode.Uri | undefined> {
   if (!ws.root) {
-    void vscode.window.showWarningMessage("New objects are made in a rung workspace (a folder with rung.toml).");
+    offerInit();
     return undefined;
   }
   const root = vscode.Uri.file(ws.root);

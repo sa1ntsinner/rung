@@ -34,7 +34,18 @@ export interface ConnectReport {
   reachable: ConnectChoice[];
   /** Explanation when nothing answered (candidates empty). */
   notFound: string | null;
+  /** The PG/PC interfaces TIA Portal offers; rung searches only one named with --use. */
+  interfaces: PcInterface[];
+  /** The one that was searched; null: nothing was. */
+  searched: PcInterface | null;
 }
+
+export interface PcInterface {
+  name: string;
+  number: number;
+}
+
+const isPcInterface = (p: unknown): p is PcInterface => !!p && typeof p === "object" && typeof (p as PcInterface).name === "string" && typeof (p as PcInterface).number === "number";
 
 /** Parses the output of `rung connect --json` (stderr lines around the JSON are ignored). */
 export function parseConnectJson(output: string): ConnectReport | undefined {
@@ -53,6 +64,8 @@ export function parseConnectJson(output: string): ConnectReport | undefined {
       candidates: choices(j.candidates),
       reachable: choices(j.reachable),
       notFound: typeof j.notFound === "string" ? j.notFound : null,
+      interfaces: (Array.isArray(j.interfaces) ? j.interfaces : []).filter(isPcInterface),
+      searched: isPcInterface(j.searched) ? j.searched : null,
     };
   } catch {
     return undefined;

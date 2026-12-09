@@ -20,6 +20,12 @@ const MARKED = [
 ].join("\n");
 
 describe("a .conflict file, as the three versions the merge editor needs", () => {
+  it("keeps partially removed markers out of automatic resolution", () => {
+    const partial = MARKED.replace("<<<<<<< file", "");
+    expect(hasMarkers(partial)).toBe(true);
+    expect(splitConflict(partial)).toBeUndefined();
+  });
+
   it("splits rung's diff3 markers into base, your file and TIA Portal's version", () => {
     const s = splitConflict(MARKED)!;
     expect(s.file).toContain("Recipe.MixTime := T#6S;\n   Recipe.DrainLevel");

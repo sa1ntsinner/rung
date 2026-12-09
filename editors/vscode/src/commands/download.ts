@@ -3,12 +3,12 @@
 // modal, types the PLC name (setting), and watches TIA's questions and rung's answers in a terminal.
 // Nothing else in the extension downloads: no CodeLens, no save hook.
 import * as vscode from "vscode";
-import { ALLOW_NAMES, describeDownload, downloadArgs, parseNeedsAllow, parseRefused, type DownloadOptions } from "../core/args";
+import { ALLOW_NAMES, describeDownload, downloadArgs, parseNeedsAllow, parsePlan, parseRefused, planArgs, type DownloadOptions } from "../core/args";
 import { DOWNLOAD_DEFAULTS } from "../core/rungToml";
 import type { OnlineMonitor } from "../online";
 import { RungCli } from "../runner/cli";
 import { readSettings } from "../settings";
-import type { RungWorkspace } from "../workspace";
+import { offerInit, type RungWorkspace } from "../workspace";
 import type { Connector } from "./connect";
 import { deviceTarget } from "./targets";
 import { allowPlcWrite } from "../plcReadOnly";
@@ -55,7 +55,7 @@ export async function downloadCommand(ws: RungWorkspace, cli: RungCli, online: O
     return;
   }
   if (!ws.hasConfig) {
-    void vscode.window.showWarningMessage("This folder has no rung.toml.");
+    offerInit();
     return;
   }
   const toml = ws.config?.download ?? DOWNLOAD_DEFAULTS;
@@ -78,7 +78,19 @@ export async function downloadCommand(ws: RungWorkspace, cli: RungCli, online: O
     options = picked;
   }
 
-  const plan = describeDownload(options, toml, conn);
+  // the modal lists what rung download will load (compiled, then TIA Portal's compare), so what is confirmed is what goes
+  const planned = await cli.capture(planArgs(options), { progress: `rung: compiling and comparing with ${device}…`, cancellable: true });
+  if (planned.error || planned.code === null) return;
+  const loads = planned.code === 0 ? parsePlan(planned.output) : undefined;
+  if (!loads) {
+    void vscode.window.showErrorMessage(`Nothing was downloaded to ${device}: rung could not list what would be loaded. ${RungCli.summary(planned.output)}`);
+    return;
+  }
+  if (loads.compared && loads.software && !loads.loads.length && loads.onlyChanges && !loads.hardware) {
+    void vscode.window.showInformationMessage(`${device} already runs what the project has: nothing to download.`);
+    return;
+  }
+  const plan = describeDownload(options, toml, conn, loads);
   const go = await vscode.window.showWarningMessage(plan.message, { modal: true, detail: plan.detail }, "Download");
   if (go !== "Download" || !(await confirmTyped(device, false))) return;
 

@@ -14,7 +14,8 @@ import { RungCli } from "../runner/cli";
 import type { RunResult } from "../runner/terminal";
 import type { WatchController } from "../runner/watch";
 import type { ProjectView } from "../views/projectView";
-import { isFile, type RungWorkspace } from "../workspace";
+import { isFile, offerInit, type RungWorkspace } from "../workspace";
+import { clipboard } from "../clipboard";
 import { Connector } from "./connect";
 import { compareCommand, renameCommand } from "./compare";
 import { downloadCommand } from "./download";
@@ -54,9 +55,7 @@ const DOCS = "https://github.com/sa1ntsinner/rung/blob/main/docs/editors/README.
 
 function needsWorkspace(ws: RungWorkspace): boolean {
   if (ws.hasConfig) return true;
-  void vscode.window
-    .showWarningMessage("This folder is not a rung workspace (no rung.toml).", "Open TIA Project…")
-    .then((p) => p && vscode.commands.executeCommand("rung.init"));
+  offerInit();
   return false;
 }
 
@@ -147,7 +146,7 @@ export function registerCommands(context: vscode.ExtensionContext, s: Services):
   );
   reg("rung.changes.refresh", inWs(() => s.changes.refresh()));
   reg("rung.changes.sync", inWritableWs(() => s.changes.syncReviewed()));
-  reg("rung.changes.open", (e: unknown) => (e && typeof e === "object" && "path" in e ? s.changes.open(e as PlanEntry) : undefined));
+  reg("rung.changes.open", (e: unknown) => (e && typeof e === "object" && !(e instanceof vscode.Uri) && "path" in e ? s.changes.open(e as PlanEntry) : undefined));
   reg("rung.whoWrites", () => whoWrites(s.usages));
   reg("rung.usages.pick", () => pickUsages(s.lsp));
   reg("rung.usages.refresh", () => s.usages.refresh());
@@ -401,7 +400,7 @@ export function registerCommands(context: vscode.ExtensionContext, s: Services):
     if (r.code !== 0) return;
     const text = r.output.slice(r.output.indexOf("## rung report"));
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: "markdown", content: text }));
-    await vscode.env.clipboard.writeText(text);
+    await clipboard.writeText(text);
     const pick = await vscode.window.showInformationMessage("The report is copied. Paste it into a new issue once you have read it.", "Open a New Issue");
     if (pick) await vscode.env.openExternal(vscode.Uri.parse("https://github.com/sa1ntsinner/rung/issues/new"));
   });

@@ -4,6 +4,7 @@
 import * as vscode from "vscode";
 import { remember, usagesTree, type UNode, type Usages } from "../core/usagesTree";
 import type { Lsp } from "../lsp";
+import { serverDown } from "../workspace";
 
 export class UsagesView implements vscode.TreeDataProvider<UNode>, vscode.Disposable {
   private nodes: UNode[] = [];
@@ -25,7 +26,7 @@ export class UsagesView implements vscode.TreeDataProvider<UNode>, vscode.Dispos
     // asked again meanwhile: the newer question's answer is the one shown
     if (this.last !== asked) return;
     if (!r) {
-      void vscode.window.showWarningMessage("The rung language server is not running.");
+      serverDown();
       return;
     }
     this.nodes = usagesTree(r, (u) => vscode.workspace.asRelativePath(vscode.Uri.parse(u)));

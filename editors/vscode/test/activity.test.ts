@@ -62,7 +62,7 @@ describe("the save loop as the editor shows it", () => {
     const b = new Activity(() => 0);
     expect(statusPhrase(b, { ...on, writes: "off" }, 0).text).toBe("$(lock) rung · writes off");
     expect(statusPhrase(b, { ...on, writes: "manual" }, 0).text).toBe("$(lock) rung · manual sync");
-    expect(statusPhrase(b, { ...on, watching: false }, 0).text).toBe("$(circle-slash) rung · watch off");
+    expect(statusPhrase(b, { ...on, watching: false }, 0).text).toBe("$(eye-closed) rung · watch off");
     expect(statusPhrase(b, { ...on, watching: false, conflicts: 2 }, 0).text).toBe("$(warning) rung · 2 conflicts · watch off");
     expect(statusPhrase(b, on, 0).text).toBe("$(check) rung · in sync");
   });

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import * as vscode from "vscode";
 import { addLcov } from "./core/lcov";
-import { blockOf, casesIn, failureText, parseResults, type FileResult } from "./core/testItems";
+import { blockOf, casesIn, failureText, parseResults, resultText, type FileResult } from "./core/testItems";
 import { debugCase } from "./debug";
 import type { RungCli } from "./runner/cli";
 import type { RungWorkspace } from "./workspace";
@@ -105,6 +105,8 @@ export class RungTests implements vscode.Disposable {
   private async discover(): Promise<void> {
     if (!this.ws.root) return;
     const files = await vscode.workspace.findFiles(new vscode.RelativePattern(this.ws.root, "tests/**/*.test.{yaml,yml}"));
+    // a folder of tests without rung.toml (the conveyor example): the Project view offers to run them
+    void vscode.commands.executeCommand("setContext", "rung.hasTests", files.length > 0);
     const seen = new Set<string>();
     for (const uri of files) seen.add((await this.add(uri)).id);
     this.ctrl.items.forEach((item) => {
@@ -194,11 +196,15 @@ export class RungTests implements vscode.Disposable {
         for (const w of wanted.values()) if (mine(w)) this.reported.fire({ file: w.file.id, running: [], error: "rung test did not answer" });
         const message = new vscode.TestMessage(`rung test did not answer (exit ${r.code ?? "killed"}); see the rung output`);
         for (const w of wanted.values()) if (mine(w)) run.errored(w.file, message);
+        run.appendOutput(r.output.replace(/\r?\n/g, "\r\n"));
         continue;
       }
       for (const f of results) {
         const w = wanted.get(f.file);
-        if (w && mine(w)) this.report(run, w, f, shown, one.args[0] !== "--case");
+        if (!w || !mine(w)) continue;
+        this.report(run, w, f, shown, one.args[0] !== "--case");
+        // the Test Results panel shows what the terminal would
+        run.appendOutput(resultText(f), undefined, w.file);
       }
     }
     if (coverage) {

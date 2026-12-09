@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 import * as assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import * as vscode from "vscode";
-import { Dialogs, root, rungApi, waitFor } from "./helpers";
+import { CliLog, Dialogs, root, rungApi, waitFor } from "./helpers";
 
 describe("behaviour discovery workbench", function () {
   this.timeout(60_000);
@@ -26,10 +26,17 @@ describe("behaviour discovery workbench", function () {
     git("init", "-q"); git("add", "."); git("commit", "-qm", "reference");
     writeFileSync(file, source.replace("(#Running OR #Start) AND #Permit", "#Running OR (#Start AND #Permit)"));
     await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(file));
-    await vscode.commands.executeCommand("rung.discoverBehaviour");
+    const cli = new CliLog(api);
+    try {
+      await vscode.commands.executeCommand("rung.discoverBehaviour");
+    } finally {
+      cli.dispose();
+    }
     const workbench = await waitFor("Discovery tab: " + dialogs.texts.join("\n"), () => vscode.window.tabGroups.all.flatMap(g => g.tabs).find(t => t.label === "Discovery: DiscoveryMotor"));
-    const output = join(folder, ".rung/discover");
-    const directory = join(output, readdirSync(output)[0]!);
+    const invocation = cli.find("discover");
+    assert.ok(invocation, "the workbench ran rung discover");
+    const { directory } = JSON.parse(invocation.result.output) as { directory?: string };
+    assert.ok(directory, invocation.result.output);
     const evidence = JSON.parse(readFileSync(join(directory, "evidence.json"), "utf8"));
     assert.equal(evidence.status, "found");
     assert.equal(evidence.witness.difference.signal, "Running");

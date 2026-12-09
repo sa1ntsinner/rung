@@ -3,6 +3,7 @@
 // look at each diff (rung sync --preview --json, the sync engine itself). Sync Now applies only the plan you saw:
 // it asks for the plan again first, and a plan that changed meanwhile is shown, not synced.
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import * as vscode from "vscode";
 import type { CompareItem } from "../core/args";
 import { ICON, SENT, describe, parsePreview, type PlanEntry } from "../core/preview";
@@ -88,7 +89,7 @@ export class ChangesView implements vscode.TreeDataProvider<Node>, vscode.Dispos
 
   private async load(progress: boolean): Promise<boolean> {
     if (!this.ws.hasConfig) return false;
-    const r = await this.cli.capture(["sync", "--preview", "--json"], progress ? { progress: "rung: what would the next sync do?", cancellable: true } : { quiet: true });
+    const r = await this.cli.capture(["sync", "--preview", "--json"], progress ? { progress: "rung: previewing the next sync…", cancellable: true } : { quiet: true });
     if (r.error || r.code === null) return false;
     const report = r.code === 0 ? parsePreview(r.output) : undefined;
     if (!report?.plan) {
@@ -198,7 +199,12 @@ export class ChangesView implements vscode.TreeDataProvider<Node>, vscode.Dispos
       const right = this.docs.set(`${this.id}/after/${e.path}`, e.after);
       const side = SENT.has(e.action) ? "TIA Portal" : "file";
       await vscode.commands.executeCommand("vscode.diff", left, right, `${file}: ${side} now ↔ after the sync`, { preview: true });
-    } else if (this.ws.root) await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(this.ws.root), ...e.path.split("/")), { preview: true });
+    } else if (this.ws.root) {
+      const uri = vscode.Uri.joinPath(vscode.Uri.file(this.ws.root), ...e.path.split("/"));
+      // a file deleted here (waiting for confirm-delete) has nothing to open: say what to do with it
+      if (!existsSync(uri.fsPath)) void vscode.window.showInformationMessage(e.detail ? e.detail[0]!.toUpperCase() + e.detail.slice(1) : `${file} is no longer in the workspace.`);
+      else await vscode.window.showTextDocument(uri, { preview: true });
+    }
   }
 
   dispose(): void {

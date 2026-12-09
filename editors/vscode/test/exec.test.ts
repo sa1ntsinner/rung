@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { buildInvocation, findExecutable, quoteWindows } from "../src/core/exec";
+import { buildInvocation, findExecutable, quoteWindows, remembered } from "../src/core/exec";
 
 const files = new Set(["C:\\bin\\rung.CMD", "C:\\node\\node.EXE", "/usr/bin/rung"]);
 const win = { platform: "win32" as const, env: { Path: "C:\\bin;C:\\node", PATHEXT: ".EXE;.CMD" }, isFile: (p: string) => files.has(p) };
@@ -23,6 +23,22 @@ describe("findExecutable", () => {
   });
   it("uses PATH on POSIX", () => {
     expect(findExecutable("rung", { platform: "linux", env: { PATH: "/usr/local/bin:/usr/bin" }, isFile: (p) => files.has(p) })).toBe("/usr/bin/rung");
+  });
+});
+
+describe("remembered", () => {
+  it("asks the disk once per path for a few seconds: finding rung for each command stats every PATH folder", () => {
+    let clock = 0;
+    const asked: string[] = [];
+    const check = remembered((p) => (asked.push(p), files.has(p)), 5000, () => clock);
+    expect(findExecutable("rung", { ...win, isFile: check })).toBe("C:\\bin\\rung.CMD");
+    expect(findExecutable("rung", { ...win, isFile: check })).toBe("C:\\bin\\rung.CMD");
+    expect(asked).toEqual(["C:\\bin\\rung.EXE", "C:\\bin\\rung.CMD"]);
+    // rung installed or removed meanwhile: seen once the answers are older than that
+    files.delete("C:\\bin\\rung.CMD");
+    clock = 5000;
+    expect(findExecutable("rung", { ...win, isFile: check })).toBeUndefined();
+    files.add("C:\\bin\\rung.CMD");
   });
 });
 

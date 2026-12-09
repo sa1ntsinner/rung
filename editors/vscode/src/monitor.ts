@@ -153,7 +153,7 @@ export class Monitor implements vscode.Disposable {
     const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
     // A save can import the block through watch; monitoring must stay read-only.
     if (open?.isDirty) {
-      void vscode.window.showWarningMessage(`${basename(uri.fsPath)} has unsaved changes. Save or revert the block yourself before monitoring.`);
+      void vscode.window.showWarningMessage(`${basename(uri.fsPath)} has unsaved changes. Save or revert it to show values in code.`);
       return;
     }
     const connection = await this.access.select(/^plc\/([^/]+)\//.exec(rel.replace(/\\/g, "/"))?.[1]);

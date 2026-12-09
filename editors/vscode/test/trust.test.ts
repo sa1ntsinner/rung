@@ -12,6 +12,7 @@ vi.mock("vscode", () => ({
     getConfiguration: () => ({ get: (_k: string, d: unknown) => d }),
     createFileSystemWatcher: () => ({}),
     onDidChangeConfiguration: () => ({ dispose() {} }),
+    onDidChangeTextDocument: () => ({ dispose() {} }),
   },
   window: { createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {} }), showInformationMessage: vi.fn(async () => undefined), showErrorMessage: vi.fn(async () => undefined), withProgress: vi.fn() },
   commands: { executeCommand: vi.fn() },
@@ -71,8 +72,9 @@ it("runs no rung command in a restricted folder", async () => {
 it("starts the language server only once the folder is trusted", async () => {
   const cli = new RungCli(ws as never, out as never, terminals as never);
   const lsp = new Lsp(ws as never, cli, out as never);
-  await lsp.start();
+  await Promise.all([lsp.start(), lsp.restart()]);
   expect(spawned).toEqual([]);
+  expect(trust.grant).toHaveLength(1);
   trust.trusted = true;
   for (const f of trust.grant) f();
   await vi.waitFor(() => expect(spawned).toEqual(["lsp"]));
@@ -83,6 +85,7 @@ it("says in the status bar why rung waits, and a click opens the trust dialog", 
   const folder = { ...ws, hasConfig: true, conflicts: [], objects: [], devices: () => [], config: undefined, writes: "off" };
   const status = new StatusBar(folder as never, { status: "stopped", onDidChange: event } as never, { online: () => [], get: () => ({}), onDidChange: event } as never, new Activity(), { onEvent: event } as never);
   expect(status.text).toMatch(/trust this folder/);
+  expect(status.accessibleLabel).toBe("rung waits until you trust this folder");
   expect((status as unknown as { item: { command: { command: string } } }).item.command.command).toBe("workbench.trust.manage");
   trust.trusted = true;
   for (const f of trust.grant) f();

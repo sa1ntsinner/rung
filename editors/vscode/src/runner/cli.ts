@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Runs the rung CLI: in a terminal (the user watches) or in the background (the extension reads the result).
 import * as vscode from "vscode";
-import { buildInvocation, findExecutable, type Invocation } from "../core/exec";
+import { buildInvocation, type Invocation } from "../core/exec";
 import type { Output } from "../output";
 import { readSettings } from "../settings";
-import { isFile, type RungWorkspace } from "../workspace";
+import { isFileOnPath, type RungWorkspace } from "../workspace";
 import { killTree, startProcess, type RunResult, type TerminalPool } from "./terminal";
 
 export interface RunOptions {
@@ -35,7 +35,7 @@ export interface Finished {
 }
 
 export class RungCli implements vscode.Disposable {
-  /** The rung that came with the extension (bundled.ts), used while rung.command is the default and no rung is on PATH. */
+  /** The rung that came with the extension (bundled.ts), used while rung.command is the default and no newer rung is on PATH. */
   static bundled: string | undefined;
   /** The extension's storage folder the bundled rung and its command live in. */
   static bundledBase: string | undefined;
@@ -56,9 +56,9 @@ export class RungCli implements vscode.Disposable {
 
   invocation(args: readonly string[]): Invocation {
     if (!RungCli.trusted) throw new Error(`rung ${args[0] ?? ""} runs once you trust this folder (Restricted Mode)`);
-    const r = { platform: process.platform, env: process.env, isFile, ...(this.ws.root ? { cwd: this.ws.root } : {}) };
+    const r = { platform: process.platform, env: process.env, isFile: isFileOnPath, ...(this.ws.root ? { cwd: this.ws.root } : {}) };
     const command = readSettings().command;
-    const bundled = RungCli.bundled && command.length === 1 && command[0] === "rung" && !findExecutable("rung", r) ? [RungCli.bundled] : command;
+    const bundled = RungCli.bundled && command.length === 1 && command[0] === "rung" ? [RungCli.bundled] : command;
     return buildInvocation(bundled, args, r);
   }
 

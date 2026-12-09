@@ -5,10 +5,11 @@
 // with Retry and a manual choice among all PG/PC interfaces (`rung interfaces`).
 import * as vscode from "vscode";
 import { Args, parseInterfaces, type InterfaceOption } from "../core/args";
-import { automaticChoice, connectAddressArgs, connectUseArgs, parseConnectJson, plcPasswordKey, sameTarget, splitExplanation, type ConnectChoice, type ConnectReport, type ConnectTarget, type NoTarget } from "../core/connect";
+import { automaticChoice, connectAddressArgs, connectUseArgs, parseConnectJson, plcPasswordKey, sameTarget, splitExplanation, type ConnectChoice, type ConnectReport, type ConnectTarget, type NoTarget, type PcInterface } from "../core/connect";
 import type { Output } from "../output";
 import { RungCli } from "../runner/cli";
 import type { RungWorkspace } from "../workspace";
+import { plcHostEnv } from "../liveAccess";
 
 type PickItem = vscode.QuickPickItem & { target?: ConnectTarget; manual?: boolean; change?: ConnectChoice["addressChange"] };
 
@@ -24,15 +25,21 @@ export class Connector {
 
   /** Per project, bridge host and PLC: a rebound folder never sends one PLC's password to another. */
   private passwordKey(device: string): string {
-    return plcPasswordKey(this.ws.root, this.ws.config?.projectPath, this.ws.config?.bridgeHost, device);
+    return `${plcPasswordKey(this.ws.root, this.ws.config?.projectPath, this.ws.config?.bridgeHost, device)}|${this.ws.config?.plc[device]?.address ?? ""}`;
   }
 
   /** The environment that gives `rung online` / `rung compare` the PLC's password (and user), when typed before. */
   async passwordEnv(device: string): Promise<Record<string, string>> {
-    const kept = await this.secrets?.get(this.passwordKey(device));
+    const address = this.ws.config?.plc[device]?.address;
+    const key = this.passwordKey(device);
+    if (!address || !this.secrets) return {};
+    const inherited = process.env.RUNG_PLC_PASSWORD;
+    const kept = inherited ?? await this.secrets.get(key);
     if (!kept) return {};
-    const user = await this.secrets?.get(`${this.passwordKey(device)}|user`);
-    return { RUNG_PLC_PASSWORD: kept, ...(user ? { RUNG_PLC_USER: user } : {}) };
+    const env = await plcHostEnv(this.secrets, address);
+    if (!env || key !== this.passwordKey(device)) return { RUNG_PLC_PASSWORD: "" };
+    const user = inherited ? process.env.RUNG_PLC_USER : await this.secrets.get(`${key}|user`);
+    return { ...env, RUNG_PLC_PASSWORD: kept, ...(user ? { RUNG_PLC_USER: user } : {}) };
   }
 
   /**
@@ -42,6 +49,13 @@ export class Connector {
    */
   async askPassword(device: string, output = ""): Promise<Record<string, string> | undefined> {
     const key = this.passwordKey(device);
+    const address = this.ws.config?.plc[device]?.address;
+    if (!address || !this.secrets) {
+      void vscode.window.showErrorMessage("Set an explicit PLC address before sending a PLC password.");
+      return undefined;
+    }
+    const env = await plcHostEnv(this.secrets, address);
+    if (!env || key !== this.passwordKey(device)) return undefined;
     await this.secrets?.delete(key);
     let user = await this.secrets?.get(`${key}|user`);
     if (/a user and a password/.test(output)) {
@@ -54,15 +68,27 @@ export class Connector {
       password: true,
       ignoreFocusOut: true,
     });
-    if (!typed) return undefined;
+    if (!typed || key !== this.passwordKey(device)) return undefined;
     await this.secrets?.store(key, typed);
     if (user) await this.secrets?.store(`${key}|user`, user);
     else await this.secrets?.delete(`${key}|user`);
-    return { RUNG_PLC_PASSWORD: typed, ...(user ? { RUNG_PLC_USER: user } : {}) };
+    return { ...env, RUNG_PLC_PASSWORD: typed, ...(user ? { RUNG_PLC_USER: user } : {}) };
   }
-  /** `rung connect --json` with a progress notification; undefined (after telling the user) when it fails. */
+  /**
+   * `rung connect --json` with a progress notification; undefined (after telling the user) when it fails. rung
+   * searches only a PG/PC interface the person names: the first call lists them, the person chooses one, the second
+   * searches that one. Esc searches nothing.
+   */
   async scan(device: string): Promise<ConnectReport | undefined> {
-    const r = await this.cli.capture(["connect", "--json", "--plc", device], { progress: `rung: looking for ${device} on the network…`, cancellable: true });
+    const listed = await this.connectJson(device, ["connect", "--json", "--plc", device], `rung: listing PG/PC interfaces for ${device}…`);
+    if (!listed || listed.searched || !listed.interfaces.length) return listed;
+    const on = await this.searchWhich(device, listed.interfaces);
+    if (!on) return undefined;
+    return this.connectJson(device, ["connect", "--json", "--use", on.name, "--number", String(on.number), "--plc", device], `rung: looking for ${device} on ${on.name}…`);
+  }
+
+  private async connectJson(device: string, args: string[], progress: string): Promise<ConnectReport | undefined> {
+    const r = await this.cli.capture(args, { progress, cancellable: true });
     if (r.error) return undefined;
     const report = r.code === 0 ? parseConnectJson(r.output) : undefined;
     if (!report) {
@@ -70,6 +96,15 @@ export class Connector {
       return undefined;
     }
     return report;
+  }
+
+  /** The one PG/PC interface to search for `device`; TIA Portal's search sends to the network on it, so the person names it. */
+  async searchWhich(device: string, interfaces: PcInterface[]): Promise<PcInterface | undefined> {
+    const pick = await vscode.window.showQuickPick(
+      interfaces.map((p) => ({ label: p.name, ...(p.number !== 1 ? { description: `number ${p.number}` } : {}), pc: p })),
+      { title: `Search which PG/PC interface for ${device}?`, placeHolder: "rung searches only this one and sends nothing to the others", ignoreFocusOut: true },
+    );
+    return pick?.pc;
   }
 
   /**
@@ -82,6 +117,10 @@ export class Connector {
       if (!notFound) {
         const report = await this.scan(device);
         if (!report) return undefined;
+        // rung online / compare asked for a connection: on the interface the person named, the one obvious match
+        // is taken as rung itself would (Connect… always asks)
+        const auto = known && automaticChoice(report);
+        if (auto) return (await this.save(device, auto.target, auto.label)) ? auto.target : undefined;
         if (report.candidates.length || report.reachable.length) return this.pickFrom(device, report);
         notFound = report.notFound ?? `${device} was not found on the network.`;
       }
@@ -184,7 +223,7 @@ export class Connector {
 
   /** Every (mode, PG/PC interface, target interface) TIA Portal offers, from `rung interfaces`. */
   async pickManually(device: string): Promise<ConnectTarget | undefined> {
-    const r = await this.cli.capture(Args.interfaces(device, false), { progress: `rung: listing PG/PC interfaces for ${device}…`, cancellable: true });
+    const r = await this.cli.capture(Args.interfaces(device), { progress: `rung: listing PG/PC interfaces for ${device}…`, cancellable: true });
     if (r.error) return undefined;
     if (r.code !== 0) {
       void this.failure(`rung interfaces failed: ${RungCli.summary(r.output)}`);

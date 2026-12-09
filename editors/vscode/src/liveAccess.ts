@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isIPv4 } from "node:net";
 import * as vscode from "vscode";
 import type { RungWorkspace } from "./workspace";
 import type { LivePlc } from "./core/rungToml";
@@ -37,8 +38,31 @@ export function runningSimulator(root: string | undefined): string | undefined {
     return undefined;
   }
 }
+const pendingApprovals = new Map<string, Promise<boolean>>();
+
+async function approveHost(secrets: vscode.SecretStorage, key: string, host: string, password: string): Promise<boolean> {
+  const pending = pendingApprovals.get(key);
+  if (pending) return pending;
+  const approval = (async () => {
+    if (await secrets.get(key) === "approved") return true;
+    const pick = await vscode.window.showWarningMessage(`Send the ${password} to ${host}?`, { modal: true, detail: "VS Code remembers this approval for this address." }, "Allow");
+    if (pick !== "Allow") return false;
+    await secrets.store(key, "approved");
+    return true;
+  })();
+  pendingApprovals.set(key, approval);
+  try { return await approval; }
+  finally { pendingApprovals.delete(key); }
+}
+
+export async function plcHostEnv(secrets: vscode.SecretStorage, address: string): Promise<Record<string, string> | undefined> {
+  if (!isIPv4(address)) return undefined;
+  const hosts = process.env.RUNG_PLC_HOSTS?.split(/[\s,]+/) ?? [];
+  if (!hosts.includes(address) && !await approveHost(secrets, `plc-host:${address}`, address, "PLC password")) return undefined;
+  return { RUNG_PLC_HOSTS: [...hosts, address].join(" "), RUNG_PLC_PASSWORD_ADDRESS: address };
+}
+
 export class LiveAccess {
-  private readonly pendingApprovals = new Map<string, Promise<boolean>>();
   constructor(private readonly ws: RungWorkspace, private readonly secrets: vscode.SecretStorage) {}
   get scope(): string { return JSON.stringify([this.ws.root, this.ws.config?.projectPath, this.ws.config?.bridgeHost, this.ws.config?.live, this.ws.devices()]); }
   async select(device?: string): Promise<LiveConnection | undefined> {
@@ -54,7 +78,7 @@ export class LiveAccess {
     const legacyUrl = webApiUrl(legacy?.url);
     const target = config?.tiaVersion === "CODESYS" ? { transport: "codesys" as const, address: selected }
       : config?.live?.plc[selected] ?? (legacy && legacyUrl && devices.length === 1 ? { transport: "webapi" as const, address: legacyUrl.hostname, webapi: legacy } : undefined);
-    if (!target) { void vscode.window.showWarningMessage(`Configure [live.plc.${selected}] in rung.toml before monitoring, or start rung: Simulate PLC.`); return undefined; }
+    if (!target) { void vscode.window.showWarningMessage(`Add [live.plc.${selected}] to rung.toml to read live values, or start rung: Simulate PLC.`); return undefined; }
     const key = `${plcPasswordKey(this.ws.root, config?.projectPath, config?.bridgeHost, selected)}|live|${JSON.stringify([this.ws.root, target])}`;
     return { device: selected, target, key, workspace: scope, ...(simulator ? { simulator } : {}) };
   }
@@ -62,19 +86,7 @@ export class LiveAccess {
   private async approveWebApi(url: URL): Promise<boolean> {
     const entries = process.env.RUNG_WEBAPI_HOSTS?.toLowerCase().split(/[\s,]+/) ?? [];
     if (isLoopback(url) || entries.includes(url.origin) || (url.protocol === "https:" && entries.includes(url.host))) return true;
-    const key = `webapi-host:${url.origin}`;
-    const pending = this.pendingApprovals.get(key);
-    if (pending) return pending;
-    const approval = (async () => {
-      if (await this.secrets.get(key) === "approved") return true;
-      const pick = await vscode.window.showWarningMessage(`Send the Web API password to ${url.origin}?`, { modal: true, detail: "VS Code remembers this approval for this address." }, "Allow");
-      if (pick !== "Allow") return false;
-      await this.secrets.store(key, "approved");
-      return true;
-    })();
-    this.pendingApprovals.set(key, approval);
-    try { return await approval; }
-    finally { this.pendingApprovals.delete(key); }
+    return approveHost(this.secrets, `webapi-host:${url.origin}`, url.origin, "Web API password");
   }
 
   async environment(connection: LiveConnection, ask = false, output = ""): Promise<Record<string, string> | undefined> {
@@ -97,6 +109,11 @@ export class LiveAccess {
     const variable = target.transport === "s7commplus" ? "RUNG_PLC_PASSWORD" : "RUNG_WEBAPI_PASSWORD";
     let user = target.transport === "s7commplus" ? process.env.RUNG_PLC_USER ?? target.user ?? await this.secrets.get(`${key}|user`) : undefined;
     const password = ask ? undefined : process.env[variable] ?? await this.secrets.get(key);
+    if (password !== undefined || ask && target.transport === "s7commplus") {
+      const approval = target.transport === "s7commplus" ? await plcHostEnv(this.secrets, target.address) : webApiEnv;
+      if (!approval || connection.workspace !== this.scope) return undefined;
+      Object.assign(webApiEnv, approval);
+    }
     if (password !== undefined) return connection.workspace === this.scope ? { ...webApiEnv, [variable]: password, ...(user ? { RUNG_PLC_USER: user } : {}) } : undefined;
     if (!ask && target.transport === "s7commplus") return user ? { RUNG_PLC_USER: user } : {};
     if (ask && target.transport === "s7commplus" && !target.user && /a user and a password|AUTHENTICATION_REQUIRED/.test(output)) {

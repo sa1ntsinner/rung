@@ -31,3 +31,11 @@ it("without an SCL file searches every changed block and opens the one differenc
   expect(vscode.window.showQuickPick).not.toHaveBeenCalled();
   expect(p.webview.html).toContain("local evidence");
 });
+
+it("without a changed block says so plainly, without the CLI's flag (UI monkey)", async () => {
+  Object.assign(vscode.window, { activeTextEditor: undefined });
+  const capture = vi.fn(async () => ({ code: 1, output: JSON.stringify({ version: 1, status: "unavailable", reason: "No changed FB or FC since HEAD; change a block or name one with --file" }) }));
+  await discoverBehaviour({ subscriptions: [] } as never, { root: "/work" } as never, { capture } as never);
+  expect(vscode.window.showErrorMessage).not.toHaveBeenCalled();
+  expect(vscode.window.showInformationMessage).toHaveBeenCalledWith("No FB or FC has changed since the last commit. Open a block to compare it with its previous version.");
+});

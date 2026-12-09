@@ -1,3 +1,17 @@
 ; SPDX-License-Identifier: MIT
 ("(" @open ")" @close)
 ("[" @open "]" @close)
+; the keyword pairs, so a jump to the matching bracket goes from IF to its END_IF, from REGION to its END_REGION
+(if_statement "IF" @open "END_IF" @close)
+(case_statement "CASE" @open "END_CASE" @close)
+(for_statement "FOR" @open "END_FOR" @close)
+(while_statement "WHILE" @open "END_WHILE" @close)
+(repeat_statement "REPEAT" @open "END_REPEAT" @close)
+(region header: (region_header) @open "END_REGION" @close)
+(var_section kind: _ @open "END_VAR" @close)
+(struct_type "STRUCT" @open "END_STRUCT" @close)
+(function_block "FUNCTION_BLOCK" @open "END_FUNCTION_BLOCK" @close)
+(function "FUNCTION" @open "END_FUNCTION" @close)
+(organization_block "ORGANIZATION_BLOCK" @open "END_ORGANIZATION_BLOCK" @close)
+(data_block "DATA_BLOCK" @open "END_DATA_BLOCK" @close)
+(type_definition "TYPE" @open "END_TYPE" @close)

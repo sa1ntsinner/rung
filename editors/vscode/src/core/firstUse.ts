@@ -42,6 +42,8 @@ export function preflight(items: CheckItem[] | undefined, tia: string | undefine
   if (!items) return { ok: true };
   const of = (id: string) => items.find((i) => i.id === id);
   const installed = (of("tia")?.detail ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (of("tia")?.status === "missing")
+    return { ok: false, message: `TIA Portal is not installed on this PC. Install TIA Portal ${tia ?? "V18 to V21"} with Openness here, or choose TIA Portal on another PC (ssh) when you open the project.` };
   if (tia && of("tia") && !installed.includes(tia))
     return { ok: false, message: `TIA Portal ${tia} is not installed on this PC${installed.length ? ` (found: ${installed.join(", ")})` : ""}. rung opens a project with its own TIA Portal version.` };
   const group = of("openness-group");

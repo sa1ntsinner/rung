@@ -1,24 +1,28 @@
 # rung for VS Code
 
-**Write Siemens SCL in VS Code and keep your TIA Portal project in step.**
+**Write Siemens SCL in VS Code, keep it in git and test it without a PLC, while rung keeps the TIA Portal project in step.**
 
-rung brings your blocks, data types and tag tables into a folder of text files. Edit them with completion, go to definition, find usages and rename; save, and TIA Portal compiles the change and its errors show on the line. Changes made in TIA Portal come back to the files. Put a unit test next to a block and run it on your PC, without a PLC.
+Git can't diff a TIA Portal project, and testing a block takes PLCSIM or the machine. With rung:
+
+- SCL in VS Code, with completion, go to definition, find usages and rename. LAD blocks come along as files that sync and run in tests.
+- Save a block, and TIA Portal compiles it; its errors land on your line. Edits made in TIA Portal come back to the file.
+- Blocks in git: diff a change, review it, merge SCL by line and LAD by network.
+- Unit tests in YAML on your PC and in Linux CI, without a PLC or PLCSIM.
+- Online from the editor: values beside each line, compare with the PLC, download.
 
 **Try it without TIA Portal**: run a test in your browser on the [playground](https://sa1ntsinner.github.io/rung/#play), or open the [conveyor example](https://github.com/sa1ntsinner/rung/tree/main/examples/conveyor) and run its tests from the Testing view. Editing and tests work on Windows, Linux and macOS.
 
 **Use your TIA project**: Windows, your own licensed TIA Portal V18–V21 with Openness. Run **rung: Open TIA Project…**; the Environment view checks what is missing. The extension brings rung with it, nothing else to install.
 
-Questions or something not working: [Discussions](https://github.com/sa1ntsinner/rung/discussions), **rung: Report a Problem…** (you see the report before you share it), or rungprojectplc@gmail.com.
+Questions or something not working: [Discussions](https://github.com/sa1ntsinner/rung/discussions), **rung: Report a Problem…**, or rungprojectplc@gmail.com. The report holds the versions and this PC's checks, without your project's code, names or addresses, and you see it before you share it.
 
-The extension is MIT licensed; the rung core it brings is BUSL-1.1, free for individuals, education, non-commercial open source and teams of up to three; see [Licence and terms](https://github.com/sa1ntsinner/rung/blob/main/docs/pricing.md).
+The extension is MIT licensed; the rung core it brings is BUSL-1.1, free for individuals, education, non-commercial open source and organizations with up to three people using it; see [Licence and terms](https://github.com/sa1ntsinner/rung/blob/main/docs/pricing.md).
 
 ## What you get
 
 See the [capability map](https://github.com/sa1ntsinner/rung/blob/main/docs/capabilities.md) for supported workflows and limits, including HMI.
 
-Something wrong? **rung: Report a Problem…** collects the versions and this PC's checks, without your project's code, names or addresses, for an issue.
-
-- **Language support** for `.scl`, `.db`, `.udt`, `.awl` (and TwinCAT / plain IEC ST files): highlighting, completion, hover, go to definition, references, rename of locals, outline, and diagnostics from the parser and from TIA Portal compiles.
+- **Language support** for `.scl`, `.db`, `.udt`, `.awl`, `.s7dcl` (and TwinCAT / plain IEC ST files): highlighting, completion, hover, go to definition, references, rename (blocks and data types through TIA Portal), outline, and diagnostics from the parser and from TIA Portal compiles.
 - **rung sidebar** (the ladder-rung icon in the activity bar):
   - *Project*: the mirrored objects from `.rung/state.json`, by PLC, kind and TIA folder (or by block type). Conflicts, local or TIA changes and read-only objects are marked. Click to open; right-click to compile, test, open in TIA Portal or resolve a conflict.
   - *PLC*: whether `rung watch` runs (start/stop), each PLC with its online state and connection, and Go online, Go offline, Compile PLC, Compile hardware, Connect…, Interfaces…, Download….
@@ -26,8 +30,12 @@ Something wrong? **rung: Report a Problem…** collects the versions and this PC
 - **CodeLens** above each block header: Compile · Test · Open in TIA Portal. Editor title buttons do the same.
 - **Testing view**: the YAML tests (`tests/**/*.test.yaml`) and their cases, run on rung's offline simulator. A failed expectation shows on its step's line, expected and actual side by side.
 - **Find a Behavioural Change**: after you edit a block, rung searches input sequences on which the old and the new version answer differently and shows the shortest one: as a sentence, as a timeline and with the line that wrote each value. Save it as a test with one click. See [discovery](https://github.com/sa1ntsinner/rung/blob/main/docs/discovery.md).
-- **Live Values** in the rung sidebar: the values you pin (PLC tags, DB members), read twice a second while the view is open, each with its age and a short history line, read-only; integers in decimal, hex or binary, and a flight recorder that keeps the last ten minutes with your bookmarks for a CSV or a unit test (pin an FB's inputs and outputs through its instance DB; the test sets the inputs as they changed on the machine and expects the outputs as they settled).
-- **Monitor Values** (the eye in the editor title): the values of the open block at the end of each line, read twice a second from the PLC (S7CommPlus, or its Web API) or from `rung simulate`, read-only.
+- **Live Values** in the rung sidebar: the values you pin (PLC tags, DB members), read twice a second while the view is open.
+  - Each value shows its age and a short history line. Integers show in decimal, hex or binary.
+  - A flight recorder keeps the last ten minutes, with your bookmarks, for a CSV or a unit test.
+  - For a test, pin an FB's inputs and outputs through its instance DB. The test sets the inputs as they changed on the machine and expects the outputs as they settled.
+- **Show Values in Code** (the eye in the editor title, `Alt+Q V`; **Hide Values in Code** turns it off): the values of the open block at the end of each line, read twice a second from the PLC (S7CommPlus, or its Web API) or from `rung simulate`, read-only.
+- **Modify Current PLC Value…**, **RUN PLC…** and **STOP PLC…**, each with a preview of the PLC and the value and your confirmation, once you allow writes for that PLC in `rung.toml`.
 - **Problems** from `rung compile`, with file and line.
 - **Debug Test** in the Testing view: breakpoints in SCL, step back, the block's variables, and **Why?** on any value (the statement that wrote it, its operands then, the branch that ran). **Run with Coverage**, **Record Expectations**.
 - **Changes** and **Activity** views: what a sync would do before it runs, and what the watch did (sends, compiles, refusals), with conflicts in VS Code's merge editor.
@@ -52,9 +60,9 @@ For a protected PLC, VS Code asks for a password, and a user too when its user m
 
 You need a licensed TIA Portal (V18, V19, V20 or V21, with Openness) on Windows: rung works through it and does not replace it. The editor features and `rung test` run without it.
 
-Nothing else to install: when no rung is on PATH, the extension uses the one it brings and runs it with VS Code's Node.js. It keeps that copy in its own storage folder, where it stays across updates. To use rung in a terminal too, run **rung: Put rung on PATH** (or click it in the Environment view); that asks first.
+Nothing else to install: the extension brings rung and runs it with VS Code's Node.js. It keeps that copy in its own storage folder, where it stays across updates. To use rung in a terminal too, run **rung: Put rung on PATH** (or click it in the Environment view); that asks first.
 
-A `rung` you installed yourself wins when it is on PATH. To use another one, point the extension at it:
+A `rung` on PATH is used instead only when it is newer than the one the extension brings; the rung output says so when that happens. To use a particular one, point the extension at it:
 
 ```json
 "rung.command": ["node", "C:/path/to/rung/packages/cli/dist/index.js"]
@@ -84,16 +92,19 @@ The actions list also has **Release the Project**. It offers **Save and Release*
 
 `Alt+Q`, then a letter:
 
-| key | action | key | action |
+| Key | Action | Key | Action |
 | --- | --- | --- | --- |
 | `S` | sync | `O` | go online |
-| `W` | start / stop watch | `F` | go offline |
+| `Shift+S` | preview sync | `F` | go offline |
+| `W` | start / stop watch | `C` | connect (choose the connection) |
 | `B` | compile this file | `I` | interfaces |
-| `Shift+B` | compile PLC | `D` | download (asks first) |
-| `H` | compile hardware | `C` | connect (choose the connection) |
+| `Shift+B` | compile PLC | `M` | compare with the PLC |
+| `H` | compile hardware | `D` | download (asks first) |
 | `T` | test this block | `E` | open in TIA Portal |
 | `Shift+T` | test all | `P` | pull |
-| | | `Q` | list of rung actions |
+| `A` | declarations | `R` | rename in TIA Portal |
+| `U` | who writes this | `V` | show / hide values in code |
+| `Q` | list of rung actions | | |
 
 ## Downloads
 
@@ -109,7 +120,15 @@ A download changes a running machine, so it is never started by CodeLens, on sav
 
 ## Settings
 
-All under `rung.*`: the command, auto-start of watch, terminal reuse, output verbosity, CodeLens, compile on save, status bar, project view grouping and read-only objects, online state refresh interval (off by default, only while watch runs), and download defaults (hardware, all blocks, start after, allow).
+All under `rung.*`; the Settings editor describes each one:
+
+- the command that starts rung, and auto-start of watch;
+- terminal reuse and output verbosity;
+- CodeLens, compile on save and the status bar;
+- Project view grouping and read-only objects;
+- online state refresh interval (only while watch runs);
+- the remote Windows PC for **Open TIA Project…** (`rung.remote.host`);
+- downloads: confirmation, the options list, hardware, all blocks, start after, allow.
 
 ## Development
 

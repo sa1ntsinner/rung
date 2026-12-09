@@ -3,7 +3,7 @@
 // (flushes state, releases the lock). Running state comes from .rung/owner.json via RungWorkspace.
 import * as vscode from "vscode";
 import type { Output } from "../output";
-import type { RungWorkspace } from "../workspace";
+import { offerInit, type RungWorkspace } from "../workspace";
 import { RungCli } from "./cli";
 
 const STOP_TIMEOUT_MS = 20_000;
@@ -71,7 +71,7 @@ export class WatchController implements vscode.Disposable {
 
   async start(): Promise<void> {
     if (!this.ws.hasConfig) {
-      void vscode.window.showWarningMessage("This folder has no rung.toml. Initialize it from a TIA Portal project first.");
+      offerInit();
       return;
     }
     if (this.terminal) {

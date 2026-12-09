@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // VS Code extension for rung: language client, rung sidebar (Project, PLC), status bar, CodeLens and commands.
 // Every action runs the rung CLI (setting rung.command); workspace files are only read here.
-import { basename } from "node:path";
+import { readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import * as vscode from "vscode";
 import { BlockCodeLens } from "./codelens";
 import { LadderPanel } from "./ladder/panel";
@@ -15,9 +16,9 @@ import { UsagesView } from "./views/usagesView";
 import { registerCommands } from "./commands";
 import { Args } from "./core/args";
 import { plcReadOnly } from "./core/rungToml";
-import { addToUserPath, installBundledRung, onPath } from "./bundled";
-import { findExecutable } from "./core/exec";
-import { isFile } from "./workspace";
+import { addToUserPath, chooseRung, installBundledRung, onPath, rungVersion } from "./bundled";
+import { buildInvocation, findExecutable } from "./core/exec";
+import { isFile, isFileOnPath } from "./workspace";
 import { Lsp } from "./lsp";
 import { Monitor } from "./monitor";
 import { OnlineMonitor } from "./online";
@@ -43,6 +44,7 @@ import { ObjectDecorations, ProjectView } from "./views/projectView";
 import { PlcView } from "./views/plcView";
 import { EnvironmentView, FIXES, type CheckItem } from "./views/environmentView";
 import { RungWorkspace } from "./workspace";
+import { clipboard } from "./clipboard";
 
 let lsp: Lsp | undefined;
 /** the test explorer, once the workspace has one (the test table runs its cases through it) */
@@ -50,6 +52,8 @@ let testsRef: RungTests | undefined;
 
 /** Returned by activate(): the pieces the integration tests (test-e2e) look at. Not a stable API. */
 export interface RungExtensionApi {
+  /** what the extension copied (in memory under the e2e suites) */
+  clipboard: typeof clipboard;
   ws: RungWorkspace;
   cli: RungCli;
   watch: WatchController;
@@ -114,17 +118,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
       await ws.choose(pick.description);
     }),
   );
-  // the rung that comes with the extension, only when none is installed (rung on PATH, or rung.command set); it
-  // lives in the extension's own storage folder
-  const command = readSettings().command;
-  const installed = !(command.length === 1 && command[0] === "rung") || !!findExecutable("rung", { platform: process.platform, env: process.env, isFile });
+  // the rung that comes with the extension lives in its own storage folder; rung.command wins over it, a rung on PATH
+  // only when it is newer
+  const setting = readSettings().command;
   RungCli.bundledBase = context.globalStorageUri.fsPath;
-  RungCli.bundled = installed
-    ? undefined
-    : await installBundledRung(context.extensionPath, RungCli.bundledBase, (s) => out.info(s)).catch((e: Error) => {
-        out.info(`the rung that comes with the extension could not be set up: ${e.message}`);
-        return undefined;
-      });
+  const shim = await installBundledRung(context.extensionPath, RungCli.bundledBase, (s) => out.info(s)).catch((e: Error) => {
+    out.info(`the rung that comes with the extension could not be set up: ${e.message}`);
+    return undefined;
+  });
+  const r = { platform: process.platform, env: process.env, isFile: isFileOnPath };
+  const found = setting.length === 1 && setting[0] === "rung" ? findExecutable("rung", r) : undefined;
+  // Restricted Mode starts no process, not even this probe: the extension's own rung is used until the next start
+  const onPathRung = shim && found && vscode.workspace.isTrusted && found.toLowerCase() !== shim.toLowerCase() ? { path: found, version: await rungVersion(buildInvocation(["rung"], ["--version"], r)) } : undefined;
+  const version = shim ? (await readFile(join(context.extensionPath, "rung", "VERSION"), "utf8").catch(() => "")).trim() : "";
+  const choice = chooseRung({ setting, ...(shim ? { bundled: { shim, version } } : {}), ...(onPathRung ? { onPath: onPathRung } : {}) });
+  RungCli.bundled = shim && choice.command[0] === shim ? shim : undefined;
+  if (choice.note) out.info(choice.note);
 
   const project = new ProjectView(ws);
   const plc = new PlcView(ws, online, watch, cli, access);
@@ -271,9 +280,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
 
   void lsp.start();
 
-  // a restricted (untrusted) folder never starts TIA Portal on its own
-  if (readSettings().autoStartWatch && vscode.workspace.isTrusted && ws.hasConfig && !ws.watching && !plcReadOnly(ws.config)) void watch.start();
-  return { ws, cli, watch, online, problems, project, plc, environment, monitor, statusBar, activity, changes, decorations, lsp, usages, declarations: () => DeclarationsPanel.open, trace: () => TracePanel.open, udtTables: UdtTableEditor.sessions, testTables: TestTableEditor.tables, tests: () => testsRef, why, live };
+  // a restricted (untrusted) folder never starts TIA Portal on its own; trusting it later starts watch as opening does
+  const autoStart = () => {
+    if (readSettings().autoStartWatch && vscode.workspace.isTrusted && ws.hasConfig && !ws.watching && !plcReadOnly(ws.config)) void watch.start();
+  };
+  context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(autoStart));
+  autoStart();
+  return { clipboard, ws, cli, watch, online, problems, project, plc, environment, monitor, statusBar, activity, changes, decorations, lsp, usages, declarations: () => DeclarationsPanel.open, trace: () => TracePanel.open, udtTables: UdtTableEditor.sessions, testTables: TestTableEditor.tables, tests: () => testsRef, why, live };
 }
 
 export async function deactivate(): Promise<void> {

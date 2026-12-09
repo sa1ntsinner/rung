@@ -302,13 +302,13 @@
   position: sticky;
   left: 0;
   width: max-content;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 12px;
   color: var(--rg-muted);
 }
+/* a section's name as TIA Portal writes it (Input, Static), or a test case's own sentence: never shouted */
 .rg-band-title {
   font-weight: 600;
+  color: var(--rg-fg);
 }
 .rg-band-note {
   border: 1px solid var(--rg-hairline);
@@ -349,6 +349,9 @@
 .rg-row.rg-selected {
   --row-bg: var(--rg-sel-idle-bg);
   --row-fg: var(--rg-sel-idle-fg);
+  /* high contrast has no selection fill: a dotted border, as VS Code's own lists draw it */
+  outline: 1px dotted var(--rg-contrast-active);
+  outline-offset: -1px;
 }
 .rg-focused .rg-row.rg-selected {
   --row-bg: var(--rg-sel-bg);
@@ -504,10 +507,8 @@
 }
 .rg-insp-group-title {
   margin-bottom: var(--rg-s1);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--rg-muted);
 }
 .rg-field {
@@ -720,6 +721,8 @@
 .rg-case.rg-selected {
   background: var(--rg-sel-idle-bg);
   color: var(--rg-sel-idle-fg);
+  outline: 1px dotted var(--rg-contrast-active);
+  outline-offset: -1px;
 }
 .rg-cases ul:focus-within .rg-case.rg-selected,
 .rg-cases ul:focus .rg-case.rg-selected {
@@ -779,6 +782,7 @@
 .rg-step-no {
   display: inline-block;
   min-width: 18px;
+  text-align: right; /* 9 and 10 end on one edge */
   color: var(--rg-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -829,6 +833,7 @@
 /* a section the block does not have yet: there to be added, nothing more */
 .rg-band-ghost .rg-band-title {
   font-weight: 400;
+  color: var(--rg-muted);
   opacity: 0.6;
 }
 .rg-band-ghost:hover .rg-band-title {

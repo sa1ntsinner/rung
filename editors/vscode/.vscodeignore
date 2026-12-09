@@ -9,8 +9,9 @@ package-lock.json
 test-e2e/**
 .vscode-test/**
 DEVELOPMENT.md
+scripts/**
 out/**
 !out/extension.js
-!out/webview/**/*.js
-!out/webview/**/*.css
-!out/webview/**/*.ttf
+!out/webview/*.js
+!out/webview/*.css
+!out/webview/*.ttf

@@ -3,6 +3,7 @@
 // and for a writer where its block is called from. The language server finds them (rung/usages).
 import * as vscode from "vscode";
 import type { Lsp } from "../lsp";
+import { serverDown } from "../workspace";
 import type { UsagesView } from "../views/usagesView";
 
 interface Site {
@@ -19,11 +20,17 @@ interface Site {
   handedTo?: { block: string; param: string };
 }
 
+/** The name under the cursor; none on a blank or a symbol (getText without a range would be the whole file). */
+function nameAt(editor: vscode.TextEditor): string {
+  const range = editor.document.getWordRangeAtPosition(editor.selection.active, /"[^"\n]+"|#?[A-Za-z_][\w]*/);
+  return range ? editor.document.getText(range) : "";
+}
+
 /** Who Writes This?: the uses of the name under the cursor, in the Usages view. */
 export async function whoWrites(usages: UsagesView): Promise<void> {
   const editor = vscode.window.activeTextEditor;
   if (!editor) return;
-  const word = editor.document.getText(editor.document.getWordRangeAtPosition(editor.selection.active, /"[^"\n]+"|#?[A-Za-z_][\w]*/));
+  const word = nameAt(editor);
   await usages.show(editor.document.uri, editor.selection.active, word || "this");
 }
 
@@ -31,10 +38,10 @@ export async function whoWrites(usages: UsagesView): Promise<void> {
 export async function pickUsages(lsp: Lsp): Promise<void> {
   const editor = vscode.window.activeTextEditor;
   if (!editor) return;
-  const word = editor.document.getText(editor.document.getWordRangeAtPosition(editor.selection.active, /"[^"\n]+"|#?[A-Za-z_][\w]*/));
-  const r = await lsp.request<{ writes: Site[]; reads: Site[]; handedOn?: Site[] }>("rung/usages", { textDocument: { uri: editor.document.uri.toString() }, position: editor.selection.active });
+  const word = nameAt(editor);
+  const r =await lsp.request<{ writes: Site[]; reads: Site[]; handedOn?: Site[] }>("rung/usages", { textDocument: { uri: editor.document.uri.toString() }, position: editor.selection.active });
   if (!r) {
-    void vscode.window.showWarningMessage("The rung language server is not running.");
+    serverDown();
     return;
   }
   if (!r.writes.length && !r.reads.length && !r.handedOn?.length) {

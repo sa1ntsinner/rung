@@ -26,9 +26,13 @@ M.commands = {
   debug = function() require("rung.dap").debug_case() end,
   why = function(rest) require("rung.why").ask(rest[1]) end,
   xref = function() require("rung.xref").show() end,
+  who = function() require("rung.who").show() end,
+  -- the open file's object, selected in TIA Portal
+  open = function(rest) cli.terminal(vim.list_extend({ "open", vim.api.nvim_buf_get_name(0) }, rest)) end,
   impact = function() require("rung.impact").show() end,
   live = function(rest) require("rung.live").command(rest) end,
   ["program-status"] = terminal({ "program-status" }),
+  restart = function() require("rung.lsp").restart() end,
 }
 
 function M.setup(cfg)

@@ -46,6 +46,11 @@ export class StatusBar implements vscode.Disposable {
     return this.item.text;
   }
 
+  /** What a screen reader says: the phrase without icon names (for tests). */
+  get accessibleLabel(): string {
+    return this.item.accessibilityInformation?.label ?? "";
+  }
+
   get tooltipText(): string {
     const t = this.item.tooltip;
     return typeof t === "string" ? t : (t?.value ?? "");
@@ -87,10 +92,11 @@ export class StatusBar implements vscode.Disposable {
     if (readOnly) parts.push("$(lock) read-only");
     if (online.length) parts.push(`$(plug) ${online.length === 1 ? `${online[0]} online` : `${online.length} PLCs online`}`);
     this.item.text = parts.join("  ");
+    this.item.accessibilityInformation = { label: parts.map((p) => p.replace(/\$\([^)]*\)\s*/g, "").replace(" · ", ": ")).join(", ") };
     const md = new vscode.MarkdownString(undefined, true);
-    md.appendMarkdown(`**rung** · ${this.ws.objects.length} mirrored objects\n\n`);
+    md.appendMarkdown(`**rung** · ${this.ws.objects.length} mirrored object${this.ws.objects.length === 1 ? "" : "s"}\n\n`);
     if (readOnly) md.appendText(`${readOnly}\n\n`);
-    md.appendMarkdown(status === "running" ? `$(sync) rung watch is running (pid ${this.ws.owner?.pid}), writes to TIA Portal ${this.ws.writes === "on" ? "on" : "off"}\n\n` : "$(circle-slash) rung watch is not running\n\n");
+    md.appendMarkdown(status === "running" ? `$(sync) rung watch is running (pid ${this.ws.owner?.pid}), writes to TIA Portal ${this.ws.writes === "on" ? "on" : "off"}\n\n` : "$(eye-closed) rung watch is not running\n\n");
     const last = this.activity.entries[0];
     if (last) md.appendMarkdown(`Last: ${last.label}\n\n`);
     if (conflicts) md.appendMarkdown(`$(warning) conflicts: ${this.ws.conflicts.map((c) => `\`${c}\``).join(", ")}\n\n`);

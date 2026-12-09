@@ -5,6 +5,24 @@ import { LiveAccess } from "../src/liveAccess";
 import { parseRungToml } from "../src/core/rungToml";
 vi.mock("vscode", () => ({ window: { showInputBox: vi.fn(), showWarningMessage: vi.fn(), showQuickPick: vi.fn() } }));
 
+it("keeps an inherited PLC password off an unapproved address", async () => {
+  const secrets = { get: async () => undefined, store: vi.fn() };
+  const ws = { root: "C:/plant", config: parseRungToml('devices=["A"]\n[live.plc.A]\ntransport="s7commplus"\naddress="192.168.250.10"'), devices: () => ["A"], reload: async () => {} };
+  vi.stubEnv("RUNG_PLC_PASSWORD", "fixture");
+  vi.stubEnv("RUNG_PLC_HOSTS", "192.168.250.1");
+  const confirm = vi.mocked(vscode.window.showWarningMessage).mockReset();
+  try {
+    const access = new LiveAccess(ws as never, secrets as never);
+    const connection = (await access.select())!;
+    expect(await access.environment(connection)).toBeUndefined();
+    confirm.mockResolvedValueOnce("Allow" as never);
+    expect(await access.environment(connection)).toMatchObject({
+      RUNG_PLC_PASSWORD: "fixture", RUNG_PLC_PASSWORD_ADDRESS: "192.168.250.10",
+    });
+    expect(secrets.store).toHaveBeenCalledWith("plc-host:192.168.250.10", "approved");
+  } finally { vi.unstubAllEnvs(); confirm.mockReset(); }
+});
+
 it("shares credentials between views but isolates PLC, target and workspace changes", async () => {
   const values = new Map<string, string>();
   const secrets = { get: async (key: string) => values.get(key), store: async (key: string, value: string) => { values.set(key, value); }, delete: async (key: string) => { values.delete(key); } };
@@ -13,6 +31,7 @@ it("shares credentials between views but isolates PLC, target and workspace chan
   const a = (await access.select("A"))!;
   expect(ws.reload).toHaveBeenCalledOnce();
   vi.mocked(vscode.window.showInputBox).mockResolvedValueOnce("alpha");
+  vi.mocked(vscode.window.showWarningMessage).mockResolvedValueOnce("Allow" as never);
   expect(await access.environment(a, true)).toMatchObject({ RUNG_PLC_PASSWORD: "alpha" });
   expect(await access.environment((await access.select("A"))!)).toMatchObject({ RUNG_PLC_PASSWORD: "alpha" });
   expect(await access.environment((await access.select("B"))!)).not.toHaveProperty("RUNG_PLC_PASSWORD");

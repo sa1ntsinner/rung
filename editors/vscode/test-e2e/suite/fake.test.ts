@@ -29,6 +29,13 @@ function patchFake(p: Partial<FakeDb> & Record<string, unknown>): void {
   writeFileSync(OBJECTS, JSON.stringify(db));
 }
 
+/** [plc.PLC_1] as rung connect saves it: tests about passwords, TLS, compare and download options start from it. */
+function savedConnection(address?: string): void {
+  clearPlcTables();
+  const p = join(root(), "rung.toml");
+  writeFileSync(p, `${readFileSync(p, "utf8").trimEnd()}\n\n[plc.PLC_1]\nmode = "PN/IE"\npc_interface = "Ethernet"\npc_interface_number = 1\ntarget_interface = "1 X1"\n${address ? `address = "${address}"\n` : ""}`);
+}
+
 const MOTOR = "plc/PLC_1/blocks/10_Drives/Fx_Motor.scl";
 const PUMP = "plc/PLC_1/blocks/10_Drives/Pumps/Fx_Pump.scl";
 const BROKEN = "plc/PLC_1/blocks/Fx_Broken.scl";
@@ -183,7 +190,7 @@ describe("rung extension on a fake-bridge workspace", function () {
       clearPlcTables();
       await api.ws.reload();
       const text = (await outline(api.plc)).join("\n");
-      assert.match(text, /^rung watch \[not running\] \{rung\.watch\.stopped\} <circle-slash>/m);
+      assert.match(text, /^rung watch \[not running\] \{rung\.watch\.stopped\} <eye-closed>/m);
       assert.match(text, /^PLC_1 \[state not checked\] \{rung\.plc\}/m);
       assert.match(text, /^ {2}Connection: found when going online \[or click to choose\] \{rung\.connection\.none\} <search>/m);
       // one row per PLC: its actions are inline buttons and the context menu, not rows
@@ -481,7 +488,8 @@ describe("rung extension on a fake-bridge workspace", function () {
       const doc = await waitFor("the report in an editor", () => vscode.workspace.textDocuments.find((t) => t.isUntitled && t.getText().startsWith("## rung report")), 60_000);
       assert.match(doc.getText(), /### Workspace/);
       assert.ok(!doc.getText().includes("RungE2E"), "the project name is in the report");
-      assert.equal(await vscode.env.clipboard.readText(), doc.getText());
+      // the copy follows the editor: wait for it
+      await waitFor("the report copied", async () => (await api.clipboard.readText()) === doc.getText(), 10_000);
     });
   });
 
@@ -592,13 +600,29 @@ describe("rung extension on a fake-bridge workspace", function () {
       await waitFor("watch owner removal and stopped state", () => !api.ws.watching && api.watch.status === "stopped", 30_000);
       assert.equal(api.watch.status, "stopped");
       assert.equal(api.statusBar.text.includes("watch off"), true);
+      await waitFor("watch state lock released", () => !existsSync(join(root(), ".rung", "lock")), 30_000);
       await closeWatchTerminals();
     });
 
     it("a watch started outside VS Code is shown and left alone", async () => {
-      const child = spawn(process.execPath, [join(process.env.RUNG_E2E_REPO!, "packages", "cli", "dist", "index.js"), "watch"], { cwd: root(), stdio: "ignore", windowsHide: true });
+      const inv = api.cli.invocation(["watch"]);
+      const child = spawn(inv.file, inv.args, { cwd: root(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: inv.shell });
+      let output = "";
+      let failure: string | undefined;
+      child.stdout!.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+      child.stderr!.on("data", (chunk: Buffer) => { output += chunk.toString(); });
+      const closed = new Promise<void>((resolve) => {
+        child.once("error", (e) => { failure = e.message; });
+        child.once("close", (code, signal) => {
+          failure ??= `exited (${code ?? signal})`;
+          resolve();
+        });
+      });
       try {
-        await waitFor("the outside watch to serve", () => api.ws.watching, 60_000, 250);
+        await waitFor("the outside watch to serve", () => {
+          if (failure) throw new Error(`The outside watch ${failure}\n${output}`);
+          return api.ws.watching;
+        }, 60_000, 250);
         assert.match((await outline(api.plc))[0]!, new RegExp(`^rung watch \\[running outside VS Code \\(pid ${child.pid}\\)\\]`));
         await vscode.commands.executeCommand("rung.watch.start");
         await vscode.commands.executeCommand("rung.watch.stop");
@@ -609,6 +633,7 @@ describe("rung extension on a fake-bridge workspace", function () {
         assert.equal(vscode.window.terminals.some((t) => t.name === "rung watch"), false);
       } finally {
         child.kill();
+        await closed;
       }
       await waitFor("the outside watch to be gone", () => !api.ws.watching, 30_000, 250);
       assert.equal(api.watch.status, "stopped");
@@ -618,13 +643,21 @@ describe("rung extension on a fake-bridge workspace", function () {
   describe("online and connections", () => {
     beforeEach(async () => {
       clearPlcTables();
-      patchFake({ reach: undefined, online: "Offline", tiaConfigured: undefined });
+      patchFake({ reach: undefined, online: "Offline", tiaConfigured: undefined, scanned: undefined });
       await api.ws.reload();
     });
+    /** Answers "Search which PG/PC interface for PLC_1?": rung searches only the interface the person names. */
+    const searchOn = (pc: string) =>
+      d.pick((items, options) => {
+        assert.equal(options?.title, "Search which PG/PC interface for PLC_1?");
+        return items.find((i) => i.label === pc);
+      });
 
-    it("go online finds the PLC by its project address and shows the connection", async () => {
+    it("go online asks which interface to search, finds the PLC there by its project address and shows the connection", async () => {
+      searchOn("Ethernet");
       await vscode.commands.executeCommand("rung.goOnline");
-      assert.deepEqual(cli.find("online")?.args, ["online", "--plc", "PLC_1"]);
+      assert.deepEqual(cli.lines(), ["online --plc PLC_1", "connect --json --plc PLC_1", "connect --json --use Ethernet --number 1 --plc PLC_1", "connect --use Ethernet --target 1 X1 --mode PN/IE --number 1 --plc PLC_1", "online --plc PLC_1"]);
+      assert.deepEqual((fakeDb() as { scanned?: string[] }).scanned, ["Ethernet"]); // Wi-Fi was never searched
       assert.deepEqual(d.texts, []);
       await api.ws.reload();
       assert.equal(api.ws.config?.plc.PLC_1?.pcInterface, "Ethernet");
@@ -636,16 +669,19 @@ describe("rung extension on a fake-bridge workspace", function () {
     });
 
     it("a PLC that asks for a password: VS Code asks once, keeps it in its secret storage and goes online", async () => {
+      savedConnection("192.0.2.10");
       patchFake({ plcPassword: "s3cret" });
-      d.input("s3cret");
+      d.answer("Allow").input("s3cret");
       await vscode.commands.executeCommand("rung.goOnline");
       assert.deepEqual(d.of("inputBox").map((c) => c.message), ["Password of PLC_1"]);
+      assert.match(d.of("warning")[0]!.message, /192\.0\.2\.10/);
       assert.equal(fakeDb().online, "Online");
       await vscode.commands.executeCommand("rung.goOffline");
       // the next time it is not asked again
       d.reset();
       await vscode.commands.executeCommand("rung.goOnline");
       assert.equal(d.of("inputBox").length, 0);
+      assert.equal(d.of("warning").length, 0);
       assert.equal(fakeDb().online, "Online");
       await vscode.commands.executeCommand("rung.goOffline");
       // a PLC with user management: the user is asked too, then both are kept
@@ -662,14 +698,15 @@ describe("rung extension on a fake-bridge workspace", function () {
       it(`${command} retains TLS consent through a rejected named password`, async () => {
         const verb = command === "rung.goOnline" ? "online" : "compare";
         const user = `${verb}-retry-eng`;
+        savedConnection("192.0.2.10");
         patchFake({ plcCertificate: "SHA256 named-retry", plcPassword: "retry-correct", plcUser: user, compare: [] });
         try {
-          d.answer("Trust for This Connection").input(user).input("typo").input("retry-correct");
+          d.answer("Trust for This Connection").answer(call => call.items.includes("Allow") ? "Allow" : undefined).input(user).input("typo").input("retry-correct");
           await vscode.commands.executeCommand(command);
           const runs = cli.runs.filter((r) => r.args[0] === verb);
           assert.equal(runs.at(-1)!.result.code, 0);
           assert.ok(runs.slice(1).every((r) => r.args.includes("--trust-certificate")));
-          assert.equal(d.of("warning").length, 1);
+          assert.equal(d.of("warning").filter((call) => call.items.includes("Trust for This Connection")).length, 1);
           assert.deepEqual(d.of("inputBox").map((c) => c.message), ["User of PLC_1", "Password of PLC_1", "Password of PLC_1"]);
         } finally {
           patchFake({ plcCertificate: undefined, plcPassword: undefined, plcUser: undefined, compare: undefined });
@@ -677,9 +714,10 @@ describe("rung extension on a fake-bridge workspace", function () {
       });
       it(`${command} stops password retries without collecting unused credentials`, async () => {
         const verb = command === "rung.goOnline" ? "online" : "compare";
+        savedConnection("192.0.2.10");
         patchFake({ plcPassword: "never-entered", compare: [] });
         try {
-          d.input("wrong-1").input("wrong-2").input("unused");
+          d.answer(call => call.items.includes("Allow") ? "Allow" : undefined).input("wrong-1").input("wrong-2").input("unused");
           await vscode.commands.executeCommand(command);
           const runs = cli.runs.filter((r) => r.args[0] === verb);
           assert.equal(runs.length, 3);
@@ -691,6 +729,7 @@ describe("rung extension on a fake-bridge workspace", function () {
       });
       it(`${command} asks about a TLS certificate and trusts it for this connection only`, async () => {
         const verb = command === "rung.goOnline" ? "online" : "compare";
+        savedConnection();
         patchFake({ plcCertificate: "PLC_1 certificate: SHA256 AA:BB:CC", online: "Offline", compare: [] });
         try {
           d.answer("Trust for This Connection");
@@ -722,6 +761,7 @@ describe("rung extension on a fake-bridge workspace", function () {
       });
     }
     it("go offline and online state", async () => {
+      savedConnection();
       await vscode.commands.executeCommand("rung.goOnline");
       await vscode.commands.executeCommand("rung.goOffline");
       assert.deepEqual(cli.find("online")?.args, ["online", "--plc", "PLC_1"]);
@@ -734,26 +774,36 @@ describe("rung extension on a fake-bridge workspace", function () {
       assert.ok(cli.runs.some((r) => r.args.join(" ") === "online --state --plc PLC_1"));
     });
 
-    it("several interfaces reach the PLC: a quick pick chooses, rung connect --use saves, online retries", async () => {
-      patchFake({ reach: [{ pc: "Ethernet", address: "192.168.1.1" }, { pc: "USB-LAN", address: "192.168.0.1" }] });
+    it("two ways reach the PLC on the searched interface: a quick pick chooses, rung connect --use saves, online retries", async () => {
+      patchFake({ reach: [{ pc: "Ethernet", address: "192.168.0.1" }, { pc: "USB-LAN", address: "192.168.0.1" }, { pc: "USB-LAN", address: "192.168.1.1" }] });
+      searchOn("USB-LAN");
       let offered: string[] = [];
       d.pick((items) => {
         offered = items.filter((i) => i.kind !== vscode.QuickPickItemKind.Separator).map((i) => i.label);
-        return items.find((i) => i.label.includes("USB-LAN"));
+        return items.find((i) => i.label.includes("192.168.1.1"));
       });
       await vscode.commands.executeCommand("rung.goOnline");
-      assert.deepEqual(offered.slice(0, 2), ["plc_1 at 192.168.1.1 (S7-1500) via Ethernet → 1 X2", "plc_1 at 192.168.0.1 (S7-1500) via USB-LAN → 1 X1"]);
+      assert.deepEqual(offered.filter((l) => /^plc_1/.test(l)).sort(), ["plc_1 at 192.168.0.1 (S7-1500) via USB-LAN → 1 X1", "plc_1 at 192.168.1.1 (S7-1500) via USB-LAN → 1 X2"]);
       assert.ok(offered.some((l) => /manually/.test(l)));
-      const lines = cli.lines();
-      assert.deepEqual(lines, ["online --plc PLC_1", "connect --json --plc PLC_1", "connect --use USB-LAN --target 1 X1 --mode PN/IE --number 1 --plc PLC_1", "online --plc PLC_1"]);
-      assert.match(readText("rung.toml"), /\[plc\.PLC_1\][\s\S]*pc_interface = "USB-LAN"[\s\S]*target_interface = "1 X1"/);
+      assert.deepEqual(cli.lines(), ["online --plc PLC_1", "connect --json --plc PLC_1", "connect --json --use USB-LAN --number 1 --plc PLC_1", "connect --use USB-LAN --target 1 X2 --mode PN/IE --number 1 --plc PLC_1", "online --plc PLC_1"]);
+      assert.deepEqual((fakeDb() as { scanned?: string[] }).scanned, ["USB-LAN"]);
+      assert.match(readText("rung.toml"), /\[plc\.PLC_1\][\s\S]*pc_interface = "USB-LAN"[\s\S]*target_interface = "1 X2"/);
       assert.equal(fakeDb().online, "Online");
       assert.equal(fakeDb().onlineTarget?.pcInterface, "USB-LAN");
       assert.equal(api.online.get("PLC_1").state, "Online");
     });
 
+    it("Esc on the interface question searches nothing", async () => {
+      d.pick(() => undefined);
+      await vscode.commands.executeCommand("rung.goOnline");
+      assert.deepEqual(cli.lines(), ["online --plc PLC_1", "connect --json --plc PLC_1"]);
+      assert.equal((fakeDb() as { scanned?: string[] }).scanned, undefined);
+      assert.equal(fakeDb().online, "Offline");
+    });
+
     it("the PLC answers under another address: offered as a reachable device", async () => {
       patchFake({ reach: [{ pc: "Wi-Fi", address: "10.0.0.7" }] });
+      searchOn("Wi-Fi");
       d.pickLabel(/10\.0\.0\.7/);
       await vscode.commands.executeCommand("rung.goOnline");
       assert.equal(fakeDb().onlineTarget?.pcInterface, "Wi-Fi");
@@ -762,6 +812,7 @@ describe("rung extension on a fake-bridge workspace", function () {
 
     it("nothing found: explains, and Choose manually lists every PG/PC interface", async () => {
       patchFake({ reach: [] });
+      searchOn("Ethernet");
       d.answer((call) => {
         assert.equal(call.modal, true);
         return "Choose manually";
@@ -775,38 +826,44 @@ describe("rung extension on a fake-bridge workspace", function () {
       const modal = d.of("warning")[0]!;
       assert.equal(modal.message, "PLC_1 was not found on the network.");
       assert.match(modal.detail!, /The project gives it 192\.168\.0\.1 \(PROFINET interface_1\)/);
-      assert.match(modal.detail!, /rung looked on: Ethernet, Wi-Fi/);
+      assert.match(modal.detail!, /rung looked on: Ethernet\b/);
+      assert.doesNotMatch(modal.detail!, /Wi-Fi/);
       assert.deepEqual(modal.items, ["Retry", "Choose manually", "Show details"]);
       assert.deepEqual(
         offered.map((i) => `${i.label} | ${i.description}`),
         ["Ethernet | PN/IE · 1 X1", "Ethernet | PN/IE · 1 X2", "Wi-Fi | PN/IE · 1 X1", "Wi-Fi | PN/IE · 1 X2"],
       );
-      assert.deepEqual(cli.lines(), ["online --plc PLC_1", "interfaces --plc PLC_1", "connect --use Wi-Fi --target 1 X2 --mode PN/IE --number 1 --plc PLC_1", "online --plc PLC_1"]);
+      assert.deepEqual(cli.lines(), ["online --plc PLC_1", "connect --json --plc PLC_1", "connect --json --use Ethernet --number 1 --plc PLC_1", "interfaces --plc PLC_1", "connect --use Wi-Fi --target 1 X2 --mode PN/IE --number 1 --plc PLC_1", "online --plc PLC_1"]);
       assert.equal(api.online.get("PLC_1").state, "Online");
     });
 
     it("nothing found: Retry scans again, Esc leaves the PLC offline with a clear state", async () => {
       patchFake({ reach: [] });
+      searchOn("Ethernet");
+      searchOn("Ethernet");
       d.answer("Retry").answer(undefined);
       await vscode.commands.executeCommand("rung.goOnline");
-      assert.deepEqual(cli.lines(), ["online --plc PLC_1", "connect --json --plc PLC_1"]);
+      const search = ["connect --json --plc PLC_1", "connect --json --use Ethernet --number 1 --plc PLC_1"];
+      assert.deepEqual(cli.lines(), ["online --plc PLC_1", ...search, ...search]);
       assert.equal(d.of("warning").length, 2);
-      assert.equal(api.online.get("PLC_1").error, "not found on the network");
+      assert.equal(api.online.get("PLC_1").error, "no connection chosen");
       const text = (await outline(api.plc)).join("\n");
       assert.match(text, /^PLC_1 \[state unknown\]/m);
     });
 
     it("nothing found: Show details opens the whole explanation", async () => {
       patchFake({ reach: [] });
+      searchOn("Ethernet");
       d.answer("Show details");
       await vscode.commands.executeCommand("rung.goOnline");
-      await waitFor("the explanation document", () => vscode.window.activeTextEditor?.document.getText().includes("rung looked on: Ethernet, Wi-Fi"));
+      await waitFor("the explanation document", () => vscode.window.activeTextEditor?.document.getText().includes("rung looked on: Ethernet"));
       await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
     });
 
     it("Connect… always asks and marks the current connection", async () => {
-      await vscode.commands.executeCommand("rung.goOnline");
-      cli.clear();
+      savedConnection();
+      await api.ws.reload();
+      searchOn("Ethernet");
       let offered: string[] = [];
       d.pick((items) => {
         offered = items.map((i) => i.label);
@@ -815,7 +872,7 @@ describe("rung extension on a fake-bridge workspace", function () {
       const { item } = await findItem(api.plc, "PLC_1", "Ethernet");
       assert.equal(item.command?.command, "rung.connect");
       await vscode.commands.executeCommand(item.command!.command, ...(item.command!.arguments ?? []));
-      assert.deepEqual(cli.lines(), ["connect --json --plc PLC_1"]);
+      assert.deepEqual(cli.lines(), ["connect --json --plc PLC_1", "connect --json --use Ethernet --number 1 --plc PLC_1"]);
       assert.ok(offered.includes("$(check) plc_1 at 192.168.0.1 (S7-1500) via Ethernet → 1 X1"), offered.join(" | "));
     });
 
@@ -826,6 +883,7 @@ describe("rung extension on a fake-bridge workspace", function () {
       writeFileSync(tomlPath, `${before.trimEnd()}\n\n[plc]\nPLC_1 = { mode = "PN/IE", pc_interface = "Ethernet" }\n`);
       try {
         await api.ws.reload();
+        searchOn("Ethernet");
         d.pickLabel(/via Ethernet/);
         await vscode.commands.executeCommand("rung.connect");
         assert.ok(cli.lines().some((l) => l.startsWith("connect --use Ethernet")));
@@ -836,10 +894,12 @@ describe("rung extension on a fake-bridge workspace", function () {
       }
     });
 
-    it("Interfaces… scans and saves the chosen interface", async () => {
+    it("Interfaces… lists, searches only the interface named, and saves the chosen one", async () => {
+      searchOn("Wi-Fi");
       d.pickLabel(/^Wi-Fi$/);
       await vscode.commands.executeCommand("rung.interfaces");
-      assert.deepEqual(cli.lines(), ["interfaces --scan --plc PLC_1", "connect --use Wi-Fi --target 1 X1 --mode PN/IE --number 1 --plc PLC_1"]);
+      assert.deepEqual(cli.lines(), ["interfaces --plc PLC_1", "interfaces --scan --use Wi-Fi --number 1 --plc PLC_1", "connect --use Wi-Fi --target 1 X1 --mode PN/IE --number 1 --plc PLC_1"]);
+      assert.deepEqual((fakeDb() as { scanned?: string[] }).scanned, ["Wi-Fi"]);
       await api.ws.reload();
       assert.equal(api.ws.config?.plc.PLC_1?.pcInterface, "Wi-Fi");
     });
@@ -858,7 +918,8 @@ describe("rung extension on a fake-bridge workspace", function () {
         .answer((c) => (c.message === "Download to PLC_1?" ? "Download" : undefined))
         .input("PLC_1");
 
-    it("finds the connection first, asks with a modal and the typed name, runs in its own terminal, offers the retry TIA asks for", async () => {
+    it("finds the connection first on the interface named, asks with a modal and the typed name, runs in its own terminal, offers the retry TIA asks for", async () => {
+      d.pick((items) => items.find((i) => i.label === "Ethernet"));
       confirmAll();
       d.answer((c) => {
         assert.equal(c.modal, true);
@@ -878,10 +939,10 @@ describe("rung extension on a fake-bridge workspace", function () {
       assert.match(String(validate("PLC_2")), /Type exactly PLC_1/);
 
       assert.deepEqual(
-        cli.lines().filter((l) => !l.startsWith("online --state")),
-        ["connect --json --plc PLC_1", "connect --use Ethernet --target 1 X1 --mode PN/IE --number 1 --plc PLC_1", "download --yes --plc PLC_1", "download --yes --plc PLC_1 --allow stop-cpu"],
+        cli.lines().filter((l) => !l.startsWith("online --state")), // background polls
+        ["connect --json --plc PLC_1", "connect --json --use Ethernet --number 1 --plc PLC_1", "connect --use Ethernet --target 1 X1 --mode PN/IE --number 1 --plc PLC_1", "download --plan --json --plc PLC_1", "download --yes --plc PLC_1", "download --yes --plc PLC_1 --allow stop-cpu"],
       );
-      assert.equal(cli.runs.find((r) => r.args[0] === "download")?.result.code, 3);
+      assert.equal(cli.runs.find((r) => r.args.includes("--yes"))?.result.code, 3);
       assert.ok(vscode.window.terminals.some((t) => t.name === "rung download PLC_1"));
       // the second download runs in its terminal: it is recorded once it has run
       const downloads = await waitFor("both downloads reached the fake PLC", () => (fakeDb().downloads?.length === 2 ? fakeDb().downloads! : undefined), 10_000);
@@ -892,27 +953,25 @@ describe("rung extension on a fake-bridge workspace", function () {
     });
 
     it("a wrong or missing name downloads nothing", async () => {
-      await vscode.commands.executeCommand("rung.goOnline"); // saves the connection
-      cli.clear();
+      savedConnection();
       d.pick((items) => items.filter((i) => i.picked)).answer("Download").input(undefined);
       await vscode.commands.executeCommand("rung.download");
-      assert.equal(cli.find("download"), undefined);
+      assert.equal(cli.runs.find((r) => r.args.includes("--yes")), undefined);
       d.reset();
       d.pick((items) => items.filter((i) => i.picked)).answer(undefined);
       await vscode.commands.executeCommand("rung.download");
-      assert.equal(cli.find("download"), undefined);
+      assert.equal(cli.runs.find((r) => r.args.includes("--yes")), undefined);
       assert.deepEqual(fakeDb().downloads, []);
     });
 
     it("the options pick maps onto the command line", async () => {
-      await vscode.commands.executeCommand("rung.goOnline");
-      cli.clear();
+      savedConnection();
       d.pick((items) => items.filter((i) => /Hardware|All blocks/.test(i.label)))
         .answer("Download")
         .input("PLC_1")
         .answer(undefined);
       await vscode.commands.executeCommand("rung.download");
-      assert.deepEqual(cli.find("download")?.args, ["download", "--yes", "--plc", "PLC_1", "--hw", "--no-sw", "--all-blocks", "--no-start"]);
+      assert.deepEqual(cli.runs.find((r) => r.args.includes("--yes"))?.args, ["download", "--yes", "--plc", "PLC_1", "--hw", "--no-sw", "--all-blocks", "--no-start"]);
     });
   });
 
@@ -940,13 +999,14 @@ describe("rung extension on a fake-bridge workspace", function () {
         await api.ws.reload();
         return api.ws.conflicts.length === 0;
       });
-      await waitFor("status bar idle", () => api.statusBar.text.startsWith("$(circle-slash) rung · watch off"));
+      await waitFor("status bar idle", () => api.statusBar.text.startsWith("$(eye-closed) rung · watch off"));
       assert.equal(api.project.view.badge, undefined);
     });
   });
 
   describe("compare and rename", () => {
     it("compare with PLC keeps what differs in the Changes view; a row opens the file", async () => {
+      savedConnection();
       patchFake({ compare: undefined, reach: undefined });
       await vscode.commands.executeCommand("rung.compare");
       assert.deepEqual(cli.find("compare")?.args, ["compare", "--json", "--plc", "PLC_1"]);
@@ -959,6 +1019,7 @@ describe("rung extension on a fake-bridge workspace", function () {
     });
 
     it("compare says so when the PLC runs the project", async () => {
+      savedConnection();
       patchFake({ compare: [] });
       await vscode.commands.executeCommand("rung.compare");
       await waitFor("the notice", () => d.texts.find((t) => /^info: PLC_1 runs what the project has \(7 objects compared\)\.$/.test(t)));
@@ -972,6 +1033,9 @@ describe("rung extension on a fake-bridge workspace", function () {
       assert.equal(d.of("inputBox")[0]?.message, "Rename Fx_Pump in TIA Portal");
       await waitFor("the renamed file", () => vscode.window.activeTextEditor?.document.uri.fsPath.replace(/\\/g, "/").endsWith("Pumps/Fx_Pump2.scl"));
       assert.match(readText("plc/PLC_1/blocks/10_Drives/Pumps/Fx_Pump2.scl"), /FUNCTION_BLOCK "Fx_Pump2"/);
+      // the old file is gone: no tab is left on it, so its FB no longer counts for the language server (UI monkey seed 1)
+      const tabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((t) => t.input instanceof vscode.TabInputText && t.input.uri.fsPath.replace(/\\/g, "/").endsWith(PUMP));
+      assert.deepEqual(tabs.map((t) => t.label), []);
       // back, so later tests see the fixture as it was
       d.input("Fx_Pump");
       await vscode.commands.executeCommand("rung.rename");
@@ -1244,7 +1308,7 @@ describe("rung extension on a fake-bridge workspace", function () {
         assert.match(md, /^- \*\*`#running`\*\* = `TRUE`\n/);
         assert.match(md, /\n {2}- ← `#running := #start;` \(plc\/PLC_1\/blocks\/10_Drives\/Pumps\/Fx_Pump\.scl:\d+\)\n/);
         assert.match(md, /\n_values read /);
-        assert.equal(await vscode.env.clipboard.readText(), md);
+        assert.equal(await api.clipboard.readText(), md);
       } finally {
         delete process.env.RUNG_WEBAPI_PASSWORD;
         writeFileSync(tomlPath, toml);

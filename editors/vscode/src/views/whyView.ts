@@ -4,6 +4,7 @@
 import * as vscode from "vscode";
 import { RungCli } from "../runner/cli";
 import type { RungWorkspace } from "../workspace";
+import { clipboard } from "../clipboard";
 
 export interface WhyNode {
   kind: "value" | "write" | "condition" | "note";
@@ -14,6 +15,11 @@ export interface WhyNode {
 }
 
 const ICON: Record<WhyNode["kind"], string> = { value: "symbol-variable", write: "edit", condition: "git-compare", note: "info" };
+/** The variable under the cursor; none on a blank (getText without a range would be the whole file). */
+const nameUnder = (editor: vscode.TextEditor): string => {
+  const range = editor.document.getWordRangeAtPosition(editor.selection.active, /#?"?[A-Za-z_][\w."[\]]*"?/);
+  return range ? editor.document.getText(range) : "";
+};
 
 /** The answer as a Markdown list, for a report or a ticket: each statement with its file and line. */
 export function whyMarkdown(root: WhyNode, note?: string): string {
@@ -49,11 +55,11 @@ export class WhyView implements vscode.TreeDataProvider<WhyNode>, vscode.Disposa
       this.view,
       this.panel,
       vscode.commands.registerCommand("rung.why", (arg?: unknown) => this.ask(arg)),
-      vscode.commands.registerCommand("rung.why.open", (n: WhyNode) => n?.at && this.open(n.at)),
+      vscode.commands.registerCommand("rung.why.open", (n?: WhyNode) => typeof n === "object" && n?.at && this.open(n.at)),
       vscode.commands.registerCommand("rung.why.copy", async () => {
         if (!this.root) return undefined;
         const md = whyMarkdown(this.root, this.panel.message ?? this.view.message);
-        await vscode.env.clipboard.writeText(md);
+        await clipboard.writeText(md);
         void vscode.window.setStatusBarMessage("Why? copied as Markdown", 3000);
         return md;
       }),
@@ -91,11 +97,11 @@ export class WhyView implements vscode.TreeDataProvider<WhyNode>, vscode.Disposa
   private async askLive(arg?: unknown): Promise<WhyNode | undefined> {
     const editor = vscode.window.activeTextEditor;
     if (!editor || editor.document.languageId !== "scl" || !this.ws?.root || !this.cli) {
-      void vscode.window.showInformationMessage("Why? works in an SCL block (with the PLC's values through [live.webapi], or rung simulate), or while debugging a test case.");
+      void vscode.window.showInformationMessage("Open an SCL block first. Why? adds the PLC's values when rung.toml has a [live.plc.<PLC>] connection or rung: Simulate PLC runs; it also works while debugging a test case.");
       return undefined;
     }
     const captured = this.captured?.();
-    const selected = !editor.selection.isEmpty ? editor.document.getText(editor.selection) : editor.document.getText(editor.document.getWordRangeAtPosition(editor.selection.active, /#?"?[A-Za-z_][\w."[\]]*"?/));
+    const selected = !editor.selection.isEmpty ? editor.document.getText(editor.selection) : nameUnder(editor);
     const expression = typeof arg === "string" ? arg : await vscode.window.showInputBox({ title: "Why is this value what it is?", prompt: "A variable of this block, e.g. #Running or \"Plant\".Ready", value: selected ?? "" });
     if (!expression) return undefined;
     if (captured?.uri === editor.document.uri.toString()) {
@@ -132,7 +138,7 @@ export class WhyView implements vscode.TreeDataProvider<WhyNode>, vscode.Disposa
     if (session?.type !== "rung") return this.askLive(arg);
     const fromVariables = arg && typeof arg === "object" && "variable" in arg ? (arg as { variable: { evaluateName?: string; name: string } }).variable : undefined;
     const editor = vscode.window.activeTextEditor;
-    const selected = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection) : editor ? editor.document.getText(editor.document.getWordRangeAtPosition(editor.selection.active, /#?"?[A-Za-z_][\w."[\]]*"?/)) : undefined;
+    const selected = editor && !editor.selection.isEmpty ? editor.document.getText(editor.selection) : editor ? nameUnder(editor) : undefined;
     const expression = typeof arg === "string" ? arg : fromVariables ? (fromVariables.evaluateName ?? fromVariables.name) : await vscode.window.showInputBox({ title: "Why is this value what it is?", prompt: "A variable, e.g. #Running or \"Plant\".Ready", value: selected ?? "" });
     if (!expression) return undefined;
     const frameId = (vscode.debug.activeStackItem as vscode.DebugStackFrame | undefined)?.frameId ?? 0;

@@ -13,7 +13,10 @@ import { CliLog, Dialogs, closeAll, file, findItem, openDoc, outline, positionOf
 const BROKEN = "plc/PLC_1/blocks/Fx_Broken.scl";
 const MOTOR = "plc/PLC_1/blocks/10_Drives/Motors/Fx_Motor.scl";
 // these need a quiet network: with a VPN to a plant rung rightly offers the devices that answer (fake suite)
-const itQuiet = process.env.RUNG_E2E_ANSWERING ? it.skip : it;
+// the "no PLC" tests search only the PG/PC interface named in RUNG_E2E_SEARCH, and only when nothing answers there
+const itQuiet = process.env.RUNG_E2E_ANSWERING || !process.env.RUNG_E2E_SEARCH ? it.skip : it;
+const SEARCH = process.env.RUNG_E2E_SEARCH ?? "";
+const searched = ["connect --json --plc PLC_1", `connect --json --use ${SEARCH} --number 1 --plc PLC_1`];
 
 describe("rung extension on TIA Portal V20 (headless, no PLC)", function () {
   this.timeout(300_000);
@@ -103,6 +106,7 @@ describe("rung extension on TIA Portal V20 (headless, no PLC)", function () {
     assert.deepEqual(d.texts, ["info: Online state: PLC_1: Offline"]);
   });
 
+  // the fixture's PLC has the connection TIA Portal configured: rung online goes there and searches nothing itself
   itQuiet("go online without a PLC: rung's explanation in a modal, no crash, state shown", async () => {
     d.answer(undefined);
     await vscode.commands.executeCommand("rung.goOnline");
@@ -132,15 +136,17 @@ describe("rung extension on TIA Portal V20 (headless, no PLC)", function () {
     assert.equal(api.ws.config?.plc.PLC_1, undefined);
   });
 
-  itQuiet("Connect… scans with rung connect --json and explains that nothing answers", async () => {
+  itQuiet("Connect… searches the interface named with rung connect --json and explains that nothing answers", async () => {
+    d.pickLabel(new RegExp(`^${SEARCH}$`)).pickLabel(new RegExp(`^${SEARCH}$`));
     d.answer("Retry").answer(undefined);
     await vscode.commands.executeCommand("rung.connect");
-    assert.deepEqual(cli.lines(), ["connect --json --plc PLC_1", "connect --json --plc PLC_1"]);
+    assert.deepEqual(cli.lines(), [...searched, ...searched]);
     assert.equal(d.of("warning").length, 2);
     assert.equal(d.of("warning")[1]!.message, "PLC_1 was not found on the network.");
   });
 
-  itQuiet("Interfaces… lists the interfaces (Esc: only look)", async () => {
+  itQuiet("Interfaces… lists the interfaces, searches the one named (Esc: only look)", async () => {
+    d.pickLabel(new RegExp(`^${SEARCH}$`));
     let title = "";
     d.pick((items, opts) => {
       title = opts?.title ?? "";
@@ -148,14 +154,15 @@ describe("rung extension on TIA Portal V20 (headless, no PLC)", function () {
       return undefined;
     });
     await vscode.commands.executeCommand("rung.interfaces");
-    assert.deepEqual(cli.lines(), ["interfaces --scan --plc PLC_1"]);
+    assert.deepEqual(cli.lines(), ["interfaces --plc PLC_1", `interfaces --scan --use ${SEARCH} --number 1 --plc PLC_1`]);
     assert.match(title, /^Interfaces for PLC_1: no device answered$/);
   });
 
   itQuiet("download without a PLC stops at the explanation, before any confirmation", async () => {
+    d.pickLabel(new RegExp(`^${SEARCH}$`));
     d.answer(undefined);
     await vscode.commands.executeCommand("rung.download");
-    assert.deepEqual(cli.lines(), ["connect --json --plc PLC_1"]);
+    assert.deepEqual(cli.lines(), searched);
     assert.equal(d.of("warning")[0]?.message, "PLC_1 was not found on the network.");
     assert.equal(d.of("inputBox").length, 0);
   });

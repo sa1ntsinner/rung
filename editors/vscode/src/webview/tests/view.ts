@@ -399,7 +399,7 @@ export class RgTests extends LitElement {
         <span class="rg-add-step" role="group" aria-label="Add a step">
           <span class="rg-muted rg-add-label" aria-hidden="true">Add step</span>
           <button class="rg-text-btn" data-action="add-set" @click=${() => add("set")}>Set</button>
-          <button class="rg-text-btn" data-action="add-cycle" @click=${() => add("cycle")} title="Add a step that runs PLC cycles">Cycles</button>
+          <button class="rg-text-btn" data-action="add-cycle" @click=${() => add("cycle")} title="Add a step that runs PLC cycles">Run</button>
           <button class="rg-text-btn" data-action="add-advance" @click=${() => add("advance")}>Advance</button>
           <button class="rg-text-btn" data-action="add-expect" @click=${() => add("expect")}>Expect</button>
         </span>

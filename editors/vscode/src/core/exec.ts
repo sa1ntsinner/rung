@@ -55,6 +55,21 @@ function envGet(env: Record<string, string | undefined>, key: string): string | 
   return k ? env[k] : undefined;
 }
 
+/**
+ * `isFile` with each answer kept for `ms`. Finding a command on PATH looks into every folder of it with every
+ * PATHEXT, a few hundred checks of the disk while VS Code waits, and the extension finds rung for every command it starts.
+ */
+export function remembered(isFile: (p: string) => boolean, ms = 5000, now = Date.now): (p: string) => boolean {
+  const seen = new Map<string, { at: number; ok: boolean }>();
+  return (p) => {
+    const hit = seen.get(p);
+    if (hit && now() - hit.at < ms) return hit.ok;
+    const ok = isFile(p);
+    seen.set(p, { at: now(), ok });
+    return ok;
+  };
+}
+
 /** Finds `name` on PATH (with PATHEXT on Windows). Paths are returned unchanged if they exist. */
 export function findExecutable(name: string, r: ResolveEnv): string | undefined {
   const win = r.platform === "win32";

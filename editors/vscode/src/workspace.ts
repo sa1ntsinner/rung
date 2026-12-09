@@ -7,6 +7,7 @@ import { basename, join, relative, sep } from "node:path";
 import * as vscode from "vscode";
 import { lastBackupOf, parseRungToml, plcReadOnly, writesState, type RungToml } from "./core/rungToml";
 import { devicesInState, objectsOf, parseState, summarize, type ObjectInfo, type StateDoc } from "./core/state";
+import { remembered } from "./core/exec";
 import type { Output } from "./output";
 
 const CHOSEN = "rung.workspaceRoot";
@@ -32,6 +33,9 @@ export function isFile(p: string): boolean {
     return false;
   }
 }
+
+/** isFile for finding a command on PATH (rung, node): the answers hold for a few seconds. */
+export const isFileOnPath = remembered(isFile);
 
 export class RungWorkspace implements vscode.Disposable {
   /** The folder with rung.toml rung works on (chosen when there are several), else the first workspace folder. */
@@ -204,4 +208,18 @@ export class RungWorkspace implements vscode.Disposable {
     for (const s of this.subs) s.dispose();
     this.changed.dispose();
   }
+}
+
+/** A command that needs rung.toml, in a folder without one: say so and offer the way in. */
+export function offerInit(): void {
+  void vscode.window
+    .showWarningMessage("This folder has no rung.toml yet: open a TIA Portal project to work on it with rung.", "Open TIA Project…")
+    .then((pick) => pick && vscode.commands.executeCommand("rung.init"));
+}
+
+/** A request the language server should have answered: say so and offer the restart (its log is in the rung output). */
+export function serverDown(): void {
+  void vscode.window
+    .showWarningMessage("The rung language server is not running.", "Restart Language Server", "Show Output")
+    .then((pick) => pick && vscode.commands.executeCommand(pick === "Show Output" ? "rung.showOutput" : "rung.restartServer"));
 }

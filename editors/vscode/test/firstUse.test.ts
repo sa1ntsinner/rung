@@ -38,6 +38,13 @@ describe("first use: Open TIA Project", () => {
     expect(preflight(good, "V19")).toMatchObject({ ok: false, message: expect.stringMatching(/TIA Portal V19 is not installed.*V20, V21/) });
   });
 
+  it("with no TIA Portal at all, says so and names the two ways on, whatever the project's version", () => {
+    const none = [item("tia", "missing"), item("openness", "na")];
+    const message = "TIA Portal is not installed on this PC. Install TIA Portal V20 with Openness here, or choose TIA Portal on another PC (ssh) when you open the project.";
+    expect(preflight(none, "V20")).toEqual({ ok: false, message });
+    expect(preflight(none, undefined)).toEqual({ ok: false, message: message.replace("V20", "V18 to V21") });
+  });
+
   it("stops when the Windows user is not in the Openness group: that needs an administrator and a new sign-in", () => {
     const r = preflight([...good.filter((i) => i.id !== "openness-group"), item("openness-group", "missing", undefined, "an administrator adds you")], "V20");
     expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/Siemens TIA Openness.*sign out and in/) });

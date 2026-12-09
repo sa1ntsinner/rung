@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { Args, describeDownload, downloadArgs, effectiveDownload, parseCompileOutput, parseInterfaces, parseNeedsAllow, parseOnlineState, parseRefused, type DownloadOptions, parseCompare, parseRenamed, parseCheck } from "../src/core/args";
+import { Args, describeDownload, downloadArgs, planArgs, parsePlan, effectiveDownload, parseCompileOutput, parseInterfaces, parseNeedsAllow, parseOnlineState, parseRefused, type DownloadOptions, parseCompare, parseRenamed, parseCheck } from "../src/core/args";
 import { DOWNLOAD_DEFAULTS } from "../src/core/rungToml";
 
 const base: DownloadOptions = { device: "PLC_1", hardware: "rungToml", software: true, allBlocks: false, startAfter: true, allow: [] };
@@ -48,6 +48,17 @@ describe("effectiveDownload / describeDownload", () => {
     expect(d.detail).toContain("software (changes only) + hardware configuration");
     expect(d.detail).toContain("Intel(R) Ethernet → 1 X1 (PN/IE)");
     expect(d.detail).toMatch(/answered "yes": none/);
+  });
+
+  it("lists every object the download loads, from rung download --plan --json", () => {
+    expect(planArgs({ ...base, allBlocks: true })).toEqual(["download", "--plan", "--json", "--plc", "PLC_1", "--all-blocks"]);
+    const plan = parsePlan(`rung: compiling\n${JSON.stringify({ device: "PLC_1", hardware: false, software: true, onlyChanges: true, compared: true, identical: 7, loads: [{ state: "Different", label: "differs", path: "plc/PLC_1/blocks/Fx_Motor.scl" }, { state: "Different", label: "differs", path: "Program blocks/Main [OB1]" }] })}\n`)!;
+    expect(plan.loads.map((l) => l.path)).toEqual(["plc/PLC_1/blocks/Fx_Motor.scl", "Program blocks/Main [OB1]"]);
+    const d = describeDownload(base, DOWNLOAD_DEFAULTS, { mode: "PN/IE", pcInterface: "Ethernet", pcInterfaceNumber: 1, targetInterface: "1 X1" }, plan);
+    expect(d.detail).toMatch(/Loads \(what differs from the PLC now\):\n  differs  plc\/PLC_1\/blocks\/Fx_Motor\.scl\n  differs  Program blocks\/Main \[OB1\]\n/);
+    const whole = describeDownload({ ...base, hardware: "include" }, DOWNLOAD_DEFAULTS, undefined, { ...plan, compared: false, notCompared: "no configuration", loads: [] });
+    expect(whole.detail).toMatch(/Loads: the hardware configuration and the whole program \(TIA Portal could not compare: no configuration\)/);
+    expect(parsePlan("rung: NO_TARGET: …")).toBeUndefined();
   });
 });
 
@@ -110,7 +121,9 @@ describe("Args", () => {
     expect(Args.compileHardware()).toEqual(["compile", "--hw"]);
     expect(Args.testBlock("Valve")).toEqual(["test", "--filter", "Valve"]);
     expect(Args.offline("A")).toEqual(["online", "--off", "--plc", "A"]);
-    expect(Args.interfaces("A")).toEqual(["interfaces", "--scan", "--plc", "A"]);
+    // listing sends nothing; a search names its one PG/PC interface
+    expect(Args.interfaces("A")).toEqual(["interfaces", "--plc", "A"]);
+    expect(Args.interfaces("A", { name: "Wi-Fi", number: 2 })).toEqual(["interfaces", "--scan", "--use", "Wi-Fi", "--number", "2", "--plc", "A"]);
     expect(Args.resolve("plc/A/blocks/M.scl.conflict", "ours")).toEqual(["resolve", "plc/A/blocks/M.scl", "--ours"]);
     expect(Args.compare("A")).toEqual(["compare", "--json", "--plc", "A"]);
     expect(Args.rename("plc/A/blocks/M.scl", "Motor")).toEqual(["rename", "plc/A/blocks/M.scl", "Motor"]);

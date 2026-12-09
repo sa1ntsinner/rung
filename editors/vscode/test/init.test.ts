@@ -99,7 +99,7 @@ describe("Open TIA Project", () => {
   it("keeps remote whitelist registration on the remote PC", async () => {
     const t = setup();
     t.cli.capture.mockResolvedValue({ code: 0, output: good.replace('"name":"bridge","status":"ok"', '"name":"bridge","status":"warn"') });
-    ui.showWarningMessage.mockResolvedValue("Go On");
+    ui.showWarningMessage.mockResolvedValue("Continue");
     await t.run();
     expect(ui.showWarningMessage.mock.calls[0]?.[0]).toContain("rung setup openness");
     expect(ui.showWarningMessage.mock.calls[0]?.[0]).toContain("engineer@tia-pc");

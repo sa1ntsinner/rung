@@ -221,7 +221,7 @@ const hhmm = (t: number) => {
 export function statusPhrase(a: Activity, c: StatusContext, now = Date.now()): { text: string; tone?: "error" | "warning" } {
   const conflict = { text: `$(warning) rung · ${c.conflicts} conflict${c.conflicts > 1 ? "s" : ""}`, tone: "warning" as const };
   // a conflict stands whether watch runs or not
-  if (!c.watching) return c.conflicts ? { ...conflict, text: `${conflict.text} · watch off` } : { text: "$(circle-slash) rung · watch off" };
+  if (!c.watching) return c.conflicts ? { ...conflict, text: `${conflict.text} · watch off` } : { text: "$(eye-closed) rung · watch off" };
   const n = a.now;
   // a cold start of TIA Portal takes minutes: that is no dialog
   const stuck = n && n.kind !== "retrying" && n.kind !== "blocked" && n.kind !== "connecting" && n.kind !== "starting" && now - n.since > STUCK_MS;

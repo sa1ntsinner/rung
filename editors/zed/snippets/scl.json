@@ -47,12 +47,7 @@
     "body": ["TYPE \"${1:UDT_Name}\"", "VERSION : 0.1", "   STRUCT", "      $0", "   END_STRUCT;", "", "END_TYPE"],
     "description": "PLC data type (UDT)"
   },
-  "IF": { "prefix": "if", "body": ["IF ${1:#condition} THEN", "\t$0", "END_IF;"] },
   "IF ELSE": { "prefix": "ife", "body": ["IF ${1:#condition} THEN", "\t$2", "ELSE", "\t$0", "END_IF;"] },
-  "CASE": { "prefix": "case", "body": ["CASE ${1:#state} OF", "\t${2:0}:", "\t\t$0", "\tELSE", "\t\t;", "END_CASE;"] },
-  "FOR": { "prefix": "for", "body": ["FOR ${1:#i} := ${2:0} TO ${3:10} DO", "\t$0", "END_FOR;"] },
-  "WHILE": { "prefix": "while", "body": ["WHILE ${1:#condition} DO", "\t$0", "END_WHILE;"] },
-  "REGION": { "prefix": "region", "body": ["REGION ${1:Name}", "\t$0", "END_REGION"] },
   "TON call": {
     "prefix": "ton",
     "body": ["${1:#tonDelay}(IN := ${2:#start},", "\tPT := ${3:T#5s});", "$0"],

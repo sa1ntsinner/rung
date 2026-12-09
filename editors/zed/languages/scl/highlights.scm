@@ -29,6 +29,11 @@
 [ ";" ":" "," "." ".." ] @punctuation.delimiter
 [ "(" ")" "[" "]" ] @punctuation.bracket
 
+; #local and "global" first: a later pattern wins on the same node (Zed and Neovim), so a "global" that names a
+; block, a type or a DB is that below
+(local_variable) @variable
+(global_name) @variable.special
+
 [ "ARRAY" "STRING" "WSTRING" "POINTER" "REFERENCE" "REF_TO" ] @type.builtin
 [ (set_reset) (ref_bind) "?=" "^" ] @operator
 (enum_value name: (identifier) @constant)
@@ -48,13 +53,11 @@
 (function_block name: (_) @function)
 (function name: (_) @function)
 (organization_block name: (_) @function)
-(data_block name: (_) @module)
+; a DB's own name stays @variable.special, as where the code uses it: Zed themes have no @module
 (type_definition name: (_) @type)
 (data_block of: (global_name) @type)
 
 (var_declaration name: (_) @variable.parameter)
-(local_variable) @variable
-(global_name) @variable.special
 (absolute_address) @constant.builtin
 
 (call_expression function: (identifier) @function.call)

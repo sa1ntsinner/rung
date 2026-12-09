@@ -36,6 +36,9 @@ function instanceOf(text: string): string | undefined {
   return undefined;
 }
 
+/** A command argument that is text; anything else (a file from a menu, a tree item) counts as none. */
+const text = (x: unknown): string | undefined => (typeof x === "string" ? x : undefined);
+
 export class LiveView implements vscode.TreeDataProvider<string>, vscode.Disposable {
   private names: string[];
   private formats: Record<string, Format>;
@@ -78,18 +81,19 @@ export class LiveView implements vscode.TreeDataProvider<string>, vscode.Disposa
       this.view.onDidChangeVisibility(() => this.restart()),
       vscode.commands.registerCommand("rung.live.add", (arg?: unknown) => this.add(typeof arg === "string" ? arg : undefined)),
       vscode.commands.registerCommand("rung.live.table", (arg?: string | vscode.Uri) => this.watchTable(typeof arg === "string" ? arg : arg?.fsPath)),
-      vscode.commands.registerCommand("rung.live.modify", (name?: string, draft?: string, device?: string) => {
+      vscode.commands.registerCommand("rung.live.modify", (n?: unknown, d?: unknown, dev?: unknown) => {
+        const [name, draft, device] = [text(n), text(d), text(dev)];
         const row = this.table?.rows.find(row => row.key === name);
         return mutateLive(this.ws, this.cli, this.access, "modify", row ? row.name || row.address : name, draft ?? row?.modifyValue, device ?? this.device);
       }),
-      vscode.commands.registerCommand("rung.live.remove", (name: string) => this.remove(name)),
+      vscode.commands.registerCommand("rung.live.remove", (name?: unknown) => { const n = text(name); if (n) this.remove(n); }),
       vscode.commands.registerCommand("rung.live.clear", () => this.set([])),
       vscode.commands.registerCommand("rung.live.pause", () => this.pause(true)),
       vscode.commands.registerCommand("rung.live.resume", () => this.pause(false)),
-      vscode.commands.registerCommand("rung.live.format", (name?: string, format?: Format) => this.format(name, format)),
-      vscode.commands.registerCommand("rung.live.bookmark", (label?: string) => this.bookmark(label)),
+      vscode.commands.registerCommand("rung.live.format", (name?: unknown, format?: unknown) => this.format(text(name), text(format) as Format | undefined)),
+      vscode.commands.registerCommand("rung.live.bookmark", (label?: unknown) => this.bookmark(typeof label === "string" ? label : undefined)),
       vscode.commands.registerCommand("rung.live.export", () => this.export()),
-      vscode.commands.registerCommand("rung.live.exportTest", (db?: string, from?: number) => this.exportTest(db, from)),
+      vscode.commands.registerCommand("rung.live.exportTest", (db?: unknown, from?: unknown) => this.exportTest(text(db), typeof from === "number" ? from : undefined)),
     );
     // ages go on while values come in (or stop coming)
     this.timer = setInterval(() => this.view.visible && [...this.seen.values()].some(s => s.state === "stale" || s.state === "disconnected") && this.changed.fire(undefined), 1000);

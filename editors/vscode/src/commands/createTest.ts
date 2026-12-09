@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import * as vscode from "vscode";
 import type { Lsp } from "../lsp";
-import type { RungWorkspace } from "../workspace";
+import { serverDown, type RungWorkspace } from "../workspace";
 import { createNew } from "./newObject";
 
 interface Skeleton {
@@ -20,7 +20,7 @@ export async function createTest(lsp: Lsp, ws: RungWorkspace, uri?: vscode.Uri, 
   const at = position ?? (editor && editor.document.uri.toString() === target.toString() ? editor.selection.active : undefined);
   const s = await lsp.request<Skeleton | null>("rung/testSkeleton", { textDocument: { uri: target.toString() }, ...(at ? { position: at } : {}) }).catch(() => undefined);
   if (s === undefined) {
-    void vscode.window.showWarningMessage("The rung language server is not running.");
+    serverDown();
     return undefined;
   }
   if (!s) {

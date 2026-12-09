@@ -1,8 +1,8 @@
 {
   "name": "rung-scl",
   "displayName": "rung: SCL and TIA Portal sync",
-  "description": "Write Siemens SCL in VS Code: two-way TIA Portal sync, TIA compile errors on the line, unit tests without a PLC, online values and download.",
-  "version": "0.3.6",
+  "description": "Write Siemens SCL in VS Code, keep it in git and test it without a PLC, while rung keeps the TIA Portal project in step.",
+  "version": "0.3.7",
   "publisher": "sa1ntsinner",
   "license": "MIT",
   "icon": "media/icon.png",
@@ -14,7 +14,7 @@
     "url": "https://github.com/sa1ntsinner/rung/issues"
   },
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.101.0"
   },
   "categories": [
     "Programming Languages",
@@ -177,7 +177,12 @@
       {
         "view": "rung.project",
         "contents": "This folder has no rung.toml. rung mirrors a TIA Portal project into text files here and keeps both in sync ([how it works](command:rung.openDocs)).\n[Open TIA Project…](command:rung.init)",
-        "when": "workbenchState != empty && !rung.workspace"
+        "when": "workbenchState != empty && !rung.workspace && !rung.hasTests"
+      },
+      {
+        "view": "rung.project",
+        "contents": "The tests in this folder run on rung's simulator, without TIA Portal.\n[Run Tests](command:testing.runAll)\nTo keep a TIA Portal project in sync with this folder, [open the project](command:rung.init) ([how it works](command:rung.openDocs)).",
+        "when": "workbenchState != empty && !rung.workspace && rung.hasTests"
       },
       {
         "view": "rung.project",
@@ -219,7 +224,7 @@
       },
       {
         "view": "rung.live",
-        "contents": "Pin values from the PLC to watch them change side by side (read-only, over S7CommPlus, the PLC's Web API or rung simulate).\n[Pin a Value…](command:rung.live.add)"
+        "contents": "Pin values from the PLC to watch them change side by side, over S7CommPlus, the PLC's Web API or rung simulate.\n[Pin a Value…](command:rung.live.add)"
       }
     ],
     "commands": [
@@ -242,7 +247,7 @@
       },
       {
         "command": "rung.monitor.toggle",
-        "title": "Live Values",
+        "title": "Show Values in Code",
         "category": "rung",
         "icon": "$(eye)"
       },
@@ -254,7 +259,7 @@
       },
       {
         "command": "rung.monitor.stop",
-        "title": "Stop Monitoring",
+        "title": "Hide Values in Code",
         "category": "rung",
         "icon": "$(eye-closed)"
       },
@@ -609,7 +614,7 @@
       },
       {
         "command": "rung.usages.pick",
-        "title": "Who Writes This?",
+        "title": "Go to a Writer or Reader…",
         "category": "rung"
       },
       {
@@ -805,7 +810,15 @@
         },
         {
           "command": "rung.watch.toggle",
-          "when": "rung.workspace"
+          "when": "false"
+        },
+        {
+          "command": "rung.whoWrites",
+          "when": "editorLangId == scl || editorLangId == s7dcl"
+        },
+        {
+          "command": "rung.usages.pick",
+          "when": "editorLangId == scl || editorLangId == s7dcl"
         },
         {
           "command": "rung.watch.show",
@@ -996,6 +1009,10 @@
           "when": "false"
         },
         {
+          "command": "rung.monitor.toggle",
+          "when": "rung.workspace && editorLangId == scl && !rung.monitoring"
+        },
+        {
           "command": "rung.monitor.stop",
           "when": "rung.monitoring"
         },
@@ -1047,52 +1064,52 @@
         },
         {
           "command": "rung.newObject",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "navigation@0"
         },
         {
           "command": "rung.sync",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "navigation@1"
         },
         {
           "command": "rung.projectView.groupByKind",
-          "when": "view == rung.project && config.rung.projectView.grouping != kind",
+          "when": "view == rung.project && rung.workspace && config.rung.projectView.grouping != kind",
           "group": "navigation@2"
         },
         {
           "command": "rung.projectView.groupByFolder",
-          "when": "view == rung.project && config.rung.projectView.grouping == kind",
+          "when": "view == rung.project && rung.workspace && config.rung.projectView.grouping == kind",
           "group": "navigation@2"
         },
         {
           "command": "rung.refresh",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "navigation@3"
         },
         {
           "command": "rung.pull",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "1_sync@1"
         },
         {
           "command": "rung.status",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "1_sync@2"
         },
         {
           "command": "rung.views",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "1_sync@3"
         },
         {
           "command": "rung.assignments",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "1_sync@4"
         },
         {
           "command": "rung.openConfig",
-          "when": "view == rung.project",
+          "when": "view == rung.project && rung.workspace",
           "group": "2_workspace@1"
         },
         {
@@ -1178,7 +1195,7 @@
         {
           "command": "rung.live.clear",
           "when": "view == rung.live",
-          "group": "navigation@3"
+          "group": "2_pins@1"
         },
         {
           "command": "rung.live.bookmark",
@@ -1188,12 +1205,12 @@
         {
           "command": "rung.live.export",
           "when": "view == rung.live",
-          "group": "navigation@5"
+          "group": "3_record@1"
         },
         {
           "command": "rung.live.exportTest",
           "when": "view == rung.live",
-          "group": "navigation@6"
+          "group": "3_record@2"
         },
         {
           "command": "rung.compareBehaviour",
@@ -1706,6 +1723,12 @@
             "type": "boolean",
             "default": true,
             "markdownDescription": "Start `rung watch` when a trusted folder with `rung.toml` opens. Watch keeps files and TIA Portal in sync; TIA Portal starts in the background once and every command, editor and agent of the project reuses it."
+          },
+          "rung.remote.host": {
+            "type": "string",
+            "default": "",
+            "scope": "machine",
+            "markdownDescription": "SSH destination of the Windows PC that runs TIA Portal, for example `engineer@tia-pc` (key-based login). **Open TIA Project…** uses it: on macOS and Linux it goes straight to that PC, on Windows it is filled in when you pick another PC. Empty: rung asks and remembers the last one."
           },
           "rung.terminal.reuse": {
             "type": "boolean",

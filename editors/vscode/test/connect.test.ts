@@ -45,6 +45,16 @@ describe("parseConnectJson", () => {
     expect(r.candidates).toHaveLength(1);
     expect(r.reachable).toHaveLength(1);
     expect(r.notFound).toBeNull();
+    // an older rung searched without saying where: nothing to ask
+    expect(r.interfaces).toEqual([]);
+    expect(r.searched).toBeNull();
+  });
+
+  it("reads which PG/PC interfaces there are and which one was searched", () => {
+    const r = parseConnectJson(JSON.stringify({ ...json, interfaces: [{ name: "Ethernet", number: 1 }, { name: "Wi-Fi", number: 1 }, { bad: 1 }], searched: null }))!;
+    expect(r.interfaces).toEqual([{ name: "Ethernet", number: 1 }, { name: "Wi-Fi", number: 1 }]);
+    expect(r.searched).toBeNull();
+    expect(parseConnectJson(JSON.stringify({ ...json, searched: { name: "Wi-Fi", number: 1 } }))!.searched).toEqual({ name: "Wi-Fi", number: 1 });
   });
 
   it("returns undefined for anything else", () => {

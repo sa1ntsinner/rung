@@ -39,6 +39,8 @@ it.each(["environment", "PLC"])("updates the read-only context and status bar fr
     const event = () => ({ dispose() {} });
     status = new StatusBar(ws, { status: "stopped", onDidChange: event } as never, { online: () => [], get: () => ({}), onDidChange: event } as never, new Activity(), { onEvent: event } as never);
     expect(status.text).toContain("read-only");
+    // a screen reader hears the phrase, not icon names or the tooltip's markdown
+    expect(status.accessibleLabel).toBe("rung: watch off, read-only");
     expect(status.tooltipText).toContain(source === "environment" ? "RUNG_READ_ONLY=1" : "PLC A");
     vi.stubEnv("RUNG_READ_ONLY", "0");
     writeFileSync(join(root, "rung.toml"), 'devices=["A"]');

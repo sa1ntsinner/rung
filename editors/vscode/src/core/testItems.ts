@@ -96,6 +96,19 @@ export function parseResults(output: string): FileResult[] | undefined {
   }
 }
 
+/** A file's results as `rung test` prints them in a terminal, with the CRLF line ends the Test Results panel needs. */
+export function resultText(f: FileResult): string {
+  if (f.error) return `FAIL ${f.file}: ${f.error}\r\n`;
+  return f.cases
+    .map((c) => {
+      const unchecked = c.passed && c.assertions === 0 ? " (checks nothing)" : "";
+      const error = c.error ? ` — ${c.errorStep ? `step ${c.errorStep}: ` : ""}${c.error}` : "";
+      const head = `${c.passed ? "ok  " : "FAIL"} ${c.passed ? "" : `${f.file}:${c.line ?? 1} `}${f.block}: ${c.name}${unchecked}${error}\r\n`;
+      return head + c.failures.map((x) => `       ${failureText(x).message}\r\n`).join("");
+    })
+    .join("");
+}
+
 /** A failure as the explorer shows it: which step and name, and the two values to compare. */
 export function failureText(f: TestFailure): { message: string; expected: string; actual: string } {
   const show = (v: unknown) => (typeof v === "string" && /^<.*>$/.test(v) ? v : JSON.stringify(v));

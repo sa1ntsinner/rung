@@ -60,7 +60,9 @@ export class OnlineMonitor implements vscode.Disposable {
         this.set(d, { ...this.get(d), checking: true });
         const r = await this.cli.capture(Args.onlineState(d), { timeoutMs: 120_000, quiet: true });
         const parsed = r.code === 0 ? parseOnlineState(r.output) : undefined;
-        this.set(d, parsed ? { state: parsed.state, checking: false, at: Date.now() } : { checking: false, error: r.error?.message ?? (r.output.trim().split(/\r?\n/).pop() || `exit code ${r.code}`), at: Date.now() });
+        // rung's own error line, not the hint printed after it
+        const lines = r.output.trim().split(/\r?\n/);
+        this.set(d, parsed ? { state: parsed.state, checking: false, at: Date.now() } : { checking: false, error: r.error?.message ?? (lines.find((l) => l.startsWith("rung: ")) ?? (lines.pop() || `exit code ${r.code}`)), at: Date.now() });
       }
     })().finally(() => (this.running = undefined));
     return this.running;

@@ -60,6 +60,37 @@ export function downloadArgs(o: DownloadOptions): string[] {
   return args;
 }
 
+/** `rung download --plan --json` with the same options: what the download would load, nothing downloaded. */
+export function planArgs(o: DownloadOptions): string[] {
+  return ["download", "--plan", "--json", ...downloadArgs(o).slice(1).filter((a) => a !== "--yes")];
+}
+
+export interface DownloadPlan {
+  device: string;
+  hardware: boolean;
+  software: boolean;
+  onlyChanges: boolean;
+  /** what differs from the PLC now, by TIA Portal's compare: what the download loads (or removes) */
+  loads: { state: string; label: string; path: string }[];
+  /** false: TIA Portal could not compare (a new PLC), the whole program goes with the hardware */
+  compared: boolean;
+  notCompared?: string;
+  identical?: number;
+}
+
+/** Parses `rung download --plan --json` (stderr lines around the JSON are ignored). */
+export function parsePlan(output: string): DownloadPlan | undefined {
+  const start = output.indexOf("{");
+  const end = output.lastIndexOf("}");
+  if (start < 0 || end <= start) return undefined;
+  try {
+    const j = JSON.parse(output.slice(start, end + 1)) as DownloadPlan;
+    return typeof j.device === "string" && Array.isArray(j.loads) ? j : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What a download will do after rung.toml defaults are applied (same rules as cmdDownload). */
 export function effectiveDownload(o: DownloadOptions, toml: DownloadDefaults) {
   const hardware = o.hardware === "include" ? true : o.hardware === "exclude" ? false : toml.hardware;
@@ -70,7 +101,7 @@ export function effectiveDownload(o: DownloadOptions, toml: DownloadDefaults) {
 }
 
 /** Title and detail of the modal that asks before a download. */
-export function describeDownload(o: DownloadOptions, toml: DownloadDefaults, conn: PlcConnection | undefined): { message: string; detail: string } {
+export function describeDownload(o: DownloadOptions, toml: DownloadDefaults, conn: PlcConnection | undefined, plan?: DownloadPlan): { message: string; detail: string } {
   const e = effectiveDownload(o, toml);
   const what = [e.software ? (e.onlyChanges ? "software (changes only)" : "software (all blocks)") : "", e.hardware ? "hardware configuration" : ""].filter(Boolean).join(" + ");
   const via = conn ? `${conn.pcInterface}${conn.targetInterface ? ` → ${conn.targetInterface}` : ""} (${conn.mode})` : "no connection in rung.toml";
@@ -82,6 +113,10 @@ export function describeDownload(o: DownloadOptions, toml: DownloadDefaults, con
     `Compile first: ${e.compileFirst ? "yes" : "no"}`,
     `Start the CPU afterwards: ${e.startAfter ? "yes, if this download stopped it" : "no"}`,
     `Questions answered "yes": ${allow}`,
+    ...(plan && !plan.compared && plan.notCompared ? ["", `Loads: the hardware configuration and the whole program (TIA Portal could not compare: ${plan.notCompared})`] : []),
+    ...(plan?.compared && plan.software
+      ? ["", "Loads (what differs from the PLC now):", ...(plan.loads.length ? plan.loads.map((l) => `  ${l.label}  ${l.path}`) : ["  nothing differs"]), ...(plan.onlyChanges ? [] : ["  and every other block of the program (all blocks)"])]
+      : []),
     "",
     "This changes the program running on the machine. Only continue if it is safe to do so.",
   ];
@@ -158,7 +193,7 @@ export interface InterfaceOption {
   reachable: string[];
 }
 
-/** `rung interfaces --scan` output → one option per (mode, PG/PC interface, target interface). */
+/** `rung interfaces` output → one option per (mode, PG/PC interface, target interface). */
 export function parseInterfaces(output: string): InterfaceOption[] {
   const out: InterfaceOption[] = [];
   let mode: string | undefined;
@@ -193,7 +228,8 @@ export const Args = {
   online: (device?: string) => ["online", ...(device ? ["--plc", device] : [])],
   offline: (device?: string) => ["online", "--off", ...(device ? ["--plc", device] : [])],
   onlineState: (device?: string) => ["online", "--state", ...(device ? ["--plc", device] : [])],
-  interfaces: (device?: string, scan = true) => ["interfaces", ...(scan ? ["--scan"] : []), ...(device ? ["--plc", device] : [])],
+  /** Lists the PG/PC interfaces; with `scan`, also searches that one (and only that one) for devices. */
+  interfaces: (device?: string, scan?: { name: string; number: number }) => ["interfaces", ...(scan ? ["--scan", "--use", scan.name, "--number", String(scan.number)] : []), ...(device ? ["--plc", device] : [])],
   open: (file: string, save = false) => ["open", file, ...(save ? ["--save"] : [])],
   resolve: (file: string, mode: "ours" | "theirs") => ["resolve", file.replace(/\.(conflict|tia)$/, ""), `--${mode}`],
   init: (project: string, dir?: string) => ["init", ...(dir ? [dir] : []), "--project", project],

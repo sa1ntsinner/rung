@@ -8,7 +8,7 @@ import { nonce, webviewHtml } from "../host/webviewHtml";
 import type { Lsp } from "../lsp";
 import { isTestViewToHost, type CaseRun, type Part, type TestFileModel, type TestHostToView, type TestOp, type TestViewToHost } from "../protocol/tests";
 import type { RungTests } from "../testing";
-import type { RungWorkspace } from "../workspace";
+import { offerInit, type RungWorkspace } from "../workspace";
 
 export const TEST_TABLE = "rung.testTable";
 
@@ -147,7 +147,7 @@ class TestTable implements vscode.Disposable {
       }
       case "run": {
         const tests = this.deps.tests();
-        if (!tests) return void vscode.window.showWarningMessage("Tests run in a rung workspace (a folder with rung.toml).");
+        if (!tests) return void offerInit();
         // the run reads the file on disk: what the table shows is saved first
         if (this.doc.isDirty && !(await this.doc.save())) return;
         await tests.runIn(this.doc.uri, m.case);

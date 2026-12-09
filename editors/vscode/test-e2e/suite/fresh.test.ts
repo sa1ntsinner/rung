@@ -30,7 +30,7 @@ describe("first run in a folder without rung.toml", function () {
 
   it("commands that need a workspace offer to initialize", async () => {
     await vscode.commands.executeCommand("rung.sync");
-    assert.deepEqual(d.texts, ["warning: This folder is not a rung workspace (no rung.toml)."]);
+    assert.deepEqual(d.texts, ["warning: This folder has no rung.toml yet: open a TIA Portal project to work on it with rung."]);
     assert.deepEqual(d.of("warning")[0]!.items, ["Open TIA Project…"]);
     assert.equal(cli.runs.length, 0);
   });

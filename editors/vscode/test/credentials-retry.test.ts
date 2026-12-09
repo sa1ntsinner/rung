@@ -13,7 +13,8 @@ beforeEach(() => vi.resetAllMocks());
 function setup() {
   const values = new Map<string, string>();
   const secrets = { get: async (key: string) => values.get(key), store: async (key: string, value: string) => { values.set(key, value); }, delete: async (key: string) => { values.delete(key); } };
-  const ws = { root: process.cwd(), config: { projectPath: "Line.ap20", plc: {} }, reload: async () => {} };
+  const ws = { root: process.cwd(), config: { projectPath: "Line.ap21", plc: { PLC_1: { address: "192.0.2.10" } } }, reload: async () => {} };
+  values.set("plc-host:192.0.2.10", "approved");
   const cli = { capture: vi.fn() };
   const changes = { setComparison: vi.fn() };
   const out = { show: vi.fn() };
@@ -26,8 +27,9 @@ it("retains the named user when replacing a rejected password", async () => {
   const { connector } = setup();
   vi.mocked(vscode.window.showInputBox).mockResolvedValueOnce("eng").mockResolvedValueOnce("typo").mockResolvedValueOnce("correct");
   await connector.askPassword("PLC_1", "a user and a password");
-  expect(await connector.askPassword("PLC_1", "did not take the password of eng")).toEqual({ RUNG_PLC_PASSWORD: "correct", RUNG_PLC_USER: "eng" });
-  expect(await connector.passwordEnv("PLC_1")).toEqual({ RUNG_PLC_PASSWORD: "correct", RUNG_PLC_USER: "eng" });
+  const env = { RUNG_PLC_PASSWORD: "correct", RUNG_PLC_USER: "eng", RUNG_PLC_PASSWORD_ADDRESS: "192.0.2.10" };
+  expect(await connector.askPassword("PLC_1", "did not take the password of eng")).toMatchObject(env);
+  expect(await connector.passwordEnv("PLC_1")).toMatchObject(env);
 });
 
 it("compare retains certificate consent through password retries", async () => {

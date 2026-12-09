@@ -4,6 +4,7 @@
 // answers (rung/impact) from the editor's text, saved or not: saving would sync it while rung watch runs.
 import * as vscode from "vscode";
 import type { Lsp } from "../lsp";
+import { serverDown } from "../workspace";
 
 interface Site {
   block: string;
@@ -23,13 +24,14 @@ interface Impact {
 
 export async function interfaceImpact(lsp: Lsp, arg?: unknown): Promise<Impact | undefined> {
   const uri = arg instanceof vscode.Uri ? arg : arg && typeof arg === "object" && "resourceUri" in arg ? (arg as { resourceUri?: vscode.Uri }).resourceUri : vscode.window.activeTextEditor?.document.uri;
-  if (!uri) {
+  if (!uri || uri.scheme !== "file") {
     void vscode.window.showWarningMessage("Open an FB, FC or data type of the workspace first.");
     return undefined;
   }
   const r = await lsp.request<Impact | { reason: string }>("rung/impact", { textDocument: { uri: uri.toString() } });
   if (!r || "reason" in r) {
-    void vscode.window.showWarningMessage(r ? r.reason : "The rung language server is not running.");
+    if (r) void vscode.window.showWarningMessage(r.reason);
+    else serverDown();
     return undefined;
   }
   const impact = r;

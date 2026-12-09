@@ -99,6 +99,14 @@ export async function renameCommand(ws: RungWorkspace, cli: RungCli, out: Output
   }
   await ws.reload();
   const file = parseRenamed(r.output);
-  if (file && ws.root) await vscode.window.showTextDocument(vscode.Uri.joinPath(vscode.Uri.file(ws.root), file));
+  if (file && ws.root) {
+    const renamed = vscode.Uri.joinPath(vscode.Uri.file(ws.root), file);
+    await vscode.window.showTextDocument(renamed);
+    // the old file is gone (saved above): a tab left on it would keep the old block alive for the language server
+    if (renamed.toString() !== t.uri.toString()) {
+      const old = vscode.window.tabGroups.all.flatMap((g) => g.tabs).filter((x) => x.input instanceof vscode.TabInputText && x.input.uri.toString() === t.uri.toString() && !x.isDirty);
+      if (old.length) await vscode.window.tabGroups.close(old, true);
+    }
+  }
   void vscode.window.setStatusBarMessage(`rung: renamed ${current} to ${next.trim()}`, 5000);
 }
