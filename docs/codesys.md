@@ -4,9 +4,9 @@ rung works with CODESYS V3.5 projects the way it works with TIA Portal: the proj
 
 ## Start
 
-```
+```powershell
 rung check                               # finds CODESYS and its profile
-rung init --project D:\CODESYS\Line3.project
+rung init --project 'D:\CODESYS\Line3.project'
 rung pull
 rung watch                               # keeps both sides in sync; Ctrl+C to stop
 ```

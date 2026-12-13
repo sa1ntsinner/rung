@@ -6,10 +6,17 @@ In VS Code: **rung: Project Assets: Preview, Export and Safety** and **rung: Pro
 
 ## Alarm text lists
 
-```sh
+```powershell
 rung alarms --device PLC_1 --export alarms.xlsx --json
+```
+
+Edit the workbook, then run:
+
+```powershell
 rung alarms --device PLC_1 --file alarms.xlsx --preview --json
-rung alarms --device PLC_1 --file alarms.xlsx --apply --expected-revision <project-revision> --expected-artifact-revision <file-sha256> --json
+$revision = Read-Host 'Reviewed project revision'
+$artifactRevision = Read-Host 'Reviewed workbook SHA-256'
+rung alarms --device PLC_1 --file alarms.xlsx --apply --expected-revision $revision --expected-artifact-revision $artifactRevision --json
 ```
 
 The workbook is TIA Portal's own text list export, with the `TextList` and `TextListEntry` sheets. Keep its columns and IDs. You can:
@@ -21,10 +28,17 @@ You cannot delete lists or entries, change a range or turn on a language. Workbo
 
 ## Technology objects
 
-```sh
+```powershell
 rung technology --device PLC_1 --name PID_Tank --export pid.xml --json
+```
+
+Edit the XML, then run:
+
+```powershell
 rung technology --device PLC_1 --name PID_Tank --file pid.xml --preview --json
-rung technology --device PLC_1 --name PID_Tank --file pid.xml --apply --expected-revision <project-revision> --expected-artifact-revision <file-sha256> --json
+$revision = Read-Host 'Reviewed project revision'
+$artifactRevision = Read-Host 'Reviewed XML SHA-256'
+rung technology --device PLC_1 --name PID_Tank --file pid.xml --apply --expected-revision $revision --expected-artifact-revision $artifactRevision --json
 rung compile --plc PLC_1
 ```
 

@@ -34,10 +34,12 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm install -g @rung-plc/cli@0.3   # the CLI for any OS (Node.js 22+); pin the version you tested with
+      - run: npm install -g @rung-plc/cli@0.3.8
       - run: rung lint
       - run: rung test --junit plc-tests.xml
-      - run: rung review --base origin/main > review.md
+      - run: rung review --base "origin/$BASE_REF" > review.md
+        env:
+          BASE_REF: ${{ github.base_ref }}
       - uses: actions/upload-artifact@v4
         with: { name: plc-review, path: "review.md\nplc-tests.xml" }
 

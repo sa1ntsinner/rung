@@ -5,27 +5,19 @@
   </picture>
 </p>
 
-<p align="center">
-  <a href="https://sa1ntsinner.github.io/rung/"><img src="https://img.shields.io/badge/website-rung-24292f?style=flat" alt="Website" /></a>
-  &nbsp;
-  <a href="https://marketplace.visualstudio.com/items?itemName=sa1ntsinner.rung-scl"><img src="https://img.shields.io/badge/vs%20code-install-1b7a45?style=flat" alt="Install for VS Code" /></a>
-  &nbsp;
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-BUSL--1.1%20%2B%20MIT-24292f?style=flat" alt="License" /></a>
-  &nbsp;
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-0.3-24292f?style=flat" alt="Changelog" /></a>
-</p>
+Edit Siemens SCL in VS Code, run PLC unit tests offline, and review changes in Git. rung can mirror a TIA Portal project as files and keep them in sync.
 
-Git can't diff a TIA Portal project, and testing a block takes PLCSIM or the machine. With rung:
+[Install rung for VS Code](https://marketplace.visualstudio.com/items?itemName=sa1ntsinner.rung-scl)
 
-- SCL in VS Code, Zed or Neovim, with go to definition, find usages and rename. LAD blocks come along as files that sync and run in tests.
-- Save a block, and TIA Portal compiles it; its errors land on your line. Edits made in TIA Portal come back to the file.
-- Blocks in git: diff a change, review it, merge SCL by line and LAD by network.
-- Unit tests in YAML on your PC and in Linux CI, without a PLC or PLCSIM.
-- Online from the editor: values beside each line, compare with the PLC, download.
+## Open a folder of SCL files
 
-```bash
-code --install-extension sa1ntsinner.rung-scl
-```
+Open a folder you trust and open a `.scl` file to see diagnostics as you type. In VS Code’s **Testing** view, run the folder’s YAML tests. Try it with the [conveyor example](examples/conveyor), or run a test in the [browser playground](https://sa1ntsinner.github.io/rung/#play).
+
+Editing and tests work on Windows, Linux and macOS with just VS Code and the extension. They need no TIA Portal, PLC, PLCSIM or administrator rights.
+
+## Mirror a TIA Portal project
+
+On Windows with your own licensed TIA Portal V18–V21 and Openness, run **rung: Open TIA Project…**, choose **TIA Portal on this PC**, and select your project. rung pulls the project files and watches for changes. Turn on **Writes to TIA Portal** in the PLC view when you’re ready to send your edits back. See the [quickstart](docs/quickstart.md) for Openness setup.
 
 <p align="center">
   <img src="docs/media/sync.gif" width="100%" alt="A number changed in the file goes to TIA Portal and compiles; changed back in TIA Portal, it comes back to the file" />
@@ -44,23 +36,18 @@ code --install-extension sa1ntsinner.rung-scl
 
 TIA Portal still compiles, configures the hardware and downloads; rung drives it through Openness.
 
-**Two ways to start**
-
-- **Without TIA Portal**, on Windows, Linux or macOS: try a test in your browser on the [playground](https://sa1ntsinner.github.io/rung/#play), or open the [conveyor example](examples/conveyor) and run `npx -y @rung-plc/cli test` in it (Node.js 22 or later).
-- **With your TIA project**: Windows, your own TIA Portal V18–V21 licence and Openness. Install the extension above and run **rung: Open TIA Project…**. Setting up Openness the first time means adding your Windows user to a group and signing in again; after that the first sync of a project takes a few minutes.
-
 Stuck somewhere, or something does not work as you expected? Ask in [Discussions](https://github.com/sa1ntsinner/rung/discussions), open an [issue](https://github.com/sa1ntsinner/rung/issues/new/choose), or write to rungprojectplc@gmail.com.
 
 ## Setup
 
-The extension from the install line above brings rung with it. Run **rung: Open TIA Project…** and pick your `.ap18`, `.ap19`, `.ap20` or `.ap21`. Your Windows user has to be in the group "Siemens TIA Openness"; `rung check` tells you what is missing.
+The VS Code extension includes rung. For local TIA Portal sync, add your Windows user to the **Siemens TIA Openness** group and sign out and back in. The **Environment** view or `rung check` shows any remaining setup.
 
 <details>
 <summary>Command line</summary>
 
-```sh
+```powershell
 npm i -g @rung-plc/cli                  # or a zip from the releases
-rung init --project D:\TIA\Line3.ap20   # link this folder to the project
+rung init --project 'D:\TIA\Line3.ap20' # link this folder to the project
 rung pull                               # blocks, types and tag tables as files
 rung writes on                          # let your edits go to TIA Portal
 rung watch                              # keep both sides in step
@@ -71,7 +58,7 @@ rung watch                              # keep both sides in step
 <details>
 <summary>Zed, Neovim, Open VSX</summary>
 
-The Zed extension and `rung.nvim` use the same language server. The VS Code extension is also on [Open VSX](https://open-vsx.org/extension/sa1ntsinner/rung-scl) for VSCodium and Cursor.
+The Zed extension and `rung.nvim` use the same language server. See [editor setup](docs/editors/README.md). The VS Code extension is also on [Open VSX](https://open-vsx.org/extension/sa1ntsinner/rung-scl) for VSCodium and Cursor.
 
 </details>
 
@@ -89,7 +76,7 @@ The Zed extension and `rung.nvim` use the same language server. The VS Code exte
 - uses: sa1ntsinner/rung@v1   # runs rung test; a failing step shows on its line in the pull request
 ```
 
-Tests run on rung's simulator, so the runner needs no TIA Portal and can be Linux.
+Tests run on rung's simulator, so the runner needs no TIA Portal and can be Linux. With Node.js 22 or later, you can also run `npx -y @rung-plc/cli test` from the example folder.
 
 </details>
 
@@ -101,7 +88,7 @@ Tests run on rung's simulator, so the runner needs no TIA Portal and can be Linu
 4. You test in YAML: set the inputs, run cycles, expect the outputs. A debugger steps through SCL and shows why a value is what it is.
 5. Online with an S7-1500, the editor shows live values beside the code and reads watch tables, alarms and the diagnostic buffer.
 
-Full list and limits: [capabilities](docs/capabilities.md). Setup: [quickstart](docs/quickstart.md). Everything else: [docs](docs).
+See the [support draft](docs/support.md) for checked versions and workflows, or open the [documentation](docs/README.md).
 
 ## Careful by default
 
@@ -122,4 +109,4 @@ CODESYS V3.5 projects sync too, and TwinCAT 3 sources work with the editor and t
 
 rung is free for individuals, education, non-commercial open source and organizations with up to three people using it. The source is open: the core is BUSL-1.1 and each release becomes Apache 2.0 after three years; the extensions, grammar, protocol client and file format are MIT. A larger company writes to [rungprojectplc@gmail.com](mailto:rungprojectplc@gmail.com) and we agree terms. More in [Licence and terms](docs/pricing.md).
 
-<sub>rung is not affiliated with Siemens AG. TIA Portal and SIMATIC are trademarks of Siemens AG. Working on rung: see [CONTRIBUTING.md](CONTRIBUTING.md).</sub>
+<sub>rung is not affiliated with Siemens AG. TIA Portal and SIMATIC are trademarks of Siemens AG. [Website](https://sa1ntsinner.github.io/rung/) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)</sub>

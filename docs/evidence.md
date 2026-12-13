@@ -56,13 +56,21 @@ certificate pinned by its SHA-256:
 | seed 11 | [fc47884](https://github.com/sa1ntsinner/rung/commit/fc47884) | 20 min | 255 | 78 | 42 | 0 | 0 |
 | seed 7 | [c316eba](https://github.com/sa1ntsinner/rung/commit/c316eba) | 20 min | 276 | 75 | 48 | 0 | 0 |
 
-The logs of both runs are in [media/soak.json](media/soak.json), one row per action that did something: seconds from the start, the action, after how many milliseconds the sync was killed (0: it ran to the end), and what the pass exported, imported, created, merged or found in conflict. Run it yourself with `RUNG_E2E=1 RUNG_SOAK_MINUTES=20 RUNG_SOAK_SEED=11 pnpm vitest run tests/e2e/soak.e2e.test.ts` on a PC with TIA Portal V20 and the fixture project ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+The logs of both runs are in [media/soak.json](media/soak.json), one row per action that did something: seconds from the start, the action, after how many milliseconds the sync was killed (0: it ran to the end), and what the pass exported, imported, created, merged or found in conflict. Run it from Git Bash on a PC with TIA Portal V20 and the fixture project ([CONTRIBUTING.md](../CONTRIBUTING.md)).
+
+```sh
+RUNG_E2E=1 RUNG_SOAK_MINUTES=20 RUNG_SOAK_SEED=11 pnpm exec vitest run tests/e2e/soak.e2e.test.ts
+```
 
 On those commits, these sequences of edits, kills and merges lost nothing. It does not prove the same for every project, every TIA Portal update or every kind of object.
 
 ## The simulator against CODESYS
 
-`tests/conformance/` holds twelve IEC programs that each compute their own results (integer widths and wrap, conversions and rounding, REAL precision, shifts and rotates, bit access, selection and math, control flow, arrays and structures, function block state, counters and triggers, strings, TIME). Their expected values were recorded from CODESYS V3.5 SP22 running them in its simulation; CI runs them on rung's simulator on every change (`packages/sim/test/conformance.test.ts`) and `RUNG_E2E_CODESYS=1 npx vitest run tests/e2e/conformance.e2e.test.ts` compares CODESYS with the recordings again.
+`tests/conformance/` holds twelve IEC programs that each compute their own results (integer widths and wrap, conversions and rounding, REAL precision, shifts and rotates, bit access, selection and math, control flow, arrays and structures, function block state, counters and triggers, strings, TIME). Their expected values were recorded from CODESYS V3.5 SP22 running them in its simulation. CI runs them on rung's simulator on every change (`packages/sim/test/conformance.test.ts`). To compare CODESYS with the recordings again, run this from Git Bash on the CODESYS PC.
+
+```sh
+RUNG_E2E_CODESYS=1 pnpm exec vitest run tests/e2e/conformance.e2e.test.ts
+```
 
 All programs match CODESYS except one that rung refuses on purpose: 64-bit integers beyond 2^53, which the simulator does not hold exactly, so it stops instead of rounding. This covers the shared IEC part of the simulator; Siemens-specific SCL is checked against an S7-1500 runtime in the next section.
 

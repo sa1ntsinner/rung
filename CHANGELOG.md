@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.3.8 — 2026-12-13
+
+**If you used rung 0.1.0 to 0.3.7 with LAD or FBD blocks**
+
+rung keeps most LAD and FBD blocks as `.s7dcl` files. When TIA Portal numbers a block automatically, which is its default, that file carries no number. When rung sent such a file to TIA Portal (an edit, a restore, a resolved conflict), TIA Portal could give the block the lowest free number instead of its own, without a message: FC10 became FC6. Whatever reaches the block by its number then reaches another block or none, for example an STL `CALL FC 10`, an HMI or another device, and the next download.
+
+To check your project, compare the numbers of your LAD and FBD blocks with the PLC (TIA Portal's online comparison, or `rung compare`) or with an archive from before you synced them. Set a changed number back in the block's properties in TIA Portal. 0.3.8 keeps the number, and refuses the import if TIA Portal does not let rung set it again.
+
+**Settings and texts the source file does not hold**
+- Since 0.1.0, sending an edited `.scl`, `.db`, `.udt` or `.awl` file reset what the text cannot hold: automatic ENO, memory reserve, IEC check, the title and comments in other languages, network titles and comments, member comments in other languages, and the comments of array elements. rung puts them back in the same step now and reads the block back to check each one.
+- rung puts a text back only where it certainly belongs. A network keeps its translations when its code and its title in the editing language point to the same network, also after networks were added, removed or moved. A member keeps its comments when its name, its data type and the kind of block are the same. Where that is not certain, the network or member keeps what the import gave it.
+- No import is refused for this. Whatever rung could not put back or check is named in a `SOURCE_LOSS` warning with the block, for example "automatic ENO was on and is now off", so you can set it again in TIA Portal. An edit that does not compile is sent as before, and its compile errors come back.
+- A `SOURCE_LOSS` warning survives an interrupted sync: the next sync reports it. `rung doctor` counts an import that lost something as an error.
+- In a project with several languages, sending a block that TIA Portal held uncompiled keeps its settings and warns that its network texts and texts in other languages could not be checked.
+- To check a project you synced with an older version, compare these block properties and the texts in your other project languages with an archive from before.
+
+**Block numbers**
+- A copied block file that keeps the number of another block (`S7_BlockNumber` in a `.s7dcl`, `<Number>` in SimaticML) is no longer sent. TIA Portal took it, and its next compile moved the original to another number or failed. This holds however the number is written: in another letter case, with spaces, with a leading `+` or with leading zeros. `rung sync --preview` and the VS Code sync report say which block has the number; write a free number in the file.
+- Since 0.1.0, updating a block from SimaticML without a `<Number>` gave it the lowest free number (FC10 became FC6). The block keeps its number now. To give it another number, write that number in the file.
+- A source with a numbered header such as `FUNCTION FC 10` is refused when another block has that number, also with a comment between the keyword and the number. TIA Portal would have replaced that block.
+- `rung lint` and the editor flag two block files of one PLC that declare the same number (`DUPLICATE_NUMBER`).
+- The VS Code sync report shows why a file is held back (a hand rename, a taken number) instead of calling every held-back file a conflict.
+
+**Security: links inside the workspace**
+
+0.3.6 closed several ways a link (symlink or junction) inside the workspace could lead rung outside it. These cases remained; rung now refuses them or skips the linked folder:
+- With `.rung` linked elsewhere, a write grant stored there turned writes into TIA Portal on, and `rung writes` changed that outside file.
+- MCP's download handover wrote `.rung/download-request.md` through a linked `.rung`, and could count a file as agreed after reading it outside the workspace.
+- A linked `.rung/base` let rung read and write stored file versions outside the workspace.
+- A sync that resumed after an interruption followed a `plc` folder or a journal folder that had been replaced by a link in the meantime, wrote outside the workspace and reported the work done.
+- A linked `.rung/tmp` moved the staging of sources for TIA Portal outside the workspace.
+- The cleanup after a crash followed a linked `plc` folder and could delete a temporary file outside.
+- After a block rename, rung rewrote test files in a linked `tests` folder, which could be another workspace's tests.
+
+**Fixed**
+- A `rung init` that fails part way (for example on a .gitignore another program holds open) no longer leaves writes on or the folder half bound; run it again once the cause is gone. A failed `rung init --rebind` keeps the old binding and its write setting.
+- `rung init` refuses a .gitignore that is a folder or a hard link. Before, it bound the folder first, and with a hard link it added its ignore lines to the other file.
+- A rebind to another project and back no longer turns an old write grant on again. A rebind to the same project keeps writes as they were.
+- `rung init` stops before it starts TIA Portal when the project's version is not supported (such as `.ap22`), when `--tia` names another version than the project file, when TIA Portal or its Openness option for that version is missing, or when your user is not in the "Siemens TIA Openness" group. Each message says what to do.
+- A `state.json` that holds `null` or lacks its binding is reported as unreadable and kept. Before, rung replaced it or stopped with an internal error. A lock file with an incomplete owner record, left by an older rung, counts as stale after 30 seconds instead of blocking the workspace for good.
+- Renaming a block no longer changes case names, labels or other strings in test files that happen to read like the old name. Names with ` #`, quotes or `$&` are written as valid YAML.
+- After an import that changes only a block's body, sync also compiles the callers and instance DBs that TIA Portal V20 left uncompiled.
+- A new watch table that TIA Portal could not take (an unknown tag or address) stayed in the project, broken, after the error. rung removes it again, with any folder it made for it.
+- Scratch compile failed with an internal error when TEMP was long, because TIA Portal retrieves projects only into paths of up to 143 characters. The copy now uses a much shorter folder. When TEMP is still too long, rung says which length it needs (`PATH_TOO_LONG`).
+- Tag comments with leading or trailing spaces, or with only spaces, keep them.
+- The formatter keeps a REGION caption with brackets, quotes or SCL keywords in it as text. In a source with several blocks it keeps the body of a data block and the declaration that follows. It writes Windows-1252 sources back in Windows-1252.
+- A UTF-8 source that calls a block from a Windows-1252 source no longer gets a false unknown-global note.
+- The simulator runs `DTL_TO_TOD`.
+- In a workspace reached through a Windows short path (such as `C:\DOCUME~1\...`), `rung discover` and `rung review` no longer treat one file as two.
+- `rung setup openness` finds TIA Portal the way `rung check` does, through the registry, also on another drive.
+
+**Command line**
+- `--json` commands that cannot start (for example while another rung process holds the workspace) now print `{ "error": { "code", "message" } }` on stdout as well as the message on stderr. The exit code is unchanged.
+- `rung format` exits 1 when it leaves a file as it is because it does not parse, as `rung format --check` already did. The file is named on stderr.
+- While writes are off, every `rung sync` that holds edits back says how many were not sent and how to turn writes on. `rung watch` says it once per session. Its first line says `writes to TIA Portal on` when they are on.
+
+**VS Code**
+- A folder of plain SCL files works without TIA Portal: Create test and Test above each block, a walkthrough that starts with SCL, a Project view about sources and tests, and a PLC view that says no PLC is set up. VS Code guesses UTF-8 or Windows-1252 for SCL files.
+- Two mirrored projects can be open at once, also when both have a block named Main. A file outside the workspace gets definitions, references and rename within that file and adds nothing to the project.
+- In a workspace on a network path (`\\server\share`), VS Code runs rung in that folder; before, cmd.exe switched to the Windows folder. Switching to another project refreshes the Testing view.
+- After the first edit that writes off held back, VS Code offers **Turn On Writes** once. Closing the message is remembered for that folder.
+- The Environment view and `rung check` call a bridge registration stale when its path, hash or time no longer match, also in the V21 AllowList. In Restricted Mode the Environment view shows the trust step, and Open TIA Project and Start Watch wait until you trust the folder.
+- The extension's description reads "SCL language support, offline PLC unit tests and TIA Portal sync for VS Code."
+
+**Docs and release**
+- [docs/support.md](docs/support.md) says which workflows are supported, which are in preview, and the evidence behind each.
+- [SECURITY.md](SECURITY.md) says how to report a vulnerability privately.
+- The release includes a CycloneDX bill of materials (`rung-0.3.8.cdx.json`) next to `SHA256SUMS.txt`.
+
 ## 0.3.7 — 2026-12-09
 
 **Fixed**

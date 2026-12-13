@@ -4,11 +4,11 @@ rung turns a Siemens TIA Portal project into a folder of text files that stays i
 
 ## In five minutes, in VS Code
 
-1. Install the **rung** extension. It brings rung with it.
-2. Open the rung view's **Environment** section. It checks this PC; do what it says once (the Openness group, `rung setup openness`).
-3. Run **rung: Open TIA Project…**. Choose your `.ap20` (or `.ap18`, `.ap19`, `.ap21`, or a `.zap` archive) and an empty folder.
-4. rung opens the project in a TIA Portal without window, mirrors it into the folder and starts watching.
-5. Look around. When you want your edits to go to TIA Portal, turn on *Writes to TIA Portal* in the PLC view.
+1. In VS Code 1.101 or later, install the **rung** extension. It includes rung and the TIA Portal bridge.
+2. Open an empty folder for the project files. If VS Code asks whether you trust it, choose **Yes, I trust the authors** for a folder you trust.
+3. Open **Environment** in the rung sidebar. Follow the Openness instructions there. If the bridge needs registration, select its row.
+4. Run **rung: Open TIA Project…**, choose **TIA Portal on this PC**, then choose your `.ap21` project or `.zap21` archive. rung pulls the files and starts watching.
+5. Saves stay in the files while writes are off. When you want to send your edits to TIA Portal, click **Turn On Writes** in the notification or use **Writes to TIA Portal** in the PLC view.
 
 The rest of this page goes through the same steps in detail, and from the command line.
 
@@ -29,23 +29,25 @@ rung is not code-signed:
 - To unblock all files from a downloaded zip at once, run `Get-ChildItem -Recurse | Unblock-File` in the rung folder.
 - With Smart App Control on, Windows does not start unsigned programs at all.
 
-Then run `rung check`. It lists what is installed (TIA Portal, Openness, PLCSIM, TwinCAT, CODESYS, editors, agents) and how to get what is missing:
+Open **Environment** if you installed only the VS Code extension. If rung is on your PATH, run `rung check` for the same checks in the terminal:
 
 ```
 PLC platforms
-  ✓ TIA Portal (STEP 7)  V20
-  ✓ TIA Portal Openness  V17, V18, V19, V20
+  ✓ TIA Portal (STEP 7)  V21
+  ✓ TIA Portal Openness  V21
   · Windows group "Siemens TIA Openness"
       permission to use Openness at all
-      → As administrator: net localgroup "Siemens TIA Openness" %USERNAME% /add, then sign out and in again.
-  · rung bridge in the Openness whitelist
-      no "Openness access" prompt; a TIA Portal without window never hangs on it
+      → Ask an administrator to add your Windows account to the local group "Siemens TIA Openness", then sign out and back in.
+  · rung bridge registered with Openness
+      access to TIA Portal when it runs in the background
       → rung setup openness
 ```
 
-`rung setup openness` registers rung's bridge with TIA Portal once. Without it, TIA Portal asks "allow Openness access?" on every start, and nobody can answer that when TIA Portal runs without a window.
+Select **rung bridge registered with Openness** in Environment when the bridge needs registration. In a terminal, run `rung setup openness`. Windows may ask for administrator rights. If a rung update changes the bridge, register it again when Environment asks.
 
 ## 2. Editors and agents
+
+To set up other editors or coding agents, run:
 
 ```
 rung setup --dry-run    # shows what it would change
@@ -68,25 +70,27 @@ rung setup              # asks, then installs
 Run **rung: Open TIA Project…** from the command palette or the Project view, then choose **TIA Portal on this PC** and one of:
 
 - a project file: `.ap18`, `.ap19`, `.ap20` or `.ap21`;
-- an archive (`.zap20` and so on). rung retrieves it into a folder next to it first (`Line3.zap20` → `Line3\Line3.ap20`). An archive older than V18 is upgraded by V20 on the way.
+- an archive (`.zap21` and so on). rung retrieves it into a folder next to it first (`Line3.zap21` → `Line3\Line3.ap21`). An archive older than V18 is upgraded by V20 on the way.
 
-rung checks TIA Portal and Openness, sets up the mirror folder, pulls the files and starts watch. It uses the open folder, or asks you to choose one.
+rung checks TIA Portal and Openness, sets up the mirror folder and pulls the files. It uses the open folder or asks you to choose one. If VS Code opens the mirror in Restricted Mode, use **Manage Workspace Trust** and trust the mirror folder to start watch.
 
 For another Windows PC, choose **TIA Portal on another PC (ssh)…**. Enter the SSH destination (for example `engineer@tia-pc`) and the Windows project path on that PC. That PC needs key-based SSH login, rung on PATH and `rung setup openness` run there once ([setup](remote.md)). The files stay in your local mirror folder.
 
-Opening a trusted folder with `rung.toml` starts watch too. To start watch by hand, set `rung.watch.autoStart` to `false`. The status bar says **starting TIA Portal** while TIA Portal starts.
+Opening a trusted folder with `rung.toml` starts watch by default. To start watch by hand on subsequent opens, set `rung.watch.autoStart` to `false`. The status bar says **starting TIA Portal** while TIA Portal starts.
 
 ### From the command line
 
 In an empty folder:
 
 ```
-rung init --project D:\TIA\Line3.ap20   # binds this folder to the project
+rung init --project "D:\TIA\Line3.ap21" # binds this folder to the project
 rung pull                               # blocks, UDTs, tag tables → plc/<PLC>/...
-git init && git add -A && git commit -m "baseline"
+git init
+git add -A
+git commit -m "baseline"
 ```
 
-- Without `--project`, `rung init` binds the project that is open in TIA Portal.
+- Without `--project`, `rung init --tia V21` binds the project already open in TIA Portal V21. Plain `rung init` looks for V20.
 - If the project is not open, rung opens it in a TIA Portal without window and keeps it open for the next command ([TIA Portal in the background](#tia-portal-in-the-background)).
 - `rung init` also writes:
   - `.gitignore`: `.rung/` (machine state) and a conflict's helper files (`*.conflict`, `*.tia`);
@@ -111,11 +115,11 @@ It makes a small conveyor project in `%USERPROFILE%\rung-demo` and a workspace n
 In an empty workspace folder, create a new project with one CPU:
 
 ```sh
-rung init --new --project D:/TIA/Line/Line.ap20 --cpu "6ES7 516-3AN02-0AB0" --device PLC_1
+rung init --new --project D:/TIA/Line/Line.ap21 --cpu "6ES7 516-3AN02-0AB0" --device PLC_1
 rung pull
 ```
 
-- The syntax is `rung init --new --project <dir>/<name>/<name>.ap20 --cpu <order number> [--device <name>]`.
+- The syntax is `rung init --new --project <path to new project file> --cpu <order number> [--device <name>]`.
 - The project must not exist yet.
 - Writes start on for a new project.
 - The bridge picks the newest installed firmware for that order number and sets the lab security settings TIA Portal's wizard would use. Review them in TIA Portal before commissioning.
@@ -134,11 +138,11 @@ rung pull
 
 ### Turn on writes
 
-For an existing project, rung writes nothing into it until you say so. Until then `rung pull`, `rung sync` and `rung watch` bring TIA Portal's changes into the files, and your edits stay in the files (`WRITES_OFF` in the report). Look around first, on a copy of the project if you like. Then:
+For an existing project, writes start off. TIA Portal's changes come in and your edits stay in the files. When you are ready to sync both ways, click **Turn On Writes** in VS Code or run `rung writes on`. From a terminal:
 
 ```
 rung sync --preview  # what the next sync would send to TIA Portal and bring in, with the lines; writes nothing
-rung writes on       # this workspace may now write into D:\TIA\Line3.ap20
+rung writes on       # this workspace may now write into D:\TIA\Line3.ap21
 rung watch           # keeps both sides in sync; Ctrl+C to stop
 ```
 
@@ -154,7 +158,7 @@ The right to write:
 
 Before the first write of each day, TIA Portal archives the whole project:
 
-- into `%LOCALAPPDATA%\rung\backups\<project>-<id>\*.zap20`, one folder per project file, the newest 10 kept;
+- into `%LOCALAPPDATA%\rung\backups\<project>-<id>\` (a `.zap21` for V21), one folder per project file, the newest 10 kept;
 - TIA Portal's *Project → Retrieve* opens one;
 - if the archive fails, rung sends nothing that day until it works;
 - `rung backup` makes one any time, and it counts as that day's archive.
@@ -201,6 +205,7 @@ git config merge.rung.driver "rung merge-driver %O %A %B %P"
 - `rung sync` does one pass instead of watching.
 - Sync and watch print `→ TIA  <file>` for a file sent to TIA Portal and `← TIA  <file>` for a file brought from it, with created, merged or removed where needed.
 - Large passes show the first eight files and a count; `rung sync --json` lists all.
+- While writes are off, each `rung sync` that holds edits back says how many were not sent; `rung watch` says it once per session.
 - `rung status` compares the files on disk with the last version recorded from TIA Portal and lists edited files that were not sent, with the reason when known. It does not contact TIA Portal.
 
 Exit codes of `rung sync`, for scripts and CI:
@@ -208,7 +213,7 @@ Exit codes of `rung sync`, for scripts and CI:
 | Code | Meaning |
 |---|---|
 | 0 | the pass is done (also with writes off and edits waiting) |
-| 1 | rung could not run |
+| 1 | rung could not run; with `--json`, stdout has `{ "error": { "code": …, "message": … } }` |
 | 2 | something needs a person: a conflict, a refused import, a compile error or another warning |
 
 `rung <command> --help` gives each command's codes.
@@ -217,20 +222,40 @@ Exit codes of `rung sync`, for scripts and CI:
 
 - `rung test` runs YAML unit tests for SCL, LAD, FBD and STL blocks on rung's offline simulator and writes JUnit for CI ([testing](testing.md)).
 - `rung simulate` (in VS Code: **rung: Simulate PLC**) runs the program cyclically as a virtual S7-1500 that answers the Web API.
-  - While it runs, `rung live read '"DB".x'`, Live Values, the ladder view's *Monitor* and the agent tools read it without any `[live]` setting or password. A `[live]` section in `rung.toml` takes precedence.
-  - *Modify Current PLC Value* sets an input in it straight away.
-  - TIA Portal cannot go online to it; for that, use S7-PLCSIM.
+
+Live commands need a folder with `rung.toml` and mirrored blocks. To try it
+without TIA Portal, use a copy of the
+[conveyor mirror fixture](../tools/fixtures/vscode-golden). Start the
+virtual PLC in one terminal and leave it running:
+
+```sh
+rung simulate --block FB_Conveyor --port 0
+```
+
+In another terminal in the same folder:
+
+```sh
+rung live read '"FB_Conveyor_DB".Running'
+```
+
+The simulator picks a free local port, and `rung live` finds it from the
+workspace. Live Values, the ladder view's *Monitor* and the agent tools can read the
+simulator without a password. A `[live]` section in `rung.toml` takes
+precedence. **Modify Current PLC Value** can set a simulated input. To go
+online from TIA Portal, use S7-PLCSIM.
 
 ## 6. Online, compare, download
 
-```
-rung connect                # finds the PLC (or PLCSIM) and saves the connection in rung.toml
+Replace `Ethernet` with the PG/PC interface from `rung interfaces`.
+
+```sh
+rung connect --pick --use "Ethernet" # chooses the PLC or PLCSIM and saves the connection
 rung online --state         # offline / online / not reachable
 rung compare                # the project against the PLC, read-only; exit 2 if they differ
 rung download               # you type the PLC name to confirm; TIA's risky questions need --allow
 ```
 
-- `rung download` never picks a PLC by itself: run `rung connect` once, or `rung connect --pick` to choose among what answers.
+- `rung download` uses the saved connection. Run the connect step first.
 - The MCP server never downloads.
 - You or your agent start downloads and live changes. An [agent mode](agents/modes.md) restricts agents where you want that. `RUNG_READ_ONLY` and read-only locks always win.
 - TIA Portal's questions during a download (stop the CPU, reinitialise data blocks, …): see [downloads](downloads.md).

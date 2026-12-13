@@ -6,17 +6,20 @@ Changed a block and want to know what else the change changed? [`rung discover`]
 
 ## Running tests
 
-```
+Run these examples from [examples/conveyor](../examples/conveyor). For the
+last command, use a Git revision that contains the example.
+
+```sh
 rung test                       # all tests/**/*.test.yaml
-rung test --filter motor        # path substring or exact block name (case-insensitive)
-rung test --filter Fx_Motor     # only the tests of the block Fx_Motor
-rung test --filter stuck        # only the cases whose name contains "stuck"
-rung test --case tests/drives/motor.test.yaml#2   # exactly the third case of that file (cases count from 0)
+rung test --filter conveyor     # path substring or exact block name (case-insensitive)
+rung test --filter FB_Conveyor  # only tests for this block
+rung test --filter "emergency stop" # only cases whose name contains "emergency stop"
+rung test --case tests/conveyor.test.yaml#2   # exactly the third case (counting from 0)
 rung test --junit report.xml    # JUnit XML for CI
 rung test --strict              # a case that checks nothing fails (for CI)
 rung test --json                # every result with the line of its case, of each failing step and of the step an error stopped in (VS Code's Testing view uses it)
 rung test --coverage lcov.info  # which SCL lines ran (see Coverage)
-rung test --against main        # what behaves differently than at that git revision
+rung test --against HEAD        # what behaves differently from the last commit
 ```
 
 - `--filter` matches a path substring or the exact `block:` name, case-insensitively on every platform. Paths accept `/` or `\`. Otherwise it runs the cases whose name contains it (`--filter stuck`).
@@ -121,14 +124,18 @@ A failure says when: `step 4: Fault expected true got false (within 1s: not reac
 
 ## What a change does to behaviour
 
-A text diff shows what changed in the code; `rung test --against <git revision>` shows what changed in what the program does. It runs today's tests on the code as it was at that revision and as it is now, and lists every case where the block's values after a step differ, with the first difference:
+A text diff shows what changed in the code. `rung test --against <git revision>`
+runs today's tests on both versions and lists each case with different
+observed values. For example, remove `OR #Fault` from the motor condition in
+the conveyor example and compare it with a commit that still has the condition:
 
 ```
 rung test --against main
 behaviour against main (5 cases):
   tests/conveyor.test.yaml: a contactor that does not answer within 2 s is a fault until reset (passed then, failed now)
-     step 8: Motor FALSE → TRUE (first of 2 differences)
-1 case behaves differently, 4 the same
+     step 6: Motor FALSE → TRUE (first of 4 differences)
+1 case has differences in observed values, 4 have no differences in the observed values
+1 case(s) changed test verdict.
 ```
 
 `--json` gives every difference, for a pull request comment or a review page.

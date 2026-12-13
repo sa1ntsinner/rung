@@ -71,7 +71,9 @@ A password-protected CPU gets its password from `RUNG_PLC_PASSWORD` after you ap
 
 ## Where to connect
 
-`rung connect` finds the PLC like TIA Portal's *Go online*: it searches one PG/PC interface for the IP address configured in the project and saves what it found under `[plc.<device>]` in `rung.toml`.
+`rung connect` searches the PG/PC interface you choose for the IP address
+configured in the project and saves the connection under `[plc.<device>]`
+in `rung.toml`.
 
 - If no connection is saved or configured in TIA Portal, `rung online` and `rung compare` ask which interface to search. TIA Portal sends discovery traffic only on the chosen interface.
 - `rung download` never does. Factory addresses such as 192.168.0.1 repeat on every network, so the machine that answers at the project's address can be another one. It downloads only over a connection saved with `rung connect`.
@@ -85,10 +87,17 @@ While `rung watch` runs, these commands go through its bridge, so a download nev
 
 TIA Portal's *Upload device as new station* reads a running PLC, its hardware and its program, into a project. The PLC is only read.
 
-```
-rung init --from-plc 192.168.0.1 --project D:\Projects\Line3\Line3.ap20   # a new project from the PLC, then bound to this folder
-rung upload --ip 192.168.0.1                                               # the PLC as a new station of the bound project
-rung pull                                                                  # its program as files
+To create a project from a PLC and bind this folder to it, run:
+
+```powershell
+rung init --from-plc 192.168.0.1 --project 'D:\Projects\Line3\Line3.ap20'
 ```
 
+In an existing mirror, use `upload` to add the PLC as a new station:
+
+```powershell
+rung upload --ip 192.168.0.1
+```
+
+Run `rung pull` after either operation to write the mirrored program as files.
 With more than one network adapter, name the one to use with `--use` (as `rung interfaces` lists them). For a PLC that protects reading, set `RUNG_PLC_PASSWORD` and approve its upload address. TIA Portal refuses a station upload from S7-PLCSIM.

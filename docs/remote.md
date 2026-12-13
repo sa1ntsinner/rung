@@ -12,10 +12,10 @@ TIA Portal runs only on Windows. rung on Linux or macOS works with the TIA Porta
 
 ## On your machine
 
-```
+```sh
 npm install -g @rung-plc/cli          # Node.js 22 or newer
 ssh engineer@tia-pc rung --version       # logs in without a password and finds rung
-rung init --host engineer@tia-pc --project "D:\Projects\Line3\Line3.ap20"
+rung init --host engineer@tia-pc --project 'D:\Projects\Line3\Line3.ap20'
 rung pull
 ```
 

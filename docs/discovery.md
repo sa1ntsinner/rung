@@ -44,11 +44,14 @@ The report opens beside the editor in your colour theme.
 
 ## On the command line
 
+Run these commands from a mirror with `rung.toml` and Git history.
+Use your block path, Git revision or discovery config in the examples.
+
 ```sh
 rung discover                          # every FB/FC changed since HEAD
 rung discover --file blocks/Motor.scl  # one block
 rung discover --against v1.4           # compare with any git revision
-rung discover motor.discover.yaml      # your own domains and budgets
+rung discover motor.discover.yaml      # save the YAML below as this file
 rung discover --fresh                  # start without what earlier runs reached
 ```
 

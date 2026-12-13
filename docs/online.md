@@ -15,18 +15,22 @@ Allowed under the lock: `rung init --from-plc` into a project that does not exis
 
 ## Find the PLC
 
-Run these in the folder with `rung.toml`:
+Run these in an interactive terminal in the folder with `rung.toml`.
+Replace `Ethernet` with the
+PG/PC interface named by `rung interfaces`.
 
 ```sh
-rung connect                 # find the PLC and save the connection in rung.toml
-rung connect --pick          # choose among the connections that answer
-rung connect --json          # list choices and addresses; saves nothing
-rung online                  # go online with the saved connection
-rung online --state          # show the online state
-rung online --off            # go offline
+rung connect --pick --use "Ethernet" # choose the connection and save it in rung.toml
+rung connect --json --use "Ethernet" # scan and list choices without saving
+rung online                         # go online with the saved connection
+rung online --state                 # show the online state
+rung online --off                   # go offline
 ```
 
-With several PLCs, add `--plc PLC_1`. `rung connect` searches TIA Portal's PG/PC interfaces for the project's addresses and for S7-PLCSIM, which can take half a minute. One match is chosen by itself; otherwise it asks. The connection is saved as `[plc.<name>]` in `rung.toml`. `rung interfaces` lists the PG/PC interfaces if you want to choose by hand.
+With several PLCs, add `--plc PLC_1`. rung searches only the interface you
+choose. Without `--use`, the interactive command asks which one to search,
+and `--json` lists interfaces without scanning. The saved connection appears
+under `[plc.<name>]` in `rung.toml`.
 
 When the address is on another interface of the CPU (X2 rather than X1), set `target_interface` under `[plc.PLC_1]`. `rung interfaces` lists the CPU's interfaces and their addresses, and a failed go-online names the interface it tried.
 
@@ -50,7 +54,7 @@ rung online --plc PLC_1
 V21 can go online at another address and leave the project as it is:
 
 ```sh
-rung connect --plc PLC_1 --pick                  # choose a PG/PC interface first
+rung connect --plc PLC_1 --use "Ethernet"        # save the PG/PC interface without scanning
 rung connect --plc PLC_1 --address 192.168.1.1   # save the online address in rung.toml
 rung online --plc PLC_1
 ```
@@ -84,18 +88,22 @@ rung online --plc PLC_1 --trust-certificate
 
 This trusts it for this run only (`rung compare`, `rung upload` and `rung init --from-plc` take the same flag). VS Code asks in a dialog. rung never remembers the decision.
 
-S7-PLCSIM and PLCSIM Advanced use legacy communication without a certificate, so they never ask. A connection that works with PLCSIM says nothing about the certificate of a real PLC.
+In the recorded TIA Portal tests, the PLCSIM connection used legacy
+communication and did not ask for a certificate. The direct S7CommPlus TLS
+test used a pinned certificate. [Online measurements](evidence.md#online-through-s7commplus-measured).
 
 ## Back up a running PLC
 
 ```powershell
 $env:RUNG_READ_ONLY = '1'
-rung backup --from-plc 192.168.0.10 --out D:\backups\line1-2026-10-12 --use "<PG/PC interface>" --trust-certificate --expect-sha256 <fingerprint>
+$interface = Read-Host 'PG/PC interface'
+$fingerprint = Read-Host 'CPU certificate SHA-256'
+rung backup --from-plc 192.168.0.10 --out 'D:\backups\line1-2026-10-12' --use $interface --trust-certificate --expect-sha256 $fingerprint
 ```
 
 The new folder holds what rung can read from the CPU, which it only reads: the station uploaded into a new TIA Portal project and archived (`.zap20`), TIA Portal's online compare of that project with the PLC right after the upload, the program as text, the CPU's identity, state and certificate, its active alarms, and the values of every data block. Values are read a few at a time with pauses, so the CPU's cycle does not notice. `manifest.json` lists each step and its result, `SHA256SUMS` every file. Exit 0 complete, 2 partial (what worked is kept), 1 when the upload failed.
 
-`--trust-certificate` trusts the certificate TIA Portal shows for the upload; `--expect-sha256` checks the one the CPU shows for live values (without it the values are skipped). `--no-values` leaves the values out. The project is a TIA Portal V20 project unless `--tia V21` (or V18, V19) names another.
+`--trust-certificate` accepts the certificate for the TIA Portal upload and comparison. For the direct S7CommPlus connection, `--expect-sha256` requires a matching fingerprint. Without a fingerprint, `--trust-certificate` also accepts the certificate presented for that connection. Live reads are skipped when the direct connection's certificate check fails. `--no-values` leaves out the DB values. The default project version is V20. Use `--tia V21` to choose V21.
 
 It is not a CPU image: Siemens' "backup from online device" stops the CPU, so rung does not use it. Watch and force tables, web server users and settings inside drives and gateways are not in the backup.
 

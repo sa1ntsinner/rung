@@ -36,7 +36,7 @@ To put `rung` on PATH, use one of these:
   - where the editor supports snippets: full call templates, and IF, CASE, FOR, WHILE, REPEAT and REGION where a statement starts.
 - **Signature help** inside a call: each parameter's type and direction, with the current argument selected.
 - **Hover**: an instruction's parameters, a data type's size and range, a PLC data type's members, a member's start value and the one an instance DB gives it, a PLC tag's comment.
-- **Format Document** writes code as TIA Portal does: keywords in capitals, its indents and spacing, a block call's parameters one per line. A sync and a pull then bring the file back unchanged with V19 and V20. V21 keeps code as typed. `rung format --check` does the same check in CI.
+- **Format Document** writes code as TIA Portal does: keywords in capitals, its indents and spacing, a block call's parameters one per line. A sync and a pull then bring the file back unchanged with V19 and V20. V21 keeps code as typed. `rung format --check` does the same check in CI. A file rung cannot read as SCL is left as it is and named on stderr; `rung format` and `rung format --check` then exit 1.
 
 ### Finding your way
 
