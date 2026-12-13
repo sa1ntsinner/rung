@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Preflight checks that run before any workspace file is written.
-import { readdir, realpath, unlink } from "node:fs/promises";
+import { lstat, readdir, realpath, unlink } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
 import { findCaseCollisions } from "./address.js";
 
@@ -58,7 +58,9 @@ export async function sweepTempFiles(root: string): Promise<number> {
       }
     }
   };
-  await walk(join(root, "plc"));
+  // Like the nested Dirent checks, do not follow a link at the top level either.
+  const plc = join(root, "plc");
+  if (await lstat(plc).then(s => s.isDirectory(), () => false)) await walk(plc);
   return removed;
 }
 

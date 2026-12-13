@@ -36,6 +36,11 @@ export function dryState(real: StateStore): StateStore {
     upsert: (o: ObjectState) => void map.set(o.address, o),
     remove: (address: string) => void map.delete(address),
     all: () => [...map.values()],
+    // a preview tells what is still to be told, and notes or marks nothing
+    pendingLosses: () => real.pendingLosses(),
+    knowsLosses: () => true,
+    addLosses: () => {},
+    lossesReported: () => {},
     flush: async () => {},
     close: async () => {},
   };

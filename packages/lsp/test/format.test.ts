@@ -18,6 +18,14 @@ const tail = "END_FUNCTION_BLOCK\n";
 const block = (lines: string[]) => head + lines.join("\n") + "\n" + tail;
 
 describe("formatting as TIA Portal writes SCL", () => {
+  it("keeps a data block intact when formatting a following function block in the same source", () => {
+    const db = 'DATA_BLOCK "Settings"\nSTRUCT\n  delayMs : Int;\nEND_STRUCT;\nBEGIN\n  delayMs := 3;\nEND_DATA_BLOCK\n\n';
+    const source = db + block([" #a:=#a+1;"]);
+    const formatted = formatScl(source);
+    expect(formatted).toBe(db + block(["\t#a := #a + 1;"]));
+    expect(formatScl(formatted!)).toBe(formatted);
+  });
+
   it.each(["LF", "CRLF", "mixed"])("formats new pump source with comments and %s line endings", (ending) => {
     const lf = 'FUNCTION_BLOCK "FB_PumpExercise"\nVAR_INPUT\n Start : Bool;\n Stop : Bool;\n Permit : Bool;\nEND_VAR\nVAR_OUTPUT\n Run : Bool;\nEND_VAR\nBEGIN\n // Ordinary process control exercise; no safety function is implemented.\n IF #Stop OR NOT #Permit THEN\n #Run := FALSE;\n ELSIF #Start THEN\n #Run := TRUE;\n END_IF;\nEND_FUNCTION_BLOCK\n';
     const source = ending === "CRLF" ? lf.replaceAll("\n", "\r\n") : ending === "mixed" ? lf.replace(/\n$/, "\r\n") : lf;
@@ -90,6 +98,13 @@ describe("formatting as TIA Portal writes SCL", () => {
     ]);
     expect(formatScl(typed)).toBe(tia);
     expect(formatScl(tia)).toBe(tia); // already formatted: unchanged
+  });
+
+  it.each(["Motor's permissives", "Check END_FUNCTION", "Release (A", "Pump #1?"])("keeps the region name %s as text", name => {
+    const source = block(["region   " + name, "#a:=#a+1;", "end_region " + name]);
+    const expected = block(["\tREGION " + name, "\t    #a := #a + 1;", "\tEND_REGION " + name]);
+    expect(formatScl(source)).toBe(expected);
+    expect(formatScl(expected)).toBe(expected);
   });
 
   it("regions, nesting, comments, blank lines, operators, loops", () => {

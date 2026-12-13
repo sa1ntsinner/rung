@@ -4,6 +4,7 @@ export { hardwarePatchText } from "./hardware.js";
 export * from "./parser.js";
 export * from "./catalog.js";
 export * from "./workspace.js";
+export { fileUri, sourcePath } from "./fileUri.js";
 export * from "./features.js";
 export * from "./actions.js";
 export * from "./assignments.js";

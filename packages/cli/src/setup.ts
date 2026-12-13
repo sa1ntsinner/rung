@@ -7,10 +7,11 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, win32 } from "node:path";
+import { basename, join, win32 } from "node:path";
 import { promisify } from "node:util";
+import { tiaPortalVersions, windowsInventory, type WindowsInventory } from "@rung/core";
 import { bridgeExecutable, installRoot, devPath } from "./paths.js";
 import type { Io } from "./common.js";
 
@@ -45,7 +46,8 @@ export async function whitelistStatus(exe: string, version = `${/rung-bridge-v(\
   } finally {
     await rm(tmp, { force: true }).catch(() => undefined);
   }
-  return entryStatus(out, exe, createHash("sha256").update(await readFile(exe)).digest("base64"));
+  const [file, info] = await Promise.all([readFile(exe), stat(exe)]);
+  return entryStatus(out, exe, createHash("sha256").update(file).digest("base64"), new Date(Math.trunc(info.mtimeMs)));
 }
 
 /**
@@ -53,14 +55,15 @@ export async function whitelistStatus(exe: string, version = `${/rung-bridge-v(\
  * the same file at another path (the VS Code extension runs a copy in its storage folder, a new one per version)
  * still makes it ask, so an entry for another path is stale.
  */
-export function entryStatus(regOutput: string, exe: string, sha256: string): WhitelistStatus {
+export function entryStatus(regOutput: string, exe: string, sha256: string, mtime: Date): WhitelistStatus {
   // reg query: `FileHash    REG_SZ    …`; reg export: `"FileHash"="…"` with doubled backslashes
   const value = (name: string) => new RegExp(`\\b${name}\\s+REG_SZ\\s+(.+?)\\s*$`, "m").exec(regOutput)?.[1] ?? /^"(.*)"$/.exec(new RegExp(`^"${name}"=(".*")\\s*$`, "m").exec(regOutput)?.[1] ?? "")?.[1]?.replace(/\\\\/g, "\\");
   const registered = value("FileHash");
   if (!registered) return "missing";
   const path = value("Path");
-  const same = (a: string) => a.replace(/[\\/]+$/, "").toLowerCase() === dirname(exe).replace(/[\\/]+$/, "").toLowerCase() || a.toLowerCase() === exe.toLowerCase();
-  return registered === sha256 && (!path || same(path)) ? "ok" : "stale";
+  const samePath = path?.replace(/[\\/]+$/, "").toLowerCase() === win32.dirname(exe).toLowerCase() || path?.toLowerCase() === exe.toLowerCase();
+  const date = mtime.toISOString().slice(0, -1).replace("T", " ").replace(/-/g, "/");
+  return samePath && registered === sha256 && value("DateModified") === date ? "ok" : "stale";
 }
 
 function scriptPath(env: Record<string, string | undefined>): string | undefined {
@@ -75,18 +78,19 @@ export const WHITELIST_HINT =
  * The bridges to register: the one RUNG_BRIDGE names (the bridge sync and watch start then), else one per TIA Portal
  * installed here whose bridge came with rung (V20 when none is found).
  */
-export function bridgesHere(env: Record<string, string | undefined>): { exe: string; version: string }[] {
+export async function bridgesHere(env: Record<string, string | undefined>, inventory?: WindowsInventory | null): Promise<{ exe: string; version: string }[]> {
   if (env.RUNG_BRIDGE) return [{ exe: env.RUNG_BRIDGE, version: `${/rung-bridge-v(\d\d)\.exe$/i.exec(basename(env.RUNG_BRIDGE))?.[1] ?? "20"}.0` }];
+  const installed = tiaPortalVersions(inventory === undefined ? await windowsInventory() : inventory);
   const programs = env.ProgramFiles ?? "C:\\Program Files";
   const found = (["V18", "V19", "V20", "V21"] as const)
     .map((tia) => ({ tia, exe: bridgeExecutable(env, tia) }))
-    .filter((b) => existsSync(b.exe) && existsSync(join(programs, "Siemens", "Automation", `Portal ${b.tia}`)));
+    .filter((b) => installed.includes(b.tia) || existsSync(join(programs, "Siemens", "Automation", `Portal ${b.tia}`)));
   return (found.length ? found : [{ tia: "V20" as const, exe: bridgeExecutable(env) }]).map((b) => ({ exe: b.exe, version: `${b.tia.slice(1)}.0` }));
 }
 
 /** The whitelist state of every bridge for a TIA Portal installed here, as one: the worst of them. */
-export async function whitelistHere(env: Record<string, string | undefined>): Promise<WhitelistStatus> {
-  const all = await Promise.all(bridgesHere(env).map((b) => whitelistStatus(b.exe, b.version)));
+export async function whitelistHere(env: Record<string, string | undefined>, inventory: WindowsInventory | null): Promise<WhitelistStatus> {
+  const all = await Promise.all((await bridgesHere(env, inventory)).map((b) => whitelistStatus(b.exe, b.version)));
   return (["missing", "stale", "unknown"] as const).find((s) => all.includes(s)) ?? "ok";
 }
 
@@ -95,7 +99,7 @@ export async function cmdSetup(what: string | undefined, v: Record<string, unkno
     io.stderr("rung: usage: rung setup openness [--grant]\n");
     return 1;
   }
-  const bridges = bridgesHere(io.env);
+  const bridges = await bridgesHere(io.env);
   const status = async () => Promise.all(bridges.map((b) => whitelistStatus(b.exe, b.version)));
   const before = await status();
   if (before.every((s) => s === "ok")) {

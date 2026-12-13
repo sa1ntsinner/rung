@@ -1,6 +1,6 @@
 {
   "name": "@rung/sync",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "license": "BUSL-1.1",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,6 +21,7 @@
   "dependencies": {
     "@rung/bridge-client": "workspace:*",
     "@rung/core": "workspace:*",
-    "node-diff3": "^3.1.2"
+    "node-diff3": "^3.1.2",
+    "yaml": "^2.8.1"
   }
 }

@@ -11,8 +11,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 
 const git = (root: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", "-C", root, ...args], { encoding: "utf8", windowsHide: true });
 const block = (input = "Bool", value = "TRUE") => `FUNCTION_BLOCK "FB_Batch"\nVAR_INPUT\n  Enable : ${input};\nEND_VAR\nBEGIN\nREGION Fill\n  "Mix_DB".Valve := ${value};\nEND_REGION\nREGION Drain\n  ;\nEND_REGION\nEND_FUNCTION_BLOCK\n`;
-function fixture() {
-  const root = mkdtempSync(join(tmpdir(), "rung-review-"));
+function fixture(prefix = "rung-review-") {
+  const root = mkdtempSync(join(tmpdir(), prefix));
   const dir = join(root, "plc", "MixingStation", "blocks");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, "rung.toml"), "");
@@ -137,7 +137,7 @@ describe("offline change review", () => {
   });
 
   it("includes the source diff and readers when a tag table changes", async () => {
-    const { root, dir } = fixture();
+    const { root, dir } = fixture("rung-review~1-");
     const tags = join(root, "plc", "MixingStation", "tags"); mkdirSync(tags);
     const table = (address: string) => `VAR_GLOBAL\n Start AT ${address} : Bool;\nEND_VAR\n`;
     writeFileSync(join(tags, "Inputs.tags.st"), table("%I0.0"));

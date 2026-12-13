@@ -10,7 +10,9 @@ import {
   MAX_ABSOLUTE_PATH,
   WorkspaceError,
   addressToStem,
+  blockNumberKind,
   bundleHash,
+  declaredBlockNumber,
   normalizeText,
   escapeSegment,
   formatAddress,
@@ -60,7 +62,7 @@ import { placeCompileMessages } from "./compile-lines.js";
 import { dryState, type Plan, type PlanEntry } from "./plan.js";
 import { readTombstones, recordTombstone, sameAsTombstone, tombstoneOf } from "./tombstones.js";
 
-export type SyncBridge = BridgeLike & Pick<BridgeClient, "importObject" | "compile"> & Partial<Pick<BridgeClient, "receipts" | "archive">>;
+export type SyncBridge = BridgeLike & Pick<BridgeClient, "importObject" | "compile"> & Partial<Pick<BridgeClient, "receipts" | "receiptLosses" | "archive">>;
 
 export interface Diagnostic {
   address: string;
@@ -127,6 +129,11 @@ export interface SyncOptions {
   now?: () => number;
   onProgress?: (done: number, total: number) => void;
   /**
+   * The caller combines this report with another before it hands it on (rung watch) and marks its SOURCE_LOSS
+   * warnings as told itself (lossesTold); otherwise syncOnce does as it returns.
+   */
+  lossesToldByCaller?: boolean;
+  /**
    * Imports TIA Portal refused, kept across passes by rung watch: the same content is not sent again while
    * neither the file nor anything in TIA Portal changed (it would be refused again, every poll). A one-shot
    * rung sync passes none and always tries.
@@ -187,6 +194,34 @@ const IMPORT_HINTS: Readonly<Record<string, string>> = {
   SAVE_HELD: "in TIA Portal, not saved: TIA Portal had unsaved changes of its own, and a save would have saved them too. Save the project in TIA Portal",
   PASSWORD_PROMPT_CANCELLED: "TIA Portal asked for a know-how protection password during the import; rung cancelled it",
 };
+
+/**
+ * Why a file may not go to TIA Portal with the block number it declares, or undefined. TIA Portal takes a number
+ * another block of the kind has, without a word (seen live on V20: a second FC10, and the next compile moved the
+ * automatically numbered original to FC11), and a source naming its block FC 10 replaces the block of that number.
+ * The bridge refuses it too; this says it before anything is sent, in the preview as well.
+ */
+function numberClash(job: ImportJob, inv: Inventory, queue: ImportJob[]): { message: string; detail: string } | undefined {
+  const declared = (j: ImportJob) => (parseAddress(j.address).kind === "block" ? declaredBlockNumber(j.form, j.bundle["." + j.form] ?? "") : undefined);
+  const d = declared(job);
+  if (!d) return undefined;
+  const { device, name } = parseAddress(job.address);
+  const at = `${d.kind}${d.number}`;
+  const holds = (e: { blockType?: string; number?: number; kind: string }) => e.kind === "block" && blockNumberKind(e.blockType) === d.kind && e.number === d.number;
+  const blocks = inv.items.filter((i) => i.address.device === device);
+  if (blocks.some((i) => i.entry.address === job.address && holds(i.entry))) return undefined; // its own number
+  const other = blocks.find((i) => i.entry.address !== job.address && holds(i.entry));
+  const source = job.form === "scl" || job.form === "awl" || job.form === "db";
+  if (other) {
+    const otherName = parseAddress(other.entry.address).name;
+    if (source) return { detail: `not sent: ${d.as} would replace ${otherName} in TIA Portal`, message: `The source names its block ${d.as}, and ${at} is ${otherName} in TIA Portal: TIA Portal would replace ${otherName} with this block. Give the block a name instead of a number. Nothing was sent to TIA Portal` };
+    return { detail: `not sent: ${at} is ${otherName} in TIA Portal`, message: `${name} declares ${at} (${d.as}), but ${at} is ${otherName} in TIA Portal. TIA Portal would give both blocks that number, and its next compile moves or refuses one of them. Write a free ${d.kind} number in the file instead. Nothing was sent to TIA Portal` };
+  }
+  const twin = queue.find((j) => j !== job && parseAddress(j.address).device === device && declared(j)?.kind === d.kind && declared(j)?.number === d.number);
+  if (!twin) return undefined;
+  const twinPath = twin.captured.find((c) => c.role === "primary")?.path ?? twin.stem + "." + twin.form;
+  return { detail: `not sent: ${twinPath} declares ${at} too`, message: `${name} declares ${at} (${d.as}), and ${twinPath} declares ${at} too: TIA Portal would give both blocks that number. Write a free ${d.kind} number in one of the files instead. Nothing was sent to TIA Portal` };
+}
 
 const stemOf = (s: Pick<ObjectState, "path" | "form">) => s.path.slice(0, -(s.form.length + 1));
 /** TIA Portal's names ignore letter case on every platform, whatever the filesystem under the workspace does. */
@@ -491,8 +526,23 @@ export async function recordCompile(
 export async function syncOnce(root: string, bridge: SyncBridge, state: StateStore, opts: SyncOptions): Promise<SyncReport> {
   if (opts.preview) return syncPass(root, bridge, dryState(state), opts);
   const first = await syncPass(root, bridge, state, opts);
-  if (first.imported + first.created === 0 || !first.warnings.some((w) => w.code === "STALE_REVISION")) return first;
-  return mergePasses(first, await syncPass(root, bridge, state, opts));
+  const told = (r: SyncReport) => (opts.lossesToldByCaller ? r : lossesTold(state, r));
+  if (first.imported + first.created === 0 || !first.warnings.some((w) => w.code === "STALE_REVISION")) return told(first);
+  return told(mergePasses(first, await syncPass(root, bridge, state, opts)));
+}
+
+/**
+ * The report is complete and goes back to whoever asked: the losses it carries are told. Until then (a retry pass, a
+ * watch pass combining two, an interruption) they stay to be told by the next report.
+ */
+export async function lossesTold(state: StateStore, report: SyncReport): Promise<SyncReport> {
+  const said = new Set(report.warnings.filter((w) => w.code === "SOURCE_LOSS").map((w) => w.address + "\u0000" + (w.message ?? "")));
+  const told = state.pendingLosses().filter((l) => l.messages.every((m) => said.has(l.address + "\u0000" + m))).map((l) => l.op);
+  if (told.length) {
+    state.lossesReported(told);
+    await state.flush();
+  }
+  return report;
 }
 
 /** Whether an address is one of these PLCs' objects (the name escaped in it: CON → %43ON) or the PLC itself. */
@@ -730,12 +780,22 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
    * hold now. With the bridge's receipts only the newest one it committed can be it: an older one that matches is
    * someone's change back to it, not rung's send.
    */
+  // what a send TIA Portal took lost, as its receipt says (the answer that would have said so never came): noted by
+  // operation the moment it is known, so neither an interruption nor a state replaced later can lose it
+  const noteReceiptLosses = async (address: string, op: string) => {
+    if (!bridge.receiptLosses || state.knowsLosses(op)) return;
+    const lost = ((await bridge.receiptLosses([op])) ?? {})[op] ?? [];
+    if (!lost.length) return;
+    state.addLosses(op, address, lost);
+    await state.flush();
+  };
   const sendCandidates = async (cur: ObjectState) => {
     const sends = sendsOf(cur);
     if (sends.length && bridge.receipts && sends.every((s) => s.op)) {
       const landed = await bridge.receipts(sends.map((s) => s.op!));
       if (landed) {
         const newest = sends.find((s) => landed.includes(s.op!));
+        if (newest) await noteReceiptLosses(cur.address, newest.op!);
         return newest ? [newest] : [];
       }
     }
@@ -755,6 +815,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
       if (st?.status === "recoveryRequired" && st.sendingOp && bridge.receipts && (await bridge.receipts([st.sendingOp])) !== undefined) {
         // the bridge (or TIA Portal) stopped during an import while rung waited for the answer: with its receipts this
         // pass tells whether TIA Portal took what was sent, as after an interrupted send; what rung resolve would do
+        await noteReceiptLosses(address, st.sendingOp);
         st = st.tiaFingerprint === "absent" ? { ...st, status: "importing" } : { ...st, status: "fileDirty", tiaFingerprint: st.tiaFingerprint.startsWith("stale:") ? st.tiaFingerprint : `stale:${st.tiaFingerprint}` };
         state.upsert(st);
       }
@@ -1195,6 +1256,13 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
         continue;
       }
     }
+    const clash = numberClash(job, inv, queue);
+    if (clash) {
+      failed.add(job.address);
+      diag({ address: job.address, path: primaryPath, severity: "error", code: "NUMBER_TAKEN", message: clash.message });
+      if (plan) planned({ address: job.address, path: primaryPath, action: "conflict", detail: clash.detail });
+      continue;
+    }
     if (plan) {
       // what TIA Portal holds now (the base it last had, or what it was merged with) against what it would get
       const suffix = "." + job.form;
@@ -1274,6 +1342,12 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
       await rm(stage.dir, { recursive: true, force: true });
     }
     opts.refused?.delete(job.address);
+    // what it lost is written down before anything else can fail (publication, identification, a later import): the
+    // report of this pass, or of the next one if this one is interrupted, says it
+    if (result.sourceWarnings?.length) {
+      state.addLosses(opId, job.address, result.sourceWarnings);
+      await state.flush();
+    }
     // Canonical rewrite: replace the imported files with TIA's form unless they were edited meanwhile.
     const staged = await mapStaged(root, result, null, job.stem);
     const pub = await planPublication(root, job.captured, staged.files);
@@ -1334,8 +1408,8 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
     for (const [device, addrs] of byDevice) {
       try {
         let raw: CompileMessage[];
-        if (withCallers.some((a) => addrs.includes(a)) || cfg.sync.compile === "all") opts.onPhase?.("compiling", cfg.sync.compile === "all" ? device : "what uses the changed blocks");
         if (cfg.sync.compile === "all") {
+          opts.onPhase?.("compiling", device);
           raw = await bridge.compile(device, []);
           compiledPlcs.add(device);
         } else {
@@ -1345,10 +1419,26 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
           const changed = addrs.filter((a) => withCallers.includes(a));
           const lastChange = Math.max(-1, ...changed.map((a) => order.get(a)!));
           // a user imported before the last interface change of the pass compiled against the old interface: again
-          const affected = await withUsers(root, state, changed);
+          // A quick TIA pass has no consistency inventory. Include the users it knows from the workspace.
+          const affected = await withUsers(root, state, quick && /^V\d+$/.test(inv.info.tiaVersion) ? addrs : changed);
           const scope = new Set(affected.addresses.filter((a) => !compiledByImport.has(a) || order.get(a)! < lastChange));
+          let dbUsers = affected.dbUsers;
+          // V20 can leave a caller uncompiled after a body-only import with the same interface.
+          const entries = inv.items.filter((item) => item.address.device === device).map((item) => item.entry);
+          const consistent = new Set(entries.filter((e) => e.isConsistent === true && !isReadOnlyEntry(e) && !scope.has(e.address) && !compiled.has(e.address)).map((e) => e.address));
+          if (consistent.size) {
+            const known = Object.fromEntries(entries.flatMap((e) => e.revisionKey && e.revisionAt
+              ? [[e.address, { key: e.revisionKey, fingerprint: e.fingerprint, at: e.revisionAt, libraryType: e.libraryType }]] : []));
+            const invalidated = new Set((await bridge.listObjects(device, known))
+              .filter((e) => e.isConsistent === false && consistent.has(e.address) && !isReadOnlyEntry(e)).map((e) => e.address));
+            if (invalidated.size) {
+              const users = await withUsers(root, state, addrs);
+              for (const address of users.addresses) if (invalidated.has(address)) scope.add(address);
+              dbUsers = users.dbUsers;
+            }
+          }
           // A caller imported after the UDT may still have compiled against the DB's old interface.
-          for (const [db, users] of affected.dbUsers) {
+          for (const [db, users] of dbUsers) {
             if (!scope.has(db)) continue;
             for (const user of users) {
               scope.delete(user);
@@ -1357,6 +1447,7 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
           }
           // each object keeps the messages of the last compile that saw it: FB_Motor's import compiles its caller's
           // old text, the caller's own import a moment later compiles its new one (a renamed parameter in both)
+          if (scope.size) opts.onPhase?.("compiling", "what uses the changed blocks");
           const events = [...own.map((a) => compiledByImport.get(a)!), ...(scope.size ? [await bridge.compile(device, [...scope])] : [])];
           // only a compile that ran answers the old messages (one TIA Portal refused keeps them)
           for (const a of scope) compiled.add(a);
@@ -1385,6 +1476,9 @@ async function syncPass(root: string, bridge: SyncBridge, state: StateStore, opt
   if (imported.length && cfg.sync.compile !== "none") report.compiled = [...compiled];
   if (compiledPlcs.size) report.compiledPlcs = [...compiledPlcs];
   for (const w of await stillNamingOld(root, state, recognized)) warn(w.address, "OLD_NAME", w.message, w.path);
+  // every loss not told yet, this pass's and an interrupted one's; marked as told only once the report that carries
+  // it is handed back (lossesTold), not here: a retry or a watch pass may still combine this report with another
+  for (const l of state.pendingLosses()) for (const message of l.messages) warn(l.address, "SOURCE_LOSS", message);
   // the inventory was taken before this pass compiled: what it compiled answers for itself (with errors if any)
   for (let i = report.diagnostics.length - 1; i >= 0; i--) {
     const d = report.diagnostics[i]!;

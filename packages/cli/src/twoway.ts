@@ -3,6 +3,7 @@ import { assertHuman } from "./guard.js";
 import { withAgentPermission } from "./agentMode.js";
 // Two-way commands: sync, watch (the workspace owner), status, resolve, confirm-delete, compile.
 import { join, relative, resolve, sep } from "node:path";
+import { writeFileSync } from "node:fs";
 import { StateStore, WorkspaceError, assertPlcWritable, plcReadOnly, grantWrites, loadConfig, parseAddress, readWrites, revokeWrites, shellPath, writesGranted, type RungConfig } from "@rung/core";
 import { OwnerClient, OwnerServer, Watcher, confirmDelete, localStatus, recordBackup, placeCompileMessages, renameObject, resolveConflict, restoreFile, scratchInputs, syncOnce, unifiedDiff, type PlanEntry, type RenameReport, type SyncReport } from "@rung/sync";
 import { WorkspaceIndex, diagnostics, nearest, uriOf } from "@rung/lsp";
@@ -22,7 +23,7 @@ const diagnosticTarget = (d: { path?: string; address?: string }) => d.path || (
 const diagnosticText = (d: { path?: string; address?: string; line?: number; tiaLine?: number; message: string }) =>
   `${diagnosticTarget(d)}${d.line ? `:${d.line}` : ""} — ${d.message}${d.tiaLine ? ` (TIA line ${d.tiaLine})` : ""}`;
 
-export function printReport(io: Io, r: SyncReport) {
+export function printReport(io: Io, r: SyncReport, hideWritesOff = false) {
   if (r.backup) io.stdout(`archived the project before writing into it: ${r.backup.path} (${Math.max(1, Math.round(r.backup.bytes / 1024))} KB; TIA Portal's Project → Retrieve opens it)\n`);
   io.stdout(
     `exported ${r.exported}  imported ${r.imported}  created ${r.created}  merged ${r.merged}  conflicts ${r.conflicts}  pending-deletes ${r.pendingDeletes}  removed ${r.removed}  unchanged ${r.unchanged}\n`,
@@ -36,7 +37,7 @@ export function printReport(io: Io, r: SyncReport) {
   if (changes.length > 8) io.stdout(`… ${changes.length - 8} more file${changes.length - 8 === 1 ? "" : "s"} (${changes.length} in all; rung sync --json lists them)\n`);
   const relaid = changes.filter((c) => c.relaid);
   if (relaid.length) io.stdout(`note: TIA Portal wrote ${relaid.length === 1 ? relaid[0]!.path : `${relaid.length} new files`} back in its own layout; rung format lays out a new file that way before its first sync, so its diff shows only your changes\n`);
-  printWarnings(io, r.warnings.filter((w) => !r.diagnostics.some((d) => d.address === w.address && d.code === w.code && d.message === w.message)));
+  printWarnings(io, r.warnings.filter((w) => !(hideWritesOff && w.code === "WRITES_OFF") && !r.diagnostics.some((d) => d.address === w.address && d.code === w.code && d.message === w.message)));
   for (const d of r.diagnostics) io.stdout(`  ${d.severity.padEnd(8)} ${d.code.padEnd(18)} ${diagnosticText(d)}\n`);
   if (r.diagnostics.some((d) => /a file holds exactly that one object/.test(d.message))) io.stdout("hint: rung split puts each object of such a file in a file of its own, named as the object\n");
   const compiled = r.diagnostics.filter((d) => d.code === "COMPILE");
@@ -46,6 +47,30 @@ export function printReport(io: Io, r: SyncReport) {
     const names = r.compiled.map((a) => (a.startsWith("plc:") ? parseAddress(a).name : a));
     io.stdout(`compiled in TIA Portal: ${names.slice(0, 8).join(", ")}${names.length > 8 ? ` and ${names.length - 8} more` : ""}: ok\n`);
   }
+}
+
+/**
+ * The pass, and for edits held back because writes are off one line naming how many: the explanation once per
+ * workspace, a short line after that. Returns whether that line was printed (rung watch says it once per session).
+ */
+function printSyncReport(dir: string, io: Io, r: SyncReport, config: RungConfig, writesOffTold = false): boolean {
+  const tia = config.project.tiaVersion !== "CODESYS";
+  printReport(io, r, tia);
+  const held = r.warnings.filter((w) => w.code === "WRITES_OFF").length;
+  if (!tia || writesOffTold || io.env.RUNG_EDITOR_WRITES_NOTICE === "1" || plcReadOnly(config, undefined, io.env) || !held) return false;
+  const edits = `${held} edit${held === 1 ? "" : "s"}`;
+  let first = true;
+  try {
+    // Both the watcher and a CLI client can report the same pass.
+    writeFileSync(join(dir, ".rung", "writes-notice"), "", { flag: "wx" });
+  } catch (e) {
+    // The explanation is still useful if its marker could not be saved.
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") first = false;
+  }
+  io.stdout(first
+    ? `Writes to TIA Portal are off, so ${edits} ${held === 1 ? "was" : "were"} not sent. They stay in the files; run rung writes on to send them with the next sync.\n`
+    : `${edits} not sent: writes to TIA Portal are off (rung writes on)\n`);
+  return true;
 }
 
 const exitCode = (r: SyncReport) => (r.conflicts || r.diagnostics.some((d) => d.severity === "error") ? 2 : r.warnings.some((w) => !isNotice(w.code)) ? 2 : 0);
@@ -105,7 +130,7 @@ export async function cmdSync(dir: string, io: Io, opts: { preview?: boolean; js
         return 1;
       }
       if (opts.json) io.stdout(JSON.stringify(r, null, 2) + "\n");
-      else printReport(io, r);
+      else printSyncReport(dir, io, r, config);
       return exitCode(r);
     } finally {
       owner.close();
@@ -125,7 +150,7 @@ export async function cmdSync(dir: string, io: Io, opts: { preview?: boolean; js
         return 0;
       }
       if (opts.json) io.stdout(JSON.stringify(r, null, 2) + "\n");
-      else printReport(io, r);
+      else printSyncReport(dir, io, r, config);
       return exitCode(r);
     } finally {
       await client.close();
@@ -153,6 +178,7 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
   const standing = (r: SyncReport) =>
     JSON.stringify([r.conflicts, r.pendingDeletes, r.warnings.map((w) => [w.address, w.code, w.message]), r.diagnostics.map((d) => [d.path, d.code, d.line, d.message])]);
   let connecting = true;
+  let writesOffTold = false;
   let shown = standing({ exported: 0, imported: 0, created: 0, merged: 0, unchanged: 0, conflicts: 0, removed: 0, pendingDeletes: 0, warnings: [], diagnostics: [] });
   const watcher = new Watcher(dir, state, {
     config,
@@ -170,9 +196,12 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
     },
     onReport: (r) => {
       const now = standing(r);
-      if (r.exported + r.imported + r.created + r.merged + r.removed || now !== shown) printReport(io, r);
+      // edits held back by writes off: said once per watch session, not on every pass
+      if (r.exported + r.imported + r.created + r.merged + r.removed || now !== shown) writesOffTold = printSyncReport(dir, io, r, live, writesOffTold) || writesOffTold;
       // the first pass (and the first after an error) says it reached TIA Portal, even when it had nothing to do
-      else if (connecting) io.stdout(`rung watch: connected to TIA Portal; files and TIA Portal agree (${r.unchanged} objects)\n`);
+      else if (connecting) io.stdout(r.warnings.length || r.diagnostics.length
+        ? "rung watch: connected to TIA Portal\n"
+        : `rung watch: connected to TIA Portal; files and TIA Portal agree (${r.unchanged} objects)\n`);
       connecting = false;
       shown = now;
       server?.emit("report", r);
@@ -183,7 +212,7 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
       const code = (e as { code?: string }).code ?? "ERROR";
       // a refusal only a person can lift: said once, with what to do; the watch waits for a sync asked for
       if (wait < 0) {
-        io.stderr(`rung watch: ${code}: ${e.message}\nrung watch: waiting for you: ${HINTS[code] ?? "fix it, then run rung sync"}\n`);
+        io.stderr(`rung watch: ${code}: ${e.message}\n${e.message.includes("Run: rung setup openness") ? "" : `hint: ${HINTS[code] ?? "Fix the problem."}\n`}Then run rung sync to retry.\n`);
         server?.emit("error", { message: e.message, code, blocked: true });
         return;
       }
@@ -282,7 +311,7 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
       return placeCompileMessages(dir, (a) => state.get(a)?.path, msgs, (f) => readFile(f, "utf8"));
     },
   });
-  io.stdout(`rung watch: ${dir} ⇄ ${config.project.path} (poll ${config.sync.pollMs} ms, writes ${writesLabel(config)}). Ctrl+C to stop.\n`);
+  io.stdout(`rung watch: ${dir} ⇄ ${config.project.path} (poll ${config.sync.pollMs} ms${writesLabel(config) === "on" ? ", writes to TIA Portal on" : ""}). Ctrl+C to stop.\n`);
   watcher.start();
   await Promise.race([releaseSignal, io.stopSignal ?? new Promise<void>((r) => process.once("SIGINT", () => r()))]);
   await watcher.stop();

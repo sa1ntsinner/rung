@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { StateStore, type ObjectState, type Binding } from "../src/index.js";
@@ -104,6 +104,17 @@ describe("StateStore", () => {
     expect(existsSync(join(r, ".rung", "lock"))).toBe(false);
   });
 
+  it("only recovers an incomplete lock once it is old", async () => {
+    const r = root();
+    await (await StateStore.open(r, binding)).close();
+    const lock = join(r, ".rung", "lock");
+    writeFileSync(lock, "{}");
+    await expect(StateStore.open(r, binding)).rejects.toMatchObject({ code: "STATE_LOCKED" });
+    utimesSync(lock, new Date(1), new Date(1));
+    await (await StateStore.open(r, binding)).close();
+    expect(existsSync(lock)).toBe(false);
+  });
+
   it("never reaps a lock owned by another host", async () => {
     const r = root();
     const s = await StateStore.open(r, binding);
@@ -117,6 +128,16 @@ describe("StateStore", () => {
     const s = await StateStore.open(r, binding);
     await s.close();
     await expect(StateStore.open(r, { ...binding, projectPath: "C:\\other\\X.ap20" })).rejects.toMatchObject({ code: "BINDING_MISMATCH" });
+  });
+
+  it.each(["null", "false", '{"format":1}', JSON.stringify({ format: 1, workspaceId: "w", binding, objects: null })])("keeps malformed state %s and releases the lock", async raw => {
+    const r = root();
+    await (await StateStore.open(r, binding)).close();
+    const file = join(r, ".rung", "state.json");
+    writeFileSync(file, raw);
+    await expect(StateStore.open(r, binding)).rejects.toMatchObject({ code: "STATE_FORMAT" });
+    expect(readFileSync(file, "utf8")).toBe(raw);
+    expect(existsSync(join(r, ".rung", "lock"))).toBe(false);
   });
 
   it("refuses unknown state formats", async () => {

@@ -18,7 +18,7 @@ const KEYWORDS = new Set(
 const STRUCTURE = "IF ELSIF ELSE END_IF CASE END_CASE FOR END_FOR WHILE END_WHILE REPEAT UNTIL END_REPEAT REGION END_REGION".split(" ");
 const WORD_OPS =new Set(["AND", "OR", "XOR", "MOD"]);
 const BINARY = new Set([":=", "=>", "+", "-", "*", "/", "**", "=", "<>", "<", ">", "<=", ">=", "&"]);
-const END_OF_BODY = /^END_(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK)$/;
+const END_OF_BODY = /^END_(FUNCTION_BLOCK|FUNCTION|ORGANIZATION_BLOCK|DATA_BLOCK)$/;
 // The lexer includes CR in a // token; it belongs to the line ending, not the comment.
 const commentText = (text: string) => text.startsWith("//") ? text.replace(/\r$/, "") : text;
 
@@ -57,6 +57,10 @@ export function formatSclOrWhy(text: string): { text: string } | { reason: strin
       if (x.kind === "ident" && END_OF_BODY.test(x.upper)) break;
     }
     if (end === tokens.length) break;
+    if (tokens[end]!.upper === "END_DATA_BLOCK") {
+      i = end;
+      continue;
+    }
     const from = text.indexOf("\n", t.end) + 1; // the code starts on the line after BEGIN
     const to = text.lastIndexOf("\n", tokens[end]!.start - 1) + 1; // and ends before the END_… line
     if (from <= 0 || to < from || text.slice(t.end, from).trim()) continue; // code on BEGIN's own line: left alone

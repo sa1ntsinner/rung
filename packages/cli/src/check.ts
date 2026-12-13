@@ -23,7 +23,7 @@ export async function cmdCheck(v: Record<string, unknown>, io: Io): Promise<numb
     return 0;
   }
   const { whitelistHere } = await import("./setup.js");
-  const items = await runChecks(realProbes(io.env, () => whitelistHere(io.env), installKind(io.env)));
+  const items = await runChecks(realProbes(io.env, (inventory) => whitelistHere(io.env, inventory), installKind(io.env)));
   if (v.json) io.stdout(JSON.stringify(items, null, 2) + "\n");
   else {
     io.stdout(formatChecks(items, !!process.stdout.isTTY && !io.env.NO_COLOR));

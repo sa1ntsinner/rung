@@ -1550,6 +1550,12 @@ export class Simulator {
       if (REAL_TYPES.test(to)) return fitNumber(conversionNumber(args[0]), { type: to, isArray: false });
       // a character and its code: CHAR_TO_INT('q') = 113, INT_TO_CHAR(81) = 'Q'
       const from = upper.split("_TO_")[0] ?? "";
+      if (upper === "DTL_TO_TOD") {
+        const value = args[0];
+        if (!value || typeof value !== "object" || isArray(value) || !("YEAR" in value))
+          throw new SimError("DTL_TO_TOD: IN must be a DTL", frame?.block.name, c.callee.start);
+        return msOfDtl(value, "IN") % 86_400_000;
+      }
       if (/^W?CHAR$/.test(to) && INT_TYPES.test(from) && typeof args[0] === "number") return String.fromCharCode(args[0]);
       if (/^W?CHAR$/.test(from) && INT_TYPES.test(to) && typeof args[0] === "string") return wrapInteger(args[0].charCodeAt(0) || 0, { type: to, isArray: false });
       if (STRING_TYPES.test(to)) {

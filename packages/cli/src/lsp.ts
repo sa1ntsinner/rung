@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileUri, sourcePath } from "@rung/lsp";
 import type { MonitorProvider, MessageReader, MessageWriter, Renamer } from "@rung/lsp";
 import { startServer } from "@rung/lsp/server";
 import { findWorkspace, type Io } from "./common.js";
@@ -40,11 +40,11 @@ export function lspMonitor(io: Io, open = liveReader): MonitorProvider {
 /** F2 on a block's name: rung rename, through rung watch when it runs (stdout is the language server's). */
 export function lspRenamer(io: Io, rename = renameInTia): Renamer {
   return {
-    rename: async (fileUri, newName) => {
-      const file = fileURLToPath(fileUri);
+    rename: async (uri, newName) => {
+      const file = sourcePath(uri);
       const ws = await findWorkspace(dirname(file));
       const r = await rename(ws, await addressOf(ws, file, ws), newName, io);
-      return { ...(r.newPath ? { newUri: pathToFileURL(join(ws, r.newPath)).href } : {}), users: r.users.length };
+      return { ...(r.newPath ? { newUri: fileUri(join(ws, r.newPath)) } : {}), users: r.users.length };
     },
   };
 }

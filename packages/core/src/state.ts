@@ -72,6 +72,18 @@ export interface ObjectState {
   sent?: { files: StateFile[]; op?: string }[];
 }
 
+/**
+ * What an import operation lost (SOURCE_LOSS warnings), kept by operation apart from the object's state, which a
+ * pass replaces as it goes: written the moment the bridge says it, reported until a finished sync report carried it,
+ * and then remembered as told, so a receipt asked again does not say it twice.
+ */
+export interface PendingLoss {
+  address: string;
+  messages: string[];
+  /** Epoch ms of the report that told it; unset while it is still to be told. */
+  reported?: number;
+}
+
 export interface Binding {
   projectPath: string;
   tiaVersion: string;
@@ -83,6 +95,7 @@ interface StateDoc {
   workspaceId: string;
   binding: Binding;
   objects: Record<string, ObjectState>;
+  losses?: Record<string, PendingLoss>;
 }
 
 interface LockInfo {
@@ -138,6 +151,7 @@ function alive(pid: number): boolean {
 export class StateStore {
   private objects = new Map<string, ObjectState>();
   private paths = new Map<string, string>();
+  private losses = new Map<string, PendingLoss>();
   private dirty = false;
   private closed = false;
 
@@ -164,6 +178,14 @@ export class StateStore {
       let doc: StateDoc | undefined;
       try {
         doc = JSON.parse(await readFile(join(dir, "state.json"), "utf8")) as StateDoc;
+        // Only ENOENT is a fresh clone. Never replace a damaged state with an empty one.
+        if (!doc || (doc.format === STATE_FORMAT && (
+          typeof doc.workspaceId !== "string" || typeof doc.binding?.projectPath !== "string" ||
+          typeof doc.binding.tiaVersion !== "string" || !Array.isArray(doc.binding.devices) ||
+          !doc.binding.devices.every(d => typeof d === "string") ||
+          !doc.objects || typeof doc.objects !== "object" || Array.isArray(doc.objects) ||
+          Object.values(doc.objects).some(o => typeof o?.address !== "string" || typeof o.path !== "string" || !Array.isArray(o.files))
+        ))) throw new Error("invalid workspace state");
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "ENOENT")
           throw new WorkspaceError(
@@ -182,6 +204,8 @@ export class StateStore {
         throw new WorkspaceError("BINDING_MISMATCH", `${bindingDifference(doc.binding, binding)}; rung init --rebind binds the workspace anew`);
       const store = new StateStore(root, doc?.workspaceId ?? randomUUID(), binding ?? doc!.binding, nonce);
       for (const o of Object.values(doc?.objects ?? {})) store.put(o);
+      if (doc?.losses && typeof doc.losses === "object" && !Array.isArray(doc.losses))
+        for (const [op, l] of Object.entries(doc.losses)) if (typeof l?.address === "string" && Array.isArray(l.messages)) store.losses.set(op, l);
       store.dirty = !doc || !!opts.rebind;
       return store;
     } catch (e) {
@@ -214,8 +238,9 @@ export class StateStore {
         owner = undefined;
       }
       // Unreadable lock (left by an older rung that crashed mid-write) counts as stale once it is clearly old.
-      const stale = owner ? owner.host === hostname() && owner.pid !== process.pid && !alive(owner.pid) : ageMs > 30_000;
-      if (!stale) throw new WorkspaceError("STATE_LOCKED", `workspace is in use by ${owner ? `${owner.host} pid ${owner.pid}` : "another process"}`);
+      const knownOwner = owner && typeof owner.host === "string" && owner.host && Number.isInteger(owner.pid) && owner.pid > 0 ? owner : undefined;
+      const stale = knownOwner ? knownOwner.host === hostname() && knownOwner.pid !== process.pid && !alive(knownOwner.pid) : ageMs > 30_000;
+      if (!stale) throw new WorkspaceError("STATE_LOCKED", `workspace is in use by ${knownOwner ? `${knownOwner.host} pid ${knownOwner.pid}` : "another process"}`);
       // Only one recoverer wins the rename; verify it moved the lock we inspected before discarding it.
       const moved = `${lock}.stale-${mine.nonce}`;
       try {
@@ -286,6 +311,42 @@ export class StateStore {
     this.dirty = true;
   }
 
+  /**
+   * Notes what an import operation lost. Once per operation: one already noted (told or not) is not noted again.
+   * Not undone by a transaction: what TIA Portal holds now does not go back with the state.
+   */
+  addLosses(op: string, address: string, messages: readonly string[]): void {
+    this.assertOpen();
+    if (!messages.length || this.losses.has(op)) return;
+    // told long ago: the bridge sweeps its receipts after 30 days, so nobody asks for these again
+    const old = Date.now() - 31 * 24 * 3600_000;
+    for (const [k, l] of this.losses) if (l.reported !== undefined && l.reported < old) this.losses.delete(k);
+    this.losses.set(op, { address, messages: [...messages] });
+    this.dirty = true;
+  }
+
+  /** Whether this operation's losses are noted already, told or not. */
+  knowsLosses(op: string): boolean {
+    return this.losses.has(op);
+  }
+
+  /** The losses not told yet, by operation. */
+  pendingLosses(): (PendingLoss & { op: string })[] {
+    return [...this.losses].filter(([, l]) => l.reported === undefined).map(([op, l]) => ({ op, ...structuredClone(l) }));
+  }
+
+  /** These operations' losses were in a report that was handed back. */
+  lossesReported(ops: readonly string[], at = Date.now()): void {
+    this.assertOpen();
+    for (const op of ops) {
+      const l = this.losses.get(op);
+      if (l && l.reported === undefined) {
+        l.reported = at;
+        this.dirty = true;
+      }
+    }
+  }
+
   all(): ObjectState[] {
     return [...this.objects.keys()].sort().map((a) => this.get(a)!);
   }
@@ -308,7 +369,7 @@ export class StateStore {
     if (!this.dirty && !force) return;
     const objects: Record<string, ObjectState> = {};
     for (const a of [...this.objects.keys()].sort()) objects[a] = this.objects.get(a)!;
-    const doc: StateDoc = { format: STATE_FORMAT, workspaceId: this.workspaceId, binding: this.binding, objects };
+    const doc: StateDoc = { format: STATE_FORMAT, workspaceId: this.workspaceId, binding: this.binding, objects, ...(this.losses.size ? { losses: Object.fromEntries(this.losses) } : {}) };
     await writeFileAtomic(join(StateStore.rungDir(this.root), "state.json"), sortedJson(doc));
     this.dirty = false;
   }
@@ -321,6 +382,12 @@ export class StateStore {
       this.closed = true;
       await StateStore.releaseLock(StateStore.rungDir(this.root), this.lockNonce);
     }
+  }
+
+  /** Release the lock without writing: state.json stays as it was, whatever changed in memory. */
+  async discard(): Promise<void> {
+    this.dirty = false;
+    await this.close();
   }
 
   private assertOpen() {

@@ -198,6 +198,16 @@ END_VAR`, `
     expect(errorOf(() => run(s, "Bad"))).toBe("RD_SYS_T: OUT must be a DTL, DT or LDT variable");
   });
 
+  it("DTL_TO_TOD extracts the time of day in milliseconds", () => {
+    const s = sim({
+      Clock: fb("Clock", "VAR_INPUT\n  timestamp : DTL;\nEND_VAR\nVAR_OUTPUT\n  output : TOD;\nEND_VAR",
+        "  #output := DTL_TO_TOD(IN := #timestamp);"),
+    });
+    const timestamp = { ...dtl(2024, 12, 31, 23), MINUTE: 59, SECOND: 59, NANOSECOND: 999_999_999 };
+    expect(run(s, "Clock", { timestamp }).OUTPUT).toBe(86_399_999);
+    expect(run(s, "Clock", { timestamp: dtl(2025, 1, 1) }).OUTPUT).toBe(0);
+  });
+
   it("RUNTIME measures virtual seconds since the last call with its MEM", () => {
     const s = sim({ Rt: fb("Rt", "VAR\n  mem : LReal;\n  first : LReal;\n  again : LReal;\nEND_VAR", "  #first := RUNTIME(#mem);\n  #again := RUNTIME(#mem);") });
     const i = s.newInstance("Rt");

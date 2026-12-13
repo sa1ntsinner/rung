@@ -38,7 +38,7 @@ describe("rung check", () => {
     );
     expect(r.tia).toMatchObject({ status: "ok", detail: "V20" });
     expect(r.openness).toMatchObject({ status: "ok" });
-    expect(r["openness-group"]).toMatchObject({ status: "missing", fix: expect.stringMatching(/net localgroup/) });
+    expect(r["openness-group"]).toMatchObject({ status: "missing", fix: expect.stringMatching(/administrator.*sign out and back in/) });
     expect(r.whitelist).toMatchObject({ status: "missing", fix: "rung setup openness", detail: expect.stringMatching(/changed/) });
     expect(r.plcsim).toMatchObject({ status: "ok", detail: "V20" });
   });
@@ -57,7 +57,7 @@ describe("rung check", () => {
   it("when rung's bridge is not found, says so instead of sending you to rung setup openness, which needs it", async () => {
     const tia = { installed: [{ name: "Siemens Totally Integrated Automation Portal V20 - STEP 7 Single SetupPackage  V20.0", version: "20.00.0000" }], opennessApis: ["V20"], inOpennessGroup: true };
     const r = await byId(probes({ inv: tia, bridgeWhitelisted: async () => "unknown" }));
-    expect(r.whitelist).toMatchObject({ status: "warn", detail: "rung's bridge (bridge\\rung-bridge-v20.exe) was not found, so rung cannot tell", fix: "Keep the bridge folder of the release next to rung.exe, then run rung setup openness" });
+    expect(r.whitelist).toMatchObject({ status: "warn", detail: expect.stringContaining("could not find the rung bridge"), fix: "Keep the bridge folder of the release next to rung.exe, then run rung setup openness" });
   });
 
   it("names the way back to the bridge the way rung was installed", async () => {
@@ -72,6 +72,14 @@ describe("rung check", () => {
     const installed = ["V18", "V21", "V19", "V20"].map((v) => ({ name: `Siemens Totally Integrated Automation Portal ${v} - STEP 7 Single SetupPackage  ${v}.0`, version: `${v.slice(1)}.00.0000` }));
     const r = await byId(probes({ inv: { installed, opennessApis: ["V20"], inOpennessGroup: true } }));
     expect(r.tia).toMatchObject({ status: "ok", detail: "V18, V19, V20, V21" });
+    expect(r.openness).toMatchObject({ status: "warn", detail: "V20", fix: expect.stringContaining("V21") });
+  });
+
+  it("reports an unreadable user group check without claiming the user is out of the group", async () => {
+    const installed = [{ name: "Siemens Totally Integrated Automation Portal V21 - STEP 7", version: "21.0" }];
+    const r = await byId(probes({ inv: { installed, opennessApis: ["V21"], inOpennessGroup: null } }));
+    expect(r["openness-group"]).toMatchObject({ status: "warn", detail: "could not check group membership" });
+    expect(r["openness-group"]?.fix).not.toContain("net localgroup");
   });
 
   it("without the rung extension in VS Code, names the command that installs it from the Marketplace", async () => {

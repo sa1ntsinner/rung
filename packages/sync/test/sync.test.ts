@@ -1807,6 +1807,18 @@ describe("compile scope after an import", () => {
     expect(report.warnings).toContainEqual({ address: A, path: pA, code: "START_VALUES", message: expect.stringContaining("Filter.Lag: 0.5 → 25.0") });
   });
 
+  it("passes on what the bridge could not keep through a source import", async () => {
+    const t = setup((b) => b.add(A, { content: srcA }));
+    const imported = t.bridge.importObject.bind(t.bridge);
+    const message = "TIA Portal held Fx_A uncompiled before the import, so rung could not read its texts in other languages";
+    t.bridge.importObject = async (...args) => ({ ...await imported(...args), sourceWarnings: [message] });
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 20;"));
+    const report = await t.sync(2000);
+    expect(report.imported).toBe(1);
+    expect(report.warnings).toContainEqual({ address: A, path: pA, code: "SOURCE_LOSS", message });
+  });
+
   /** A bridge that, like rung's, tells what its compile during the import said. */
   class Telling extends TiaFake {
     override async importObject(address: string, form: string, path: string, expected: string, op = ""): Promise<ExportResult> {
@@ -1829,6 +1841,28 @@ describe("compile scope after an import", () => {
     expect(r.imported).toBe(1);
     expect(t.bridge.compileCalls).toEqual([]);
     expect(r.diagnostics).toEqual([expect.objectContaining({ address: A, code: "COMPILE", severity: "warning", message: "compiled Fx_A on import" })]);
+  });
+
+  it("recompiles a caller that TIA makes inconsistent after a body-only import", async () => {
+    const t = make();
+    const unrelated = "plc:PLC_1/blocks/Unrelated";
+    t.bridge.add(unrelated, { isConsistent: true });
+    t.bridge.objects.get(B)!.entry.isConsistent = true;
+    const imported = t.bridge.importObject.bind(t.bridge);
+    t.bridge.importObject = async (address, ...args) => {
+      const result = await imported(address, ...args);
+      if (address === A) {
+        t.bridge.objects.get(B)!.entry.isConsistent = false;
+        t.bridge.objects.get(unrelated)!.entry.isConsistent = false;
+      }
+      return result;
+    };
+    await t.sync();
+    t.write(pA, srcA.replace("#y := 2;", "#y := 20;"));
+    const report = await t.sync(2000);
+    expect(t.bridge.imports.map((entry) => entry.address)).toEqual([A]);
+    expect(t.bridge.compileCalls).toEqual([[B]]);
+    expect(report.compiled).toEqual([A, B]);
   });
 
   it("a DB's start value changed: its users compile too, TIA Portal marks them inconsistent after any import of a DB", async () => {

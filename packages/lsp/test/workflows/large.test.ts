@@ -11,7 +11,7 @@ import { Editor, cliLint, sameDiags } from "./lsp-harness.js";
 
 describe("a large project in the editor", () => {
   it("2,000+ objects: starts, idles quietly, and agrees with rung lint", { timeout: 300_000 }, async () => {
-    const root = mkdtempSync(join(tmpdir(), "rung-large "));
+    const root = mkdtempSync(join(tmpdir(), "rung-large~1 "));
     const objects = generateProject(5, 650);
     expect(objects.length).toBeGreaterThan(2000);
     writeWorkspace(root, objects);

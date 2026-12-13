@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BlobStore, Journal, publishBundle, recoverJournal, bundleHash, sha256, type ObjectState } from "../src/index.js";
@@ -12,6 +12,17 @@ const next = (address: string, path: string, hash: string): ObjectState => ({
 });
 
 describe("BlobStore", () => {
+  it("does not read or publish base blobs through a junction out of the workspace", async () => {
+    const root = ws();
+    const outside = ws();
+    const hash = await new BlobStore(outside).put("outside");
+    mkdirSync(join(root, ".rung"));
+    symlinkSync(join(outside, ".rung", "base"), join(root, ".rung", "base"), "junction");
+    const store = new BlobStore(root);
+    await expect(store.get(hash)).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+    await expect(store.put("new")).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+  });
+
   it("is content addressed and immutable", async () => {
     const b = new BlobStore(ws());
     const h = await b.put("hello\n");
@@ -78,6 +89,38 @@ describe("publishBundle", () => {
 });
 
 describe("recoverJournal", () => {
+  it("does not publish a journal entry outside the workspace", async () => {
+    const root = ws();
+    const outside = ws();
+    const hash = await new BlobStore(root).put("queued");
+    symlinkSync(outside, join(root, ".rung", "journal"), "junction");
+    const path = "plc/Pump.scl";
+    await expect(publishBundle(root, {
+      opId: "linked", address: "plc:P/blocks/Pump",
+      targets: [{ path, hash, prevHash: "absent" }], removes: [],
+      nextState: next("plc:P/blocks/Pump", path, hash),
+    }, { keepJournal: true })).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+    expect(readdirSync(outside)).toEqual([]);
+    expect(existsSync(join(root, path))).toBe(false);
+  });
+
+  it("rechecks the destination when a folder became a junction after interruption", async () => {
+    const root = ws();
+    const outside = ws();
+    const hash = await new BlobStore(root).put("queued");
+    const path = "plc/Pump.scl";
+    const journal = new Journal(root);
+    await journal.write({
+      opId: "interrupted", address: "plc:P/blocks/Pump",
+      targets: [{ path, hash, prevHash: "absent" }], removes: [],
+      nextState: next("plc:P/blocks/Pump", path, hash),
+    });
+    symlinkSync(outside, join(root, "plc"), "junction");
+    await expect(recoverJournal(root)).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+    expect(readdirSync(outside)).toEqual([]);
+    expect(await journal.pending()).toHaveLength(1);
+  });
+
   async function crashedIntent(root: string, publishFirst: boolean) {
     const blobs = new BlobStore(root);
     const h1 = await blobs.put("dcl\n");

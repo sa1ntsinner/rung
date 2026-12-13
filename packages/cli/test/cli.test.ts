@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { linkSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -233,7 +233,7 @@ describe("upload from a PLC (TIA Portal's Upload device as new station)", () => 
     expect(await t.run("init", "--from-plc", "192.168.0.9", "--project", PROJECT, "--tia", "V99")).toBe(1);
     expect(t.err.join("")).toContain("unsupported version V99");
     expect(await t.run("init", "--from-plc", "192.168.0.9", "--project", PROJECT, "--tia", "V21")).toBe(1);
-    expect(t.err.join("")).toContain("does not match");
+    expect(t.err.join("")).toContain("This project needs TIA Portal V20.");
     const db = existsSync(t.objects) ? JSON.parse(readFileSync(t.objects, "utf8")) : {};
     expect(db.uploads ?? []).toEqual([]);
   });
@@ -320,6 +320,20 @@ describe("rung CLI", () => {
     expect(toml).toContain("RungFixture.ap20");
     expect(readFileSync(join(t.dir, ".gitignore"), "utf8")).toContain(".rung/");
     expect(existsSync(join(t.dir, "AGENTS.md"))).toBe(true);
+  });
+
+  it.each(["directory", "hard link"])("refuses a .gitignore %s before binding or granting writes", async kind => {
+    const t = setup();
+    const ignore = join(t.dir, ".gitignore");
+    const other = join(t.dir, "untouched.txt");
+    writeFileSync(other, "original\n");
+    if (kind === "directory") mkdirSync(ignore);
+    else linkSync(other, ignore);
+    expect(await t.run("init", "--writes")).toBe(1);
+    expect(t.err.join("")).toContain(".gitignore");
+    expect(readFileSync(other, "utf8")).toBe("original\n");
+    expect(existsSync(join(t.dir, "rung.toml"))).toBe(false);
+    expect(existsSync(join(t.dir, ".rung", "writes.json"))).toBe(false);
   });
 
   it("init refuses to overwrite an existing workspace without --rebind", async () => {
@@ -568,19 +582,34 @@ describe("rung CLI", () => {
     expect(existsSync(join(t.dir, "rung.toml"))).toBe(false);
   });
 
+  it("init with an explicit project rejects the wrong TIA version before starting the bridge", async () => {
+    const t = setup();
+    expect(await t.run("init", "--project", "C:\\work\\Line.ap21", "--tia", "V20")).toBe(1);
+    expect(t.err.join("")).toContain("This project needs TIA Portal V21. Run rung init again without --tia.");
+    expect(JSON.parse(readFileSync(t.objects, "utf8")).starts).toBeUndefined();
+  });
+
+  it("rejects a project from a newer Portal before starting the default bridge", async () => {
+    const t = setup();
+    expect(await t.run("init", "--project", "Line.ap22")).toBe(1);
+    expect(t.err.join("")).toMatch(/BAD_ARGUMENT: unsupported version V22/);
+    expect(JSON.parse(readFileSync(t.objects, "utf8")).starts).toBeUndefined();
+    expect(existsSync(join(t.dir, "rung.toml"))).toBe(false);
+  });
+
   it("init with --project fails clearly when that project is not open", async () => {
     const t = setup();
     expect(await t.run("init", "--project", "C:\\nope\\Nope.ap20")).toBe(1);
     expect(t.err.join("")).toMatch(/NO_PROJECT/);
     // no rung.toml yet: the hint is about the path, not about rung.toml
-    expect(t.err.join("")).toMatch(/\nhint: Check the path: --project is the project file \(\.ap20\) with its full path\.\n$/);
+    expect(t.err.join("")).toMatch(/\nhint: Check that the full path points to your TIA Portal project file\.\n$/);
   });
 
   it("init without --project and no project open in TIA Portal says to name it", async () => {
     const t = setup({ FAKE_NO_PROJECT: "1" });
     expect(await t.run("init")).toBe(1);
     expect(t.err.join("")).toBe(
-      "rung: NO_PROJECT: No TIA Portal instance has a project open.\nhint: Open the project in TIA Portal, or name it: rung init --project <path to the .ap20> (rung then opens it in a TIA Portal without window).\n",
+      'rung: NO_PROJECT: No TIA Portal instance has a project open.\nhint: Run rung init --project "<path to your TIA Portal project file>".\n',
     );
   });
 
@@ -611,6 +640,26 @@ describe("rung CLI", () => {
       await lock.close();
     }
     expect(starts()).toBe(before);
+  });
+
+  it("sync --json that cannot start still answers in JSON on stdout, with the same exit code", async () => {
+    const t = setup();
+    expect(await t.run("init")).toBe(0);
+    const lock = await StateStore.open(t.dir, null);
+    try {
+      t.out.length = 0;
+      t.err.length = 0;
+      expect(await t.run("sync", "--json")).toBe(1);
+      const answer = JSON.parse(t.out.join(""));
+      expect(answer.error.code).toBe("STATE_LOCKED");
+      expect(answer.error.message).toMatch(/in use/);
+      expect(t.err.join("")).toMatch(/^rung: STATE_LOCKED: /);
+    } finally {
+      await lock.close();
+    }
+    t.out.length = 0;
+    expect(await t.run("sync", "--json")).toBe(0);
+    expect(JSON.parse(t.out.join(""))).not.toHaveProperty("error");
   });
 
   it("pull mirrors the project and a second pull is a no-op", async () => {

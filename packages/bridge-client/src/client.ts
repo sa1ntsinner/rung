@@ -243,6 +243,20 @@ export class BridgeClient {
   }
 
   /**
+   * What these committed source imports lost (SOURCE_LOSS warnings, by operation), as the bridge noted it after its
+   * keep step; for one interrupted before that step finished, a warning that it could not be verified. undefined
+   * from a bridge that keeps no such notes.
+   */
+  async receiptLosses(operationIds: string[]): Promise<Record<string, string[]> | undefined> {
+    try {
+      return ((await this.request("objects.receipts", { operationIds })) as { losses?: Record<string, string[]> }).losses;
+    } catch (e) {
+      if (e instanceof BridgeError && e.code === ErrorCodes.BAD_REQUEST && /Unknown method/i.test(e.message)) return undefined;
+      throw e;
+    }
+  }
+
+  /**
    * Saves the project if it has changes and has TIA Portal archive it (.zap) into `dir` (default on the TIA Portal PC:
    * %LOCALAPPDATA%\rung\backups\<project>), keeping the newest `keep` archives. undefined from a bridge that cannot (CODESYS).
    */

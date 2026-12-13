@@ -11,6 +11,8 @@ import { createMessageConnection, StreamMessageReader, StreamMessageWriter } fro
 import { startServer } from "../src/server.js";
 import { OwnerServer } from "@rung/sync";
 import { LineIndex } from "../src/lexer.js";
+import { uriKey } from "../src/workspace.js";
+import { fileUri, sourcePath } from "../src/fileUri.js";
 import type { CompletionItem, DocumentHighlight, InitializeParams, InitializeResult, PublishDiagnosticsParams, SignatureHelp } from "vscode-languageserver/node.js";
 
 vi.mock("node:fs", { spy: true });
@@ -69,6 +71,36 @@ describe("rung lsp: what rung watch is doing, as the editor's progress", () => {
 });
 
 describe("rung lsp", () => {
+  it("uses the same key for the disk and VS Code spellings of a UNC file", () => {
+    expect(uriKey("file://LOCALHOST/c%24/Line%20A/Fx_A.scl")).toBe(uriKey("file://localhost/c$/Line%20A/Fx_A.scl"));
+  });
+  it.runIf(process.platform === "win32")("round-trips a Windows localhost UNC path", () => {
+    const path = "\\\\localhost\\c$\\Line A\\Fx_A.scl";
+    expect(fileUri(path)).toBe("file://localhost/c$/Line%20A/Fx_A.scl");
+    expect(sourcePath("file://LOCALHOST/c%24/Line%20A/Fx_A.scl")).toBe(path);
+  });
+  it("keeps an open file outside the root independent from its namesake in the project", async () => {
+    const t = await boot();
+    const outside = pathToFileURL(join(t.root + "-outside", "plc", "PLC_1", "blocks", "Fx_A.scl")).href;
+    const position = new LineIndex(SRC).position(SRC.indexOf("#count") + 1);
+    try {
+      await t.client.sendNotification("textDocument/didOpen", {
+        textDocument: { uri: outside, text: SRC.replace("   #nope := 1;\n", ""), languageId: "scl", version: 1 },
+      });
+      await until(() => t.diags.some((p) => p.uri === outside));
+      expect(t.diags.filter((p) => p.uri === outside).at(-1)?.diagnostics).toEqual([]);
+      const def = await t.client.sendRequest("textDocument/definition", { textDocument: { uri: outside }, position });
+      expect(def).toMatchObject({ uri: outside });
+      const edit = await t.client.sendRequest("textDocument/rename", {
+        textDocument: { uri: outside }, position, newName: "amount",
+      });
+      expect(edit).toMatchObject({ changes: { [outside]: expect.any(Array) } });
+      expect(Object.keys((edit as { changes: Record<string, unknown> }).changes)).toEqual([outside]);
+    } finally {
+      t.server.dispose();
+      t.client.dispose();
+    }
+  });
   it("reports rung.toml problems at the setting and clears them after a buffer or disk fix", async () => {
     const good = 'format = 1\r\n[project]\r\npath = "demo.ap20"\r\ntiaVersion = "V20"\r\n';
     const syntax = `${good}[sync]\r\npollMs = ?\r\n`;
@@ -454,7 +486,7 @@ const vscodeUri = (path: string) => "file:///" + path.replace(/\\/g, "/").replac
 
 describe("rung lsp: a fresh TIA project with Main and DataBlock_1 (issue #3)", () => {
   it("reports no object twice when VS Code opens the files the server read from disk", async () => {
-    const root = join(mkdtempSync(join(tmpdir(), "rung-lsp-dup-")), "测试 project");
+    const root = join(mkdtempSync(join(tmpdir(), "rung-lsp-dup-")), "测试 project~1");
     const blocks = join(root, "plc", "PLC_1", "blocks");
     mkdirSync(blocks, { recursive: true });
     writeFileSync(join(root, "rung.toml"), 'format = 1\n[project]\npath = "x.ap21"\ntiaVersion = "V21"\n');

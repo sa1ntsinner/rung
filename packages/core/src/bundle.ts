@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, stat, unlink, writeFile, rename } from "node:
 import { basename, dirname, join } from "node:path";
 import { normalizeText, replaceGuarded, sha256, writeFileAtomic } from "./atomic.js";
 import { WorkspaceError } from "./errors.js";
+import { isContained } from "./layout.js";
 import type { ObjectState } from "./state.js";
 
 export function bundleHash(files: readonly { role: string; hash: string }[]): string {
@@ -17,12 +18,18 @@ export function bundleHash(files: readonly { role: string; hash: string }[]): st
 
 export class BlobStore {
   readonly dir: string;
-  constructor(root: string) {
+  constructor(private readonly root: string) {
     this.dir = join(root, ".rung", "base");
+  }
+  private async path(hash: string): Promise<string> {
+    const path = join(this.dir, hash.slice(0, 2), hash);
+    if (!/^[a-f0-9]{64}$/.test(hash) || !(await isContained(this.root, path)))
+      throw new WorkspaceError("PATH_ESCAPE", `${path} is not a workspace blob`);
+    return path;
   }
   async put(data: string | Uint8Array): Promise<string> {
     const h = sha256(data);
-    const p = join(this.dir, h.slice(0, 2), h);
+    const p = await this.path(h);
     try {
       await stat(p);
     } catch {
@@ -30,8 +37,8 @@ export class BlobStore {
     }
     return h;
   }
-  get(hash: string): Promise<Buffer> {
-    return readFile(join(this.dir, hash.slice(0, 2), hash));
+  async get(hash: string): Promise<Buffer> {
+    return readFile(await this.path(hash));
   }
 }
 
@@ -52,18 +59,38 @@ export interface PublishIntent {
   nextState: ObjectState;
 }
 
+async function checkPath(root: string, path: string): Promise<void> {
+  if (!(await isContained(root, path))) throw new WorkspaceError("PATH_ESCAPE", `${path} resolves outside the workspace`);
+}
+
+// An interrupted publication can resume after the user replaced a folder with a junction.
+async function checkPublication(root: string, intent: PublishIntent): Promise<void> {
+  await checkPath(root, join(root, ".rung", "recovery", intent.opId));
+  for (const t of intent.targets) await checkPath(root, abs(root, t.path));
+  for (const r of intent.removes) {
+    await checkPath(root, abs(root, r.path));
+    await checkPath(root, join(root, ".rung", "trash", intent.opId, r.path));
+  }
+}
+
 export class Journal {
   readonly dir: string;
   constructor(private readonly root: string) {
     this.dir = join(root, ".rung", "journal");
   }
+  private async path(opId: string): Promise<string> {
+    const file = join(this.dir, `${opId}.json`);
+    await checkPath(this.root, file);
+    return file;
+  }
   async write(intent: PublishIntent): Promise<void> {
-    await writeFileAtomic(join(this.dir, `${intent.opId}.json`), JSON.stringify(intent));
+    await writeFileAtomic(await this.path(intent.opId), JSON.stringify(intent));
   }
   async done(opId: string): Promise<void> {
-    await unlink(join(this.dir, `${opId}.json`)).catch(() => {});
+    await unlink(await this.path(opId)).catch(() => {});
   }
   async pending(): Promise<PublishIntent[]> {
+    await checkPath(this.root, this.dir);
     let names: string[];
     try {
       names = await readdir(this.dir);
@@ -72,7 +99,7 @@ export class Journal {
     }
     const out: PublishIntent[] = [];
     for (const n of names.filter((n) => n.endsWith(".json")).sort())
-      out.push(JSON.parse(await readFile(join(this.dir, n), "utf8")) as PublishIntent);
+      out.push(JSON.parse(await readFile(await this.path(n.slice(0, -5)), "utf8")) as PublishIntent);
     return out;
   }
 }
@@ -139,6 +166,7 @@ async function apply(root: string, intent: PublishIntent, force: boolean): Promi
  * the middle is rolled forward by recoverJournal().
  */
 export async function publishBundle(root: string, intent: PublishIntent, opts: { force?: boolean; keepJournal?: boolean } = {}): Promise<PublishIntent> {
+  await checkPublication(root, intent);
   if (!opts.force) {
     for (const t of intent.targets) {
       const now = await currentHash(abs(root, t.path), t.prevHash);
@@ -204,6 +232,7 @@ export async function recoverJournal(root: string): Promise<RecoveryReport> {
   const journal = new Journal(root);
   const report: RecoveryReport = { completed: [], recoveryRequired: [], dropped: [] };
   for (const intent of await journal.pending()) {
+    await checkPublication(root, intent);
     let consistent = true;
     for (const t of intent.targets) {
       const now = await currentHash(abs(root, t.path), t.prevHash);

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defaultConfig, formatConfig, parseConfig, preflight, isContained, loadConfig, saveConfig, grantWrites, revokeWrites } from "../src/index.js";
+import { defaultConfig, formatConfig, parseConfig, preflight, isContained, sweepTempFiles, loadConfig, saveConfig, grantWrites, revokeWrites } from "../src/index.js";
 
 describe("config", () => {
   const liveBase = () => formatConfig(defaultConfig("p", "V20", "", ["PLC_1"]));
@@ -83,6 +83,18 @@ describe("config", () => {
     expect(await loadConfig(d, { raw: true })).toEqual(c);
   });
 
+  it("does not use or change a write grant through a junction outside the workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rung-cfg-"));
+    const outside = mkdtempSync(join(tmpdir(), "rung-other-"));
+    const config = defaultConfig("Line.ap20", "V20");
+    await saveConfig(root, config);
+    symlinkSync(outside, join(root, ".rung"), "junction");
+    writeFileSync(join(outside, "writes.json"), JSON.stringify({ root, project: config.project.path, since: "today" }));
+    expect((await loadConfig(root)).writesOff).toBe(true);
+    await expect(grantWrites(root, config)).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+    await expect(revokeWrites(root)).rejects.toMatchObject({ code: "PATH_ESCAPE" });
+  });
+
   it("reads sync.import as manual until this copy may write into exactly its project", async () => {
     const d = mkdtempSync(join(tmpdir(), "rung-cfg-"));
     const c = defaultConfig("C:\\p\\X.ap20", "V20");
@@ -141,6 +153,16 @@ describe("preflight", () => {
     const r = preflight("C:\\w", [{ address: "a", stem: "plc/P/blocks/" + "x".repeat(250) }]);
     expect(r.tooLong).toHaveLength(1);
   });
+});
+
+it("never sweeps temporary files through a linked plc folder", async () => {
+  const root = mkdtempSync(join(tmpdir(), "rung-root-"));
+  const outside = mkdtempSync(join(tmpdir(), "rung-out-"));
+  const temp = join(outside, ".Pump.scl.rung-tmp-123456abcdef");
+  writeFileSync(temp, "pending edit");
+  symlinkSync(outside, join(root, "plc"), "junction");
+  expect(await sweepTempFiles(root)).toBe(0);
+  expect(existsSync(temp)).toBe(true);
 });
 
 describe("isContained", () => {

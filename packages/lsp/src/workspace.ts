@@ -4,8 +4,9 @@ import { HmiIndex } from "./hmi.js";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { fileUri } from "./fileUri.js";
 import { parseDocument } from "yaml";
-import { parseAddress } from "@rung/core";
+import { parseAddress, readSourceText } from "@rung/core";
 import { LineIndex } from "./lexer.js";
 import { parse, type BlockModel, type ParsedDocument, type VarDecl } from "./parser.js";
 import { STANDARD_BY_NAME, SYSTEM_TYPES } from "./catalog.js";
@@ -115,22 +116,27 @@ const TECH_VIEW = /\/views\/techobjects\/[^/]+\.yaml$/i;
 const VCI_DIRS = new Set(["program blocks", "plc tags", "plc data types", "technology objects", ".vci"]);
 
 export function uriOf(path: string): string {
-  return pathToFileURL(path).href;
+  return fileUri(path);
 }
 
 const uriKeys = new Map<string, string>();
+// Node's file URLs may percent-encode the tilde in Windows 8.3 paths.
+const fileUriTilde = pathToFileURL("/~", { windows: false }).pathname.slice(1);
 /**
  * One spelling of a file URI: VS Code sends `file:///c%3A/...`, the disk scan and other editors `file:///C:/...`.
  * Without it an open file and the same file read from disk are two objects of one name.
  */
 export function uriKey(uri: string): string {
-  if (!uri.startsWith("file:///")) return uri;
+  if (!uri.startsWith("file://")) return uri;
   let key = uriKeys.get(uri);
   if (key === undefined) {
+    const parts = /^file:\/\/([^/]*)(\/.*)$/.exec(uri);
+    if (!parts) return uri;
     try {
       const url = new URL("file:///");
-      url.pathname = "/" + decodeURIComponent(uri.slice(8)).replace(/^([a-z]):/, (_, d: string) => `${d.toUpperCase()}:`).replace(/%/g, "%25");
-      key = url.href;
+      const path = decodeURIComponent(parts[2]!);
+      url.pathname = (parts[1] ? path : path.replace(/^\/([a-z]):/, (_, d: string) => `/${d.toUpperCase()}:`)).replace(/%/g, "%25");
+      key = `file://${parts[1]!.toLowerCase()}${url.pathname.replace(/~/g, fileUriTilde)}`;
     } catch {
       key = uri;
     }
@@ -441,7 +447,7 @@ export class WorkspaceIndex {
 /** The files' texts, read a few dozen at a time: one after another, a large workspace waits on the disk for most of its load. */
 async function readAll(paths: string[], keep: (text: string) => boolean = () => true): Promise<(string | undefined)[]> {
   const out: (string | undefined)[] = [];
-  for (let i = 0; i < paths.length; i += 64) out.push(...(await Promise.all(paths.slice(i, i + 64).map((p) => readFile(p, "utf8").then((t) => (keep(t) ? t : undefined))))));
+  for (let i = 0; i < paths.length; i += 64) out.push(...(await Promise.all(paths.slice(i, i + 64).map((p) => readSourceText(p).then((t) => (keep(t) ? t : undefined))))));
   return out;
 }
 

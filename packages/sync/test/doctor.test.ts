@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
-import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { describe, it, expect, vi } from "vitest";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BridgeError, type ExportResult } from "@rung/bridge-client";
@@ -37,6 +37,60 @@ describe("doctor", () => {
     expect(rows).toEqual([{ address: "plc:PLC_1/blocks/A", form: "scl", pass1Equal: true, pass2Equal: true }]);
   });
 
+  it("recompiles a DB invalidated by round-tripping its UDT", async () => {
+    const b = new ImportingFake();
+    const db = "plc:PLC_1/blocks/Data";
+    const caller = "plc:PLC_1/blocks/UseData";
+    b.add(db, { form: "db", content: "DATA_BLOCK Data\n", isConsistent: true });
+    b.add(caller, { isConsistent: true });
+    b.add("plc:PLC_1/types/Layout", { kind: "type", form: "udt", content: "TYPE Layout\n", isConsistent: true });
+    b.add("plc:PLC_1/blocks/Broken", { isConsistent: false });
+    b.transform = (text) => {
+      if (text.startsWith("TYPE")) b.objects.get(db)!.entry.isConsistent = false;
+      return text;
+    };
+    const compile = vi.fn(async (_device: string, addresses: string[] = []) => {
+      for (const address of addresses) b.objects.get(address)!.entry.isConsistent = true;
+      if (addresses.includes(db)) b.objects.get(caller)!.entry.isConsistent = false;
+      return [];
+    });
+    await doctor(root(), Object.assign(b, { compile }));
+    expect(compile.mock.calls).toEqual([["PLC_1", [db]], ["PLC_1", [caller]]]);
+    expect(b.objects.get(db)!.entry.isConsistent).toBe(true);
+    expect(b.objects.get(caller)!.entry.isConsistent).toBe(true);
+  });
+
+  /** A LAD block mirrored as SIMATIC SD, which has no number in it; the SimaticML export shows the number. */
+  function sdBlock(renumber: boolean) {
+    const b = new ImportingFake();
+    const address = "plc:PLC_1/blocks/Interlock";
+    b.add(address, { form: "s7dcl", language: "LAD", content: "FUNCTION \"Interlock\" : Void\n", number: 10 });
+    const exported = b.exportObject.bind(b);
+    b.exportObject = async (address, form, dir) => {
+      if (form !== "xml") return exported(address, form, dir);
+      const path = join(dir, "obj.xml");
+      writeFileSync(path, `<Number>${b.objects.get(address)!.entry.number}</Number>\n`);
+      return { address, form: "xml", files: [{ path, role: "primary", sha256: "" }], warnings: [], fingerprint: "fp:x", bundleHash: "" };
+    };
+    // seen live on TIA Portal V20 before rung kept the number: the SD import gave FC10 the lowest free number
+    if (renumber) b.transform = (text) => { b.objects.get(address)!.entry.number = 6; return text; };
+    return { b, address };
+  }
+
+  it("round-trips an SD block in its SD form and checks that the import kept its number", async () => {
+    const { b, address } = sdBlock(false);
+    const [row] = await doctor(root(), b);
+    expect(b.imports.map((i) => i.address)).toEqual([address]);
+    expect(row).toEqual({ address, form: "s7dcl", pass1Equal: true, pass2Equal: true });
+  });
+
+  it("reports an SD block whose number the import changed", async () => {
+    const { b, address } = sdBlock(true);
+    const [row] = await doctor(root(), b);
+    expect(row.pass1Equal).toBe(false);
+    expect(row.error).toBe("the import changed the block number from 10 to 6");
+  });
+
   it("skips export-only objects such as technology objects, and force tables as read-only", async () => {
     const b = new ImportingFake();
     b.add("plc:PLC_1/techobjects/Axis", { kind: "techobject", form: "xml", content: "<t/>\n" });
@@ -46,6 +100,18 @@ describe("doctor", () => {
     expect(rows.find((r) => r.address.endsWith("/Axis"))).toMatchObject({ form: "xml", skipped: "no-import" });
     expect(rows.find((r) => r.address.endsWith("/F"))).toMatchObject({ skipped: "read-only" });
     expect(rows.every((r) => !r.error)).toBe(true);
+  });
+
+  it("reports an import that lost what its text cannot hold as a loss, not a fixed point", async () => {
+    // review 126: the bridge said it reset ENO, the source came back the same, and doctor called it a fixed point
+    const b = new ImportingFake();
+    b.add("plc:PLC_1/blocks/A", { content: "a := 1;\n" });
+    const imported = b.importObject.bind(b);
+    b.importObject = async (...args: Parameters<ImportingFake["importObject"]>) => ({ ...(await imported(...args)), sourceWarnings: ["In A, TIA Portal's import of the SCL text lost automatic ENO was on and is now off"] });
+    const [row] = await doctor(root(), b);
+    expect(row!.pass1Equal).toBe(false);
+    expect(row!.error).toMatch(/^SOURCE_LOSS: In A, .*automatic ENO was on and is now off/);
+    expect(summarize([row!]).scl).toEqual({ pass1: 0, pass2: 0, never: 0, errors: 1 });
   });
 
   it("detects normalization that converges on the second pass", async () => {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 // rung format: SCL files formatted as TIA Portal writes them (packages/lsp format.ts), so a sync and a pull bring
-// them back unchanged. --check only lists the files that would change (CI, pre-commit).
+// them back unchanged. --check only lists the files that would change (CI, pre-commit). Both exit 1 when a file
+// does not parse and is left as it is (stderr names it).
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { formatSclOrWhy } from "@rung/lsp";
-import { writeFileAtomic } from "@rung/core";
+import { decodeSclSource, writeFileAtomic } from "@rung/core";
 import type { Io } from "./common.js";
 
 async function sclFiles(path: string): Promise<string[]> {
@@ -36,7 +37,7 @@ export async function cmdFormat(path: string, check: boolean, io: Io): Promise<n
   let changed = 0;
   let skipped = 0;
   for (const f of files) {
-    const text = await readFile(f, "utf8");
+    const { text, encode } = decodeSclSource(await readFile(f));
     const r = formatSclOrWhy(text);
     const shown = relative(io.cwd, f) || f;
     if ("reason" in r) {
@@ -48,7 +49,7 @@ export async function cmdFormat(path: string, check: boolean, io: Io): Promise<n
     if (formatted === text) continue;
     changed++;
     if (check) io.stdout(`${shown}\n`);
-    else await writeFileAtomic(f, formatted);
+    else await writeFileAtomic(f, encode(formatted));
   }
   if (check) {
     const n = (k: number) => `${k} SCL file${k === 1 ? "" : "s"}`;
@@ -56,5 +57,6 @@ export async function cmdFormat(path: string, check: boolean, io: Io): Promise<n
     return changed || skipped ? 1 : 0;
   }
   io.stdout(`formatted ${changed} of ${files.length} SCL file${files.length === 1 ? "" : "s"}${skipped ? `, ${skipped} left as they are` : ""}\n`);
-  return 0;
+  // a file left as it is was not formatted: a script or a hook must not take that for done
+  return skipped ? 1 : 0;
 }

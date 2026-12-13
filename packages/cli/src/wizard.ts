@@ -376,7 +376,7 @@ export async function cmdSetupWizard(dir: string, v: Record<string, unknown>, io
   if (interactive) p.intro("rung setup");
   const spin = interactive ? p.spinner() : null;
   spin?.start("Checking this PC");
-  const checks: CheckItem[] = await runChecks(realProbes(env, () => whitelistHere(env), installKind(env)));
+  const checks: CheckItem[] = await runChecks(realProbes(env, (inventory) => whitelistHere(env, inventory), installKind(env)));
   spin?.stop("Checked this PC");
   const has = (id: string) => checks.find((c) => c.id === id)?.status === "ok";
 

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { Scalar, isCollection, isPair, isScalar, parseDocument, visit } from "yaml";
 import {
   BlobStore,
   WorkspaceError,
@@ -80,10 +81,17 @@ export interface StagedExport {
   primary: StateFile;
 }
 
+async function stagingDirectory(root: string): Promise<string> {
+  const tmp = join(root, ".rung", "tmp");
+  if (!(await isContained(root, tmp))) throw new WorkspaceError("PATH_ESCAPE", `${tmp} resolves outside the workspace`);
+  const dir = join(tmp, randomUUID());
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
+
 /** Exports one object into a private staging dir, validates the file set and stores base blobs. */
 export async function stageExport(root: string, bridge: Pick<BridgeClient, "exportObject">, address: string, stem: string): Promise<StagedExport> {
-  const stage = join(root, ".rung", "tmp", randomUUID());
-  await mkdir(stage, { recursive: true });
+  const stage = await stagingDirectory(root);
   try {
     const result = await bridge.exportObject(address, "auto", stage);
     return await mapStaged(root, result, stage, stem);
@@ -199,8 +207,7 @@ export async function baseBundle(root: string, stem: string, files: readonly Sta
 
 /** Writes a bundle as obj<suffix> files into a fresh staging dir for import; returns the primary path. */
 export async function stageForImport(root: string, form: string, bundle: Record<string, string>): Promise<{ dir: string; primary: string }> {
-  const dir = join(root, ".rung", "tmp", randomUUID());
-  await mkdir(dir, { recursive: true });
+  const dir = await stagingDirectory(root);
   for (const [suffix, text] of Object.entries(bundle)) {
     if (!SAFE_SUFFIX.test(suffix)) throw new WorkspaceError("PATH_ESCAPE", `bad suffix ${suffix}`);
     const source = sourceWithBom(suffix, text);
@@ -234,17 +241,9 @@ export async function renameInTests(root: string, oldName: string, newName: stri
     for (const e of entries) {
       const rel = `${dir}/${e.name}`;
       if (e.isDirectory()) await walk(rel);
-      else if (/\.test\.ya?ml$/i.test(e.name)) {
+      else if (e.isFile() && /\.test\.ya?ml$/i.test(e.name)) {
         const text = await readFile(join(root, rel), "utf8");
-        const plc = /^plc:\s*["']?([^"'#\n]*?)["']?\s*(#.*)?$/im.exec(text)?.[1]?.trim();
-        if (plc && plc.toUpperCase() !== device.toUpperCase()) continue;
-        const own = new RegExp(`^\\s*block:\\s*"?${escapeRe(oldName)}"?\\s*(?:#.*)?$`, "m").test(text);
-        let next = text
-          .replace(new RegExp(`^(\\s*block:\\s*)"?${escapeRe(oldName)}"?(\\s*(?:#.*)?)$`, "gm"), `$1${newName}$2`)
-          .split(`"${oldName}"`)
-          .join(`"${newName}"`);
-        // an FC's return value is named after the FC: expect: { FC_Scale: 750.0 } in its own tests
-        if (own) next = next.replace(new RegExp(`(?<=[{,]\\s*)${escapeRe(oldName)}(?=\\s*:)`, "g"), newName);
+        const next = renamedTest(text, oldName, newName, device);
         if (next !== text) {
           await writeFile(join(root, rel), next);
           changed.push(rel);
@@ -252,11 +251,46 @@ export async function renameInTests(root: string, oldName: string, newName: stri
       }
     }
   };
-  await walk("tests");
+  if (await isContained(root, join(root, "tests"))) await walk("tests");
   return changed;
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * One test file with its references to a renamed block changed: the block it tests, the block's TIA name in quotes
+ * ('"Pump".Speed'), and in its own tests an FC's return value (expect: { FC_Scale: 750.0 }). Case names, labels and
+ * other strings stay, as do comments and layout. A file YAML cannot read, or another PLC's, comes back unchanged.
+ */
+function renamedTest(text: string, oldName: string, newName: string, device: string): string {
+  const doc = parseDocument(text);
+  if (doc.errors.length || !isCollection(doc.contents)) return text;
+  const plc = doc.get("plc");
+  if (typeof plc === "string" && plc.trim() && plc.trim().toUpperCase() !== device.toUpperCase()) return text;
+  const own = doc.get("block") === oldName;
+  const edits: { from: number; to: number; text: string }[] = [];
+  visit(doc, {
+    Scalar(key, node, path) {
+      if (typeof node.value !== "string" || !node.range || node.type === Scalar.BLOCK_LITERAL || node.type === Scalar.BLOCK_FOLDED) return;
+      const parent = path[path.length - 1];
+      const keyName = (p: unknown) => (isPair(p) && isScalar(p.key) ? p.key.value : undefined);
+      let value: string;
+      if (own && key === "value" && path.length === 3 && keyName(parent) === "block") value = newName;
+      else if (own && key === "key" && node.value === oldName && path.some((p) => keyName(p) === "cases")) value = newName;
+      else value = node.value.split(`"${oldName}"`).join(`"${newName}"`);
+      if (value === node.value) return;
+      edits.push({ from: node.range[0], to: node.range[1], text: yamlScalar(value, node.type) });
+    },
+  });
+  let next = text;
+  for (const e of edits.sort((a, b) => b.from - a.from)) next = next.slice(0, e.from) + e.text + next.slice(e.to);
+  return next;
+}
+
+/** A string as a YAML scalar in the quoting it had; a plain one is quoted when it would not read back as itself. */
+function yamlScalar(value: string, type: Scalar.Type | undefined): string {
+  if (type === Scalar.QUOTE_SINGLE) return `'${value.replaceAll("'", "''")}'`;
+  const plain = /^[A-Za-z_][\w.]*$/.test(value) && !/^(?:true|false|null|yes|no|on|off|y|n)$/i.test(value);
+  return type !== Scalar.QUOTE_DOUBLE && plain ? value : JSON.stringify(value);
+}
 
 /**
  * Objects TIA Portal renamed or moved to another group since the last pass, by its lasting identity (V20 and later):

@@ -2,8 +2,8 @@
 // rung lsp: Language Server Protocol adapter over the workspace index and the rung sync diagnostics.
 import { watch, type FSWatcher } from "node:fs";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileUri, sourcePath } from "./fileUri.js";
 import {
   CodeActionKind,
   createConnection,
@@ -28,7 +28,7 @@ import {
   type MessageWriter,
 } from "vscode-languageserver/node.js";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { CONFIG_FILE } from "@rung/core";
+import { CONFIG_FILE, readSourceText } from "@rung/core";
 import { OwnerClient, type Diagnostic as SyncDiagnostic } from "@rung/sync";
 import { TAG_TEXT, WorkspaceIndex, deviceOfUri, scopedTo, uriKey } from "./workspace.js";
 import { ELEMENTARY_TYPES, STANDARD } from "./catalog.js";
@@ -117,11 +117,13 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   connection.onRequest(SHUT_DOWN, () => new ResponseError(ErrorCodes.InvalidRequest, "rung lsp: shut down, exit is all that is left"));
   const documents = new TextDocuments(TextDocument);
   const index = new WorkspaceIndex();
+  const workspaces: { root: string; index: WorkspaceIndex }[] = [];
+  const looseFiles = new Map<string, WorkspaceIndex>();
+  const emptyIndex = new WorkspaceIndex();
   let root: string | undefined;
   let syncDiags = new Map<string, SyncDiagnostic[]>();
   let syncSource: string | undefined;
-  let fsWatcher: FSWatcher | undefined;
-  let configWatcher: FSWatcher | undefined;
+  const watchers: FSWatcher[] = [];
   let owner: OwnerClient | null = null;
   let pollTimer: NodeJS.Timeout | undefined;
   const timers = new Map<string, NodeJS.Timeout>();
@@ -134,11 +136,23 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     if (refreshSupport) void connection.languages.inlayHint.refresh().catch(() => undefined);
   }, (message) => void connection.sendNotification("window/showMessage", { type: MessageType.Error, message }).catch(() => undefined)) : undefined;
 
-  const pos = (uri: string, offset: number) => index.docs.get(uri)!.lines.position(offset);
+  const inside = (parent: string, path: string) => {
+    const rel = relative(parent, path);
+    return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
+  };
+  const workspaceFor = (uri: string) => {
+    if (!uri.startsWith("file:")) return undefined;
+    try {
+      const path = sourcePath(uriKey(uri));
+      return workspaces.find((ws) => inside(ws.root, path));
+    } catch { return undefined; }
+  };
+  const indexFor = (uri: string) => workspaceFor(uri)?.index ?? (!root ? index : looseFiles.get(uriKey(uri)) ?? emptyIndex);
+  const pos = (uri: string, offset: number) => indexFor(uri).docs.get(uri)!.lines.position(offset);
   const range = (uri: string, start: number, end: number) => ({ start: pos(uri, start), end: pos(uri, end) });
-  const offsetOf = (uri: string, p: { line: number; character: number }) => index.docs.get(uri)?.lines.offset(p.line, p.character) ?? 0;
-  const relPath = (uri: string) => (root ? fileURLToPath(uri).slice(root.length + 1).split("\\").join("/") : "");
-  const syncFor = (uri: string) => syncDiags.size && uri.startsWith("file:") ? syncDiags.get(relPath(uri)) : undefined;
+  const offsetOf = (uri: string, p: { line: number; character: number }) => indexFor(uri).docs.get(uri)?.lines.offset(p.line, p.character) ?? 0;
+  const relPath = (uri: string) => (root ? relative(root, sourcePath(uri)).split(sep).join("/") : "");
+  const syncFor = (uri: string) => syncDiags.size && workspaceFor(uri)?.index === index ? syncDiags.get(relPath(uri)) : undefined;
 
   /**
    * What the editor shows for each file (by uriKey) and the spelling it was sent under, so a recheck that finds the
@@ -146,6 +160,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
    */
   const sent = new Map<string, { uri: string; json: string }>();
   async function publish(uri: string) {
+    const index = indexFor(uri);
     const key = uriKey(uri);
     const doc = index.docs.get(uri);
     if (!doc) {
@@ -157,7 +172,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     const items: LspDiagnostic[] = diagnostics(index, uri).map((d) => ({ range: range(uri, d.start, d.end), severity: SEVERITY[d.severity], message: d.message + (d.tiaLine ? ` (TIA line ${d.tiaLine})` : ""), code: d.code, source: "rung", ...(d.unnecessary ? { tags: [DiagnosticTag.Unnecessary] } : {}) }));
     const synced = syncFor(uri);
     // Compile/conflict diagnostics describe the saved file, so leave them off unsaved edits.
-    if (synced && (await readFile(fileURLToPath(uri), "utf8").catch(() => undefined)) === doc.text) {
+    if (synced && (await readFile(sourcePath(uri), "utf8").catch(() => undefined)) === doc.text) {
       for (const d of synced) {
         const line = d.line ? Math.max(0, d.line - 1) : 0;
         items.push({ range: { start: { line, character: 0 }, end: { line, character: 200 } }, severity: SEVERITY[d.severity], message: d.message + (d.tiaLine ? ` (TIA line ${d.tiaLine})` : ""), code: d.code, source: "rung sync" });
@@ -196,7 +211,8 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     clearTimeout(restTimer);
     const run = ++restRun;
     restTimer = setTimeout(async () => {
-      for (const d of [...index.docs.values()]) {
+      const indexes = workspaces.length ? workspaces.map((ws) => ws.index) : [index];
+      for (const d of indexes.flatMap((index) => [...index.docs.values()])) {
         if (run !== restRun || disposed) return;
         if (!d.parsed) continue;
         await publish(d.uri);
@@ -272,10 +288,23 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     if ((params.initializationOptions as { monitor?: boolean } | undefined)?.monitor === false) monitor = undefined;
     // the folder the editor chose (rung's VS Code extension, in a window of several folders), else the first one
     const chosen = (params.initializationOptions as { root?: string } | undefined)?.root;
-    const folder = chosen ? pathToFileURL(chosen).href : params.workspaceFolders?.[0]?.uri ?? params.rootUri ?? undefined;
-    if (folder) {
-      root = fileURLToPath(folder);
-      await index.load(root);
+    const folder = params.workspaceFolders?.[0]?.uri ?? params.rootUri ?? undefined;
+    root = chosen ?? (folder ? sourcePath(folder) : undefined);
+    if (root) {
+      workspaces.push({ root, index });
+      for (const { uri } of params.workspaceFolders ?? []) {
+        if (!uri.startsWith("file:")) continue;
+        const path = sourcePath(uri);
+        if (workspaces.some((ws) => relative(ws.root, path) === "")) continue;
+        if (chosen && !(await stat(join(path, CONFIG_FILE)).catch(() => undefined))?.isFile()) continue;
+        workspaces.push({ root: path, index: new WorkspaceIndex() });
+      }
+      workspaces.sort((a, b) => b.root.length - a.root.length);
+      await Promise.all(workspaces.map((ws) => ws.index.load(ws.root)));
+      // An outer folder may also contain an explicitly opened inner workspace.
+      if (workspaces.length > 1) for (const ws of workspaces) {
+        for (const uri of ws.index.docs.keys()) if (workspaceFor(uri) !== ws) ws.index.remove(uri);
+      }
       await loadSyncDiagnostics();
     }
     return {
@@ -298,14 +327,13 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
         codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix, ...(monitor ? [CodeActionKind.Empty] : [])] },
         executeCommandProvider: { commands: ["rung.lsp.createFile", ...(monitor ? [MONITOR_COMMAND, STOP_MONITOR_COMMAND] : [])] },
       },
-      serverInfo: { name: "rung", version: "0.3.7" },
+      serverInfo: { name: "rung", version: "0.3.8" },
     };
   });
 
-  connection.onInitialized(async () => {
-    if (!root) return;
+  function watchWorkspace({ root, index }: { root: string; index: WorkspaceIndex }) {
     const configPath = join(root, CONFIG_FILE);
-    const configUri = pathToFileURL(configPath).href;
+    const configUri = fileUri(configPath);
     let configRead = 0;
     async function refreshConfig() {
       const read = ++configRead;
@@ -321,15 +349,15 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     const watched = index.layout === "rung" ? join(root, "plc") : root;
     if (watched !== root) {
       try {
-        configWatcher = watch(root, (_e, file) => {
+        watchers.push(watch(root, (_e, file) => {
           if (!file || String(file) === CONFIG_FILE) void refreshConfig();
-        }).on("error", () => void refreshConfig());
+        }).on("error", () => void refreshConfig()));
       } catch { /* the root may have gone away */ }
     }
     // Files rewritten by rung sync (or edited elsewhere) are re-read; open buffers win.
     try {
       // rung workspaces mirror into plc/; VCI exports and IEC projects are watched from the root
-      fsWatcher = watch(watched, { recursive: true }, (_e, file) => {
+      watchers.push(watch(watched, { recursive: true }, (_e, file) => {
         if (!file || /(^|[\\/])\./.test(String(file))) return;
         if (watched === root && String(file) === CONFIG_FILE) void refreshConfig();
         // `rung init` in the open folder: from now on it is a rung workspace (system DBs, views and all)
@@ -338,23 +366,25 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
           const config = index.docs.get(configUri);
           index.docs.clear();
           if (config) index.set(config.uri, config.text, config.version);
-          void index.load(root!).then(() => {
-            for (const d of documents.all()) index.set(d.uri, d.getText(), d.version);
+          void index.load(root).then(() => {
+            const open = documents.all().filter((d) => indexFor(d.uri) === index);
+            for (const d of open) index.set(d.uri, d.getText(), d.version);
             // every file published or waiting to be, again against the new index
-            for (const uri of new Set([...indexedUris, ...documents.all().map((d) => d.uri)])) schedule(uri);
+            for (const uri of new Set([...indexedUris, ...open.map((d) => d.uri)])) schedule(uri);
           });
           return;
         }
         if (index.layout === "rung" && watched === root && !/^plc[\\/]/i.test(String(file))) return;
         if (index.layout !== "rung" && !/\.(scl|db|udt|awl|st|xml|TcPOU|TcDUT|TcGVL|TcIO)$/i.test(String(file))) return;
-        const uri = pathToFileURL(join(watched, String(file))).href;
+        const uri = fileUri(join(watched, String(file)));
+        if (indexFor(uri) !== index) return;
         const currentBuffer = () => documents.all().find((d) => uriKey(d.uri) === uriKey(uri));
         const open = currentBuffer();
         // an open buffer wins over the file; saved, its compile problems (which describe the file) show again. A file
         // deleted under it leaves the workspace all the same: VS Code holds documents open for a while after their tab
         // closes, and rung lint and the sync no longer see it. Saved again (or edited), the buffer is back.
         if (open)
-          return void stat(fileURLToPath(uri)).then(
+          return void stat(sourcePath(uri)).then(
             () => {
               if (!index.docs.get(open.uri)) index.set(open.uri, open.getText(), open.version);
               schedule(open.uri);
@@ -364,7 +394,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
               schedule(open.uri);
             },
           );
-        void readFile(fileURLToPath(uri), "utf8").then(
+        void readSourceText(sourcePath(uri)).then(
           (t) => {
             if (currentBuffer()) return; // the editor may have opened the file while the read was in flight
             if (index.layout !== "rung" && /\.xml$/i.test(String(file)) && !isSimaticMl(t) && !/technology objects/i.test(String(file))) return;
@@ -377,11 +407,16 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
             schedule(uri);
           },
         );
-      });
+      }).on("error", () => { /* the watched folder may be unavailable */ }));
     } catch {
       /* no plc folder yet */
     }
     void refreshConfig();
+  }
+
+  connection.onInitialized(async () => {
+    if (!root) return;
+    for (const workspace of workspaces) watchWorkspace(workspace);
     owner = await OwnerClient.connect(root);
     if (owner)
       await owner
@@ -398,6 +433,12 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     if (TEST_FILE.test(e.document.uri)) return;
     if (e.document.languageId === "toml" && !isConfigUri(e.document.uri)) return;
     monitor?.stop(e.document.uri);
+    const key = uriKey(e.document.uri);
+    let index = indexFor(e.document.uri);
+    if (index === emptyIndex) {
+      index = new WorkspaceIndex();
+      looseFiles.set(key, index);
+    }
     index.set(e.document.uri, e.document.getText(), e.document.version);
     schedule(e.document.uri);
   });
@@ -406,9 +447,11 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     if (TEST_FILE.test(uri)) return;
     if (e.document.languageId === "toml" && !isConfigUri(uri)) return;
     monitor?.stop(uri);
+    if (looseFiles.delete(uriKey(uri))) return schedule(uri);
+    const index = indexFor(uri);
     const wasOpen = index.docs.get(uri);
     try {
-      const saved = await readFile(fileURLToPath(uri), "utf8");
+      const saved = await readSourceText(sourcePath(uri));
       if (index.docs.get(uri) !== wasOpen) return;
       index.set(uri, saved, 0);
     } catch {
@@ -420,7 +463,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   });
 
   connection.onCompletion((p) =>
-    complete(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position), snippetSupport).map((c) => ({
+    complete(indexFor(p.textDocument.uri), p.textDocument.uri, offsetOf(p.textDocument.uri, p.position), snippetSupport).map((c) => ({
       label: c.label,
       kind: COMPLETION_KIND[c.kind],
       ...(c.detail ? { detail: c.detail } : {}),
@@ -430,29 +473,32 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
       ...(c.documentation ? { documentation: c.documentation } : {}),
     })),
   );
-  connection.onSignatureHelp((p) => signatureHelp(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position)) ?? null);
-  connection.onDocumentHighlight((p) => documentHighlights(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position)).map((h) => ({
+  connection.onSignatureHelp((p) => signatureHelp(indexFor(p.textDocument.uri), p.textDocument.uri, offsetOf(p.textDocument.uri, p.position)) ?? null);
+  connection.onDocumentHighlight((p) => documentHighlights(indexFor(p.textDocument.uri), p.textDocument.uri, offsetOf(p.textDocument.uri, p.position)).map((h) => ({
     range: range(p.textDocument.uri, h.start, h.end),
     kind: h.kind === "write" ? DocumentHighlightKind.Write : DocumentHighlightKind.Read,
   })));
   connection.onHover((p) => {
-    const h = hover(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position));
+    const h = hover(indexFor(p.textDocument.uri), p.textDocument.uri, offsetOf(p.textDocument.uri, p.position));
     return h ? { contents: { kind: MarkupKind.Markdown, value: h.markdown }, range: range(p.textDocument.uri, h.start, h.end) } : null;
   });
   connection.onDefinition((p) => {
+    const index = indexFor(p.textDocument.uri);
     const d = definition(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position));
     return d && index.docs.get(d.uri) ? { uri: d.uri, range: range(d.uri, d.start, d.end) } : null;
   });
-  connection.onReferences((p) =>
-    references(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position), p.context.includeDeclaration)
+  connection.onReferences((p) => {
+    const index = indexFor(p.textDocument.uri);
+    return references(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position), p.context.includeDeclaration)
       .filter((l) => index.docs.get(l.uri))
-      .map((l) => ({ uri: l.uri, range: range(l.uri, l.start, l.end) })),
-  );
+      .map((l) => ({ uri: l.uri, range: range(l.uri, l.start, l.end) }));
+  });
   // rung's own request: who writes and who reads what is under the cursor, with the line and the block
   // the declaration table: the block at the position (or the file's first) as sections and rows with exact ranges
   /** In a tag table: the bit memory a new tag gets, the next free one of its PLC. */
-  const nextTagAddress = (uri: string) => (TAG_TEXT.test(uri) ? freeMemory(index, 1, uri) : undefined);
+  const nextTagAddress = (uri: string) => (TAG_TEXT.test(uri) ? freeMemory(indexFor(uri), 1, uri) : undefined);
   connection.onRequest("rung/declarations", (p: { textDocument: { uri: string }; position?: { line: number; character: number } }) => {
+    const index = indexFor(p.textDocument.uri);
     const doc = index.docs.get(p.textDocument.uri);
     if (!doc?.parsed) return null;
     const offset = p.position ? offsetOf(p.textDocument.uri, p.position) : undefined;
@@ -464,7 +510,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   // a LAD block's networks as a ladder the editor draws (read-only), FBD/STL/SCL networks as text
   connection.onRequest("rung/ladder", async (p: { textDocument: { uri: string } }) => {
     const uri = p.textDocument.uri;
-    const text = documents.get(uri)?.getText() ?? index.docs.get(uri)?.text ?? (await readFile(fileURLToPath(uri), "utf8").catch(() => undefined));
+    const text = documents.get(uri)?.getText() ?? indexFor(uri).docs.get(uri)?.text ?? (await readSourceText(sourcePath(uri)).catch(() => undefined));
     if (text === undefined) return { error: "the file is not there" };
     try {
       return ladderOf(text);
@@ -476,12 +522,13 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     elementary: ELEMENTARY_TYPES.filter((t) => t !== "Void"),
     types: [
       ...STANDARD.filter((s) => s.kind === "functionBlock").map((s) => ({ name: s.name, kind: "SFB" })),
-      ...scopedTo(index, p.textDocument.uri).allGlobals().filter((g) => g.kind === "UDT" || g.kind === "FB").map((g) => ({ name: `"${g.name}"`, kind: g.kind })),
+      ...scopedTo(indexFor(p.textDocument.uri), p.textDocument.uri).allGlobals().filter((g) => g.kind === "UDT" || g.kind === "FB").map((g) => ({ name: `"${g.name}"`, kind: g.kind })),
     ],
   }));
   // a test file for the test table: its cases with exact ranges, what the block under test lets it set and expect,
   // and the keys that name nothing in that block
   const blockUnderTest = (test: TestModel, uri: string) => {
+    const index = indexFor(uri);
     const name = test.block?.value;
     if (!name) return undefined;
     // plc: in the file, or the tests/<PLC>/ folder it is kept in
@@ -537,11 +584,13 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   });
   // a block's first test (Create test): its text and path, and the test files that already name the block
   connection.onRequest("rung/testSkeleton", async (p: { textDocument: { uri: string }; position?: { line: number; character: number } }) => {
+    const index = indexFor(p.textDocument.uri);
     const doc = index.docs.get(p.textDocument.uri);
     if (!doc?.parsed) return null;
     const offset = p.position ? offsetOf(p.textDocument.uri, p.position) : undefined;
     const model = declarationModel(p.textDocument.uri, 0, doc.text, doc.parsed, offset);
     if (!model.block) return null;
+    const root = workspaceFor(p.textDocument.uri)?.root;
     const device = deviceOfUri(p.textDocument.uri);
     const plcs = new Set([...index.docs.keys()].map((u) => deviceOfUri(u)).filter(Boolean));
     const skeleton = testSkeleton(model, { ...(device ? { plc: device } : {}), severalPlcs: plcs.size > 1 });
@@ -553,7 +602,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   connection.onRequest("rung/declarationPaste", (p: { text: string }) => parsePastedRows(typeof p?.text === "string" ? p.text : ""));
   // a declaration table's edit: the text edits for one operation, against the version the table showed
   connection.onRequest("rung/declarationEdit", (p: { textDocument: { uri: string; version: number }; position?: { line: number; character: number }; op: DeclOp }) => {
-    const doc = index.docs.get(p.textDocument.uri);
+    const doc = indexFor(p.textDocument.uri).docs.get(p.textDocument.uri);
     const live = documents.get(p.textDocument.uri)?.version ?? 0;
     if (!doc?.parsed) return { ok: false, reason: "The file is not open" };
     if (p.textDocument.version !== live) return { ok: false, reason: "The file changed. Review this value again." };
@@ -564,12 +613,14 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   });
   // what the interface in the editor (saved or not) breaks against the version TIA Portal has
   connection.onRequest("rung/impact", async (p: { textDocument: { uri: string } }) => {
+    const root = workspaceFor(p.textDocument.uri)?.root;
     if (!root) return { reason: "No rung workspace is open." };
     const before = await baseText(root, p.textDocument.uri);
     if (before === undefined) return { reason: "This block is not in TIA Portal yet (never synced): nothing uses it there." };
-    return interfaceImpact(index, p.textDocument.uri, before, await workspaceTests(root)) ?? { reason: "The file holds no FB, FC or PLC data type." };
+    return interfaceImpact(indexFor(p.textDocument.uri), p.textDocument.uri, before, await workspaceTests(root)) ?? { reason: "The file holds no FB, FC or PLC data type." };
   });
   connection.onRequest("rung/usages", (p: { textDocument: { uri: string }; position: { line: number; character: number } }) => {
+    const index = indexFor(p.textDocument.uri);
     const r = usagesAt(index, p.textDocument.uri, offsetOf(p.textDocument.uri, p.position));
     const line = (uri: string, start: number) => {
       const text = index.docs.get(uri)?.text ?? "";
@@ -593,19 +644,22 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   });
   connection.onRenameRequest(async (p) => {
     const uri = p.textDocument.uri;
+    const index = indexFor(uri);
+    const root = workspaceFor(uri)?.root;
     // a test file's keys follow a parameter's rename; renaming from the test file is the YAML editor's
     if (TEST_FILE.test(uri)) return null;
     const offset = offsetOf(uri, p.position);
     const target = renameTarget(index, uri, offset);
     if (target) {
       // a block, data type or DB: renamed in TIA Portal, so its uses there follow too, and rung writes the files
-      if (!options.renamer) throw new Error(`"${target.name}" is renamed in TIA Portal: rung rename "${target.name}" ${p.newName}`);
+      if (!root || !options.renamer) throw new Error(`"${target.name}" is renamed in TIA Portal: rung rename "${target.name}" ${p.newName}`);
       // rung renames what is on disk and rewrites the files that follow: an unsaved buffer would name another
       // object, or overwrite that rewrite when saved
       const unsaved: string[] = [];
       for (const d of documents.all()) {
-        const disk = await readFile(fileURLToPath(d.uri), "utf8").catch(() => undefined);
-        if (disk !== d.getText()) unsaved.push(relPath(d.uri) || fileURLToPath(d.uri));
+        if (indexFor(d.uri) !== index) continue;
+        const disk = await readFile(sourcePath(d.uri), "utf8").catch(() => undefined);
+        if (disk !== d.getText()) unsaved.push(relative(root, sourcePath(d.uri)).split(sep).join("/"));
       }
       if (unsaved.length) throw new Error(`Save ${unsaved.join(", ")} first: rung renames "${target.name}" in TIA Portal and in the files on disk`);
       const done = await options.renamer.rename(target.uri, p.newName);
@@ -623,14 +677,14 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     const block = decl && index.blockAt(decl.uri, decl.start);
     const v = block?.vars.find((x) => x.start === decl!.start);
     if (root && block && v && (block.kind === "FB" || block.kind === "FC") && ["Input", "Output", "InOut", "Static"].includes(v.section))
-      for (const [file, edits] of await testKeyEdits(root, block.name, v.name, p.newName, deviceOfUri(decl!.uri))) changes[pathToFileURL(file).href] = edits;
+      for (const [file, edits] of await testKeyEdits(root, block.name, v.name, p.newName, deviceOfUri(decl!.uri))) changes[fileUri(file)] = edits;
     if (root && decl) for (const [file, edits] of await nestedTestKeyEdits(root, index, decl, p.newName))
-      (changes[pathToFileURL(file).href] ??= []).push(...edits);
+      (changes[fileUri(file)] ??= []).push(...edits);
     return { changes };
   });
   connection.onCodeAction((p) => {
     const uri = p.textDocument.uri;
-    const fixes = codeActions(index, uri, offsetOf(uri, p.range.start), offsetOf(uri, p.range.end)).map((f) => {
+    const fixes = codeActions(indexFor(uri), uri, offsetOf(uri, p.range.start), offsetOf(uri, p.range.end)).map((f) => {
       const byUri = new Map<string, { range: ReturnType<typeof range>; newText: string }[]>();
       for (const e of f.edits) byUri.set(e.uri, [...(byUri.get(e.uri) ?? []), { range: range(e.uri, e.start, e.end), newText: e.newText }]);
       const documentChanges = [...byUri].map(([u, edits]) => ({ textDocument: { uri: u, version: documents.get(u)?.version ?? null }, edits }));
@@ -655,9 +709,12 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
       else if (documents.get(uri)) await monitor?.start(uri, instance);
       return;
     }
-    if (p.command !== "rung.lsp.createFile" || !root) return;
+    if (p.command !== "rung.lsp.createFile") return;
     const [uri, text] = (p.arguments ?? []) as [string, string];
-    const path = fileURLToPath(uri);
+    if (typeof uri !== "string") return;
+    const root = workspaceFor(uri)?.root;
+    if (!root) return;
+    const path = sourcePath(uri);
     // only new sources inside the workspace's plc folder
     if (!resolve(path).toLowerCase().startsWith(resolve(root, "plc").toLowerCase() + sep) || !/\.(scl|db|udt)$/i.test(path)) return;
     await mkdir(dirname(path), { recursive: true });
@@ -667,6 +724,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     workspaceSymbols(index, p.query).map((s) => ({ name: s.name, kind: globalKind(s), location: { uri: s.uri, range: range(s.uri, s.start, s.end) }, ...(s.container ? { containerName: s.container } : {}) })),
   );
   connection.languages.semanticTokens.on((p) => {
+    const index = indexFor(p.textDocument.uri);
     const doc = index.docs.get(p.textDocument.uri);
     const data: number[] = [];
     if (!doc) return { data };
@@ -684,7 +742,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   });
   // call hierarchy: items carry the block in data; ranges become positions in their own files
   const lspRange = (uri: string, start: number, end: number) => {
-    const d = index.docs.get(uri);
+    const d = indexFor(uri).docs.get(uri);
     return d ? { start: d.lines.position(start), end: d.lines.position(end) } : { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } };
   };
   const toItem = (it: HierarchyItem) => ({
@@ -697,16 +755,18 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     data: it,
   });
   connection.languages.callHierarchy.onPrepare((p) => {
+    const index = indexFor(p.textDocument.uri);
     const d = index.docs.get(p.textDocument.uri);
     const it = d ? prepareCallHierarchy(index, p.textDocument.uri, d.lines.offset(p.position.line, p.position.character)) : undefined;
     return it ? [toItem(it)] : null;
   });
-  connection.languages.callHierarchy.onIncomingCalls((p) =>
-    incomingCalls(index, p.item.data as HierarchyItem).map((c) => ({ from: toItem(c.from), fromRanges: c.ranges.map((r) => lspRange(c.from.uri, r.start, r.end)) })),
-  );
+  connection.languages.callHierarchy.onIncomingCalls((p) => {
+    const it = p.item.data as HierarchyItem;
+    return incomingCalls(indexFor(it.uri), it).map((c) => ({ from: toItem(c.from), fromRanges: c.ranges.map((r) => lspRange(c.from.uri, r.start, r.end)) }));
+  });
   connection.languages.callHierarchy.onOutgoingCalls((p) => {
     const it = p.item.data as HierarchyItem;
-    return outgoingCalls(index, it).map((c) => ({ to: toItem(c.to), fromRanges: c.ranges.map((r) => lspRange(it.uri, r.start, r.end)) }));
+    return outgoingCalls(indexFor(it.uri), it).map((c) => ({ to: toItem(c.to), fromRanges: c.ranges.map((r) => lspRange(it.uri, r.start, r.end)) }));
   });
   // Format Document: SCL as TIA Portal writes it (format.ts); TwinCAT/IEC files and text with errors are left alone
   connection.onDocumentFormatting((p) => {
@@ -718,7 +778,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
     return [{ range: { start: { line: 0, character: 0 }, end: doc.positionAt(text.length) }, newText: formatted }];
   });
   connection.onFoldingRanges((p) => {
-    const doc = index.docs.get(p.textDocument.uri);
+    const doc = indexFor(p.textDocument.uri).docs.get(p.textDocument.uri);
     return doc ? foldingRanges(doc) : [];
   });
   connection.onDocumentSymbol((p) => {
@@ -730,7 +790,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
       selectionRange: range(p.textDocument.uri, s.start, s.end),
       children: s.children.map(conv),
     });
-    return outline(index, p.textDocument.uri).map(conv);
+    return outline(indexFor(p.textDocument.uri), p.textDocument.uri).map(conv);
   });
   // the editor may end the process right after the answer: the PLC's Web API session is logged out first
   connection.onShutdown(async () => {
@@ -742,8 +802,7 @@ export function startServer(reader?: MessageReader, writer?: MessageWriter, opti
   function dispose() {
     disposed = true;
     monitor?.stop(undefined, false);
-    fsWatcher?.close();
-    configWatcher?.close();
+    for (const watcher of watchers) watcher.close();
     clearInterval(pollTimer);
     owner?.close();
     for (const t of timers.values()) clearTimeout(t);

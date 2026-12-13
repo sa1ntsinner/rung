@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
-import { BlobStore, normalizeText, sha256, writeFileAtomic, type StateFile } from "@rung/core";
+import { BlobStore, isContained, normalizeText, sha256, writeFileAtomic, type StateFile } from "@rung/core";
 import { join } from "node:path";
 
 const run = promisify(execFile);
@@ -64,7 +64,9 @@ export async function handover(i: HandoverInput): Promise<string> {
     try {
       const base = JSON.parse((await new BlobStore(i.root).get(object.baseId!)).toString("utf8")) as StateFile[];
       matches = base.length > 0 && (await Promise.all(base.map(async f => {
-        const bytes = await readFile(join(i.root, f.path));
+        const path = join(i.root, f.path);
+        if (!(await isContained(i.root, path))) return false;
+        const bytes = await readFile(path);
         return sha256(bytes) === f.hash || sha256(normalizeText(bytes.toString("utf8"))) === f.hash;
       }))).every(Boolean);
     } catch { /* Missing base or files cannot establish agreement. */ }
@@ -108,6 +110,7 @@ export async function handover(i: HandoverInput): Promise<string> {
   lines.push("");
   lines.push("## To download", "", "```", `rung download${r.some((x) => x.startsWith("Hardware")) ? " --hw" : ""}`, "```", "");
   const md = lines.join("\n");
-  await writeFileAtomic(join(i.root, ".rung", "download-request.md"), md).catch(() => undefined);
+  const request = join(i.root, ".rung", "download-request.md");
+  if (await isContained(i.root, request)) await writeFileAtomic(request, md).catch(() => undefined);
   return md;
 }

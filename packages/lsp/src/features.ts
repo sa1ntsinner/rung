@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 // Editor features as pure functions over the workspace index (the LSP server only adapts them).
-import { CONFIG_FILE, parseConfig, pathToAddress, WorkspaceError } from "@rung/core";
+import { CONFIG_FILE, declaredBlockNumber, parseConfig, pathToAddress, WorkspaceError, type DeclaredNumber } from "@rung/core";
 import type { HmiUse } from "./hmi.js";
 import { CONVERSION, ELEMENTARY_TYPES, INSTRUCTIONS, INSTRUCTION_BY_NAME, KEYWORDS, STANDARD, STANDARD_BY_NAME, SYSTEM_TYPES, TYPE_INFO, type CatalogEntry } from "./catalog.js";
 import { analyse } from "./analysis.js";
@@ -247,6 +247,33 @@ function relativePath(from: string, to: string): string {
   return b.slice(i).join("/");
 }
 
+const NUMBERED = /\.(s7dcl|xml|scl|awl|db)$/i;
+const declaredNumbers = new WeakMap<object, DeclaredNumber | null>();
+function declaredIn(doc: { uri: string; text: string }): DeclaredNumber | undefined {
+  let d = declaredNumbers.get(doc);
+  if (d === undefined) {
+    const form = /\/blocks\//i.test(doc.uri) ? NUMBERED.exec(doc.uri)?.[1]?.toLowerCase() : undefined;
+    d = (form && declaredBlockNumber(form, doc.text)) || null;
+    declaredNumbers.set(doc, d);
+  }
+  return d ?? undefined;
+}
+
+/**
+ * Two block files of one PLC that declare one number for one kind (a copied .s7dcl with S7_BlockNumber, a copied
+ * SimaticML file): TIA Portal takes both, and its next compile moves or refuses one. Known from the files alone.
+ */
+function duplicateNumber(index: WorkspaceIndex, doc: { uri: string; text: string }): FeatureDiagnostic[] {
+  const device = deviceOfUri(doc.uri);
+  const d = device ? declaredIn(doc) : undefined;
+  if (!d) return [];
+  const twin = [...unscoped(index).docs.values()].find((o) => uriKey(o.uri) !== uriKey(doc.uri) && deviceOfUri(o.uri) === device && declaredIn(o)?.kind === d.kind && declaredIn(o)?.number === d.number);
+  if (!twin) return [];
+  const at = doc.text.indexOf(d.as);
+  return [{ start: Math.max(at, 0), end: at >= 0 ? at + d.as.length : Math.max(doc.text.indexOf("\n"), 0), severity: "error", code: "DUPLICATE_NUMBER",
+    message: `${d.kind}${d.number} is declared in ${relativePath(doc.uri, twin.uri)} too: TIA Portal would give both blocks that number. Write a free ${d.kind} number in one of the files instead` }];
+}
+
 export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnostic[] {
   const doc = index.docs.get(uri);
   if (doc && isConfigUri(uri)) {
@@ -261,8 +288,9 @@ export function diagnostics(index: WorkspaceIndex, uri: string): FeatureDiagnost
     return [];
   }
   index = scopedTo(index, uri); // names mean the objects of this file's PLC
-  if (!doc?.parsed) return [];
-  const out: FeatureDiagnostic[] = doc.parsed.diagnostics.map((d) => ({ start: d.start, end: d.end, severity: d.severity, message: d.message, code: "SYNTAX" }));
+  const numbers = doc ? duplicateNumber(index, doc) : [];
+  if (!doc?.parsed) return numbers;
+  const out: FeatureDiagnostic[] = [...numbers, ...doc.parsed.diagnostics.map((d) => ({ start: d.start, end: d.end, severity: d.severity, message: d.message, code: "SYNTAX" }))];
   // a name SCL reserves (tod, time, date) is no name TIA Portal takes unquoted ("Syntax error: the value tod is invalid")
   if (/\.(scl|db|udt)$/i.test(uri)) {
     const walk = (vars: VarDecl[]) => {

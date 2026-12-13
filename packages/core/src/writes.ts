@@ -7,6 +7,8 @@
 import { mkdir, readFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic.js";
+import { WorkspaceError } from "./errors.js";
+import { isContained } from "./layout.js";
 import type { RungConfig } from "./config.js";
 
 export const WRITES_FILE = join(".rung", "writes.json");
@@ -19,9 +21,15 @@ export interface WritesGrant {
   since: string;
 }
 
+async function grantPath(root: string): Promise<string> {
+  const path = join(root, WRITES_FILE);
+  if (!(await isContained(root, path))) throw new WorkspaceError("PATH_ESCAPE", `${path} resolves outside the workspace`);
+  return path;
+}
+
 export async function readWrites(root: string): Promise<WritesGrant | undefined> {
   try {
-    const g = JSON.parse(await readFile(join(root, WRITES_FILE), "utf8")) as Partial<WritesGrant>;
+    const g = JSON.parse(await readFile(await grantPath(root), "utf8")) as Partial<WritesGrant>;
     if (typeof g.project !== "string" || typeof g.since !== "string" || typeof g.root !== "string" || !samePath(g.root, resolve(root))) return undefined;
     return { project: g.project, root: g.root, since: g.since, ...(typeof g.host === "string" ? { host: g.host } : {}) };
   } catch {
@@ -39,9 +47,9 @@ export function writesGranted(grant: WritesGrant | undefined, config: Pick<RungC
 export async function grantWrites(root: string, config: Pick<RungConfig, "project" | "bridge">, now = new Date()): Promise<void> {
   await mkdir(join(root, ".rung"), { recursive: true });
   const grant: WritesGrant = { project: config.project.path, root: resolve(root), ...(config.bridge.host ? { host: config.bridge.host } : {}), since: now.toISOString() };
-  await writeFileAtomic(join(root, WRITES_FILE), JSON.stringify(grant, null, 2) + "\n");
+  await writeFileAtomic(await grantPath(root), JSON.stringify(grant, null, 2) + "\n");
 }
 
 export async function revokeWrites(root: string): Promise<void> {
-  await rm(join(root, WRITES_FILE), { force: true });
+  await rm(await grantPath(root), { force: true });
 }

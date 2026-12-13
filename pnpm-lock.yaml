@@ -166,6 +166,9 @@ importers:
       node-diff3:
         specifier: ^3.1.2
         version: 3.2.1
+      yaml:
+        specifier: ^2.8.1
+        version: 2.9.1
 
 packages:
 

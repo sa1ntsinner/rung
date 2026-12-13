@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BlobStore, sha256 } from "@rung/core";
@@ -60,6 +60,25 @@ describe("download handover", () => {
     const reverted = await handover({ root, device: "PLC_1", objects });
     expect(reverted).not.toMatch(/object\(s\) differ/);
     expect(reverted).toMatch(/Files match the last base.*TIA Portal agreement is unknown/);
+  });
+
+  it("keeps the request inside the workspace even when .rung is a junction", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rung-handover-"));
+    const outside = mkdtempSync(join(tmpdir(), "rung-outside-"));
+    symlinkSync(outside, join(root, ".rung"), "junction");
+    await handover({ root, device: "PLC_1" });
+    expect(existsSync(join(outside, "download-request.md"))).toBe(false);
+  });
+
+  it("does not confirm agreement from a mirrored folder outside the workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rung-handover-"));
+    const outside = mkdtempSync(join(tmpdir(), "rung-outside-"));
+    symlinkSync(outside, join(root, "plc"), "junction");
+    writeFileSync(join(outside, "Pump.scl"), "base\n");
+    const path = "plc/Pump.scl";
+    const baseId = await new BlobStore(root).put(JSON.stringify([{ path, role: "primary", hash: sha256("base\n") }]));
+    const md = await handover({ root, device: "PLC_1", objects: [{ path, status: "synced", baseId }] });
+    expect(md).toContain("1 object(s) differ");
   });
 
   it("says so when the workspace is not a git repository", async () => {

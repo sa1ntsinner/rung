@@ -44,6 +44,7 @@ export const ErrorCodes = {
   PROJECT_IN_USE: "PROJECT_IN_USE",
   PASSWORD_REQUIRED: "PASSWORD_REQUIRED",
   TLS_UNTRUSTED: "TLS_UNTRUSTED",
+  PATH_TOO_LONG: "PATH_TOO_LONG",
   // client-side only
   BRIDGE_EXITED: "BRIDGE_EXITED",
   TIMEOUT: "TIMEOUT",
@@ -217,6 +218,8 @@ export interface ExportResult {
   /** Import warnings that apply even if the workspace skips its follow-up compile. */
   startValueWarnings?: string[];
   startValueChanges?: string[];
+  /** An import's answer: what TIA Portal reset on a source import that the bridge could not check or put back. */
+  sourceWarnings?: string[];
 }
 
 export interface XRefEntry {

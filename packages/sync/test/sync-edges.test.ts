@@ -137,6 +137,44 @@ describe("sync and watch: the edges", () => {
     } finally { await t.state.close(); }
   });
 
+  // seen live on V20: TIA Portal takes a declared number another block has, and the next compile moved the
+  // automatically numbered original; a source naming its block FC 10 replaces whatever block has that number
+  it("a copied file that declares another block's number is not sent; the preview says so first", async () => {
+    const t = await fixture();
+    try {
+      const sd = (name: string, number?: number) => `{\n    S7_Optimized := "TRUE";\n    S7_Language := "LAD";\n${number ? `    S7_BlockNumber := "${number}"\n` : ""}}\nFUNCTION "${name}" : Void\nEND_FUNCTION\n`;
+      t.bridge.add(addr("Interlock"), { form: "s7dcl", language: "LAD", number: 10, content: sd("Interlock") });
+      t.bridge.add(addr("Counter"), { form: "xml", language: "LAD", blockType: "FB", number: 3, content: '<Document><SW.Blocks.FB ID="0"><AttributeList><Name>Counter</Name><Number>3</Number></AttributeList></SW.Blocks.FB></Document>\n' });
+      await t.pass();
+      const dir = join(t.root, "plc/PLC_1/blocks");
+      writeFileSync(join(dir, "Copy.s7dcl"), sd("Copy", 10));
+      writeFileSync(join(dir, "CounterCopy.xml"), readFileSync(join(dir, "Counter.xml"), "utf8").replace("<Name>Counter</Name>", "<Name>CounterCopy</Name>"));
+      writeFileSync(join(dir, "FC10.scl"), "FUNCTION FC 10 : Void\nBEGIN\nEND_FUNCTION\n");
+      // two new files with one number: neither goes, TIA Portal has no block of it yet
+      writeFileSync(join(dir, "One.s7dcl"), sd("One", 20));
+      writeFileSync(join(dir, "Two.s7dcl"), sd("Two", 20));
+      // a free number, and a block's own number, are fine
+      writeFileSync(join(dir, "Free.s7dcl"), sd("Free", 21));
+      writeFileSync(join(dir, "Interlock.s7dcl"), sd("Interlock", 10));
+
+      const preview = await syncOnce(t.root, t.bridge, t.state, { config: t.config, preview: true });
+      const taken = (r: typeof preview) => r.diagnostics.filter((d) => d.code === "NUMBER_TAKEN");
+      expect(taken(preview).map((d) => d.path).sort()).toEqual(["plc/PLC_1/blocks/Copy.s7dcl", "plc/PLC_1/blocks/CounterCopy.xml", "plc/PLC_1/blocks/FC10.scl", "plc/PLC_1/blocks/One.s7dcl", "plc/PLC_1/blocks/Two.s7dcl"]);
+      expect(preview.plan!.entries.filter((e) => e.action === "create").map((e) => e.path)).toEqual(["plc/PLC_1/blocks/Free.s7dcl"]);
+      expect(preview.plan!.entries.find((e) => e.path.endsWith("/Copy.s7dcl"))).toMatchObject({ action: "conflict", detail: "not sent: FC10 is Interlock in TIA Portal" });
+      const copy = taken(preview).find((d) => d.path.endsWith("Copy.s7dcl"))!.message;
+      expect(copy).toContain('Copy declares FC10 (S7_BlockNumber := "10"), but FC10 is Interlock in TIA Portal');
+      expect(copy).toContain("Write a free FC number in the file instead");
+      expect(taken(preview).find((d) => d.path.endsWith("CounterCopy.xml"))!.message).toContain("FB3 is Counter in TIA Portal");
+      expect(taken(preview).find((d) => d.path.endsWith("FC10.scl"))!.message).toContain("TIA Portal would replace Interlock");
+      expect(taken(preview).find((d) => d.path.endsWith("One.s7dcl"))!.message).toContain("plc/PLC_1/blocks/Two.s7dcl declares FC20 too");
+
+      const r = await t.pass();
+      expect(t.bridge.imports.sort()).toEqual([addr("Free"), addr("Interlock")]);
+      expect(taken(r)).toHaveLength(5);
+    } finally { await t.state.close(); }
+  });
+
   it("a path with a space is quoted in the command a message suggests", async () => {
     const t = await fixture();
     try {

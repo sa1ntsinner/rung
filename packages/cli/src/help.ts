@@ -81,7 +81,7 @@ const DETAIL: Record<string, string> = {
   "confirm-stdin": "for editors: show the prepared change and read the confirmation on stdin",
   "parent-stdio": "for editors: stop when the editor closes stdin",
   release: "close the project only in rung's background keeper; stop watch on success", "session.save": "save unsaved changes before releasing the project", discard: "release without saving; unsaved TIA changes are lost (requires --release, excludes --save)",
-  "sync.preview": "show the next sync without changing files or TIA Portal", json: "complete machine-readable report",
+  "sync.preview": "show the next sync without changing files or TIA Portal", json: "complete machine-readable report; when rung cannot run, { \"error\": { \"code\", \"message\" } } with the same exit code",
   filter: "a part of a test file's path or of a case's name (any letter case), or a block name",
   case: "exactly one case: its test file and its place among the file's cases, from 0 (tests/motor.test.yaml#2)", writes: "turn writes to TIA Portal on (rung writes off stops them)",
   ours: "keep your file", theirs: "take TIA Portal's version", merged: "use the file you merged; remove its conflict markers first",
@@ -110,7 +110,7 @@ const DETAIL: Record<string, string> = {
 };
 /** What the exit code means, for the commands scripts and CI read it from. */
 const EXIT: Record<string, string> = {
-  sync: "0 done (also with writes off and edits waiting), 1 rung could not run, 2 needs attention: a conflict, a refused import, a compile error or another warning",
+  sync: "0 done (also with writes off and edits waiting), 1 rung could not run (with --json: an error object on stdout), 2 needs attention: a conflict, a refused import, a compile error or another warning",
   watch: "1 rung could not start; otherwise runs until Ctrl+C",
   status: "0 nothing open, 2 a conflict or a compile error stands",
   compile: "0 clean, 1 rung could not run, 2 compile errors, or scratch start values changed or could not be checked",
@@ -125,6 +125,7 @@ const EXIT: Record<string, string> = {
   who: "0 answered (also when nothing uses the name), 1 no tag, DB member or variable of that name",
   backup: "0 archived, 1 not archived",
   writes: "0",
+  format: "0 done, 1 a file was left as it is because it does not parse (stderr names it), or with --check a file would change",
 };
 
 export function commandHelp(cmd: string, options: readonly string[], help: string): string {

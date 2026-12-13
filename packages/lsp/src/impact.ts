@@ -5,7 +5,7 @@
 // the FB that holds one changes its own layout); the unit tests that name what went.
 import { readFile, readdir } from "node:fs/promises";
 import { join, relative } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileUri, sourcePath } from "./fileUri.js";
 import { BlobStore, type ObjectState } from "@rung/core";
 import type { BlockModel, VarDecl } from "./parser.js";
 import { callSites } from "./calls.js";
@@ -116,7 +116,7 @@ function instancesOf(index: WorkspaceIndex, fb: string, from: string, seen = new
 
 /** The text TIA Portal has of a workspace file (its base, the last synced version); undefined when never synced. */
 export async function baseText(root: string, uri: string): Promise<string | undefined> {
-  const rel = relative(root, fileURLToPath(uri)).replace(/\\/g, "/");
+  const rel = relative(root, sourcePath(uri)).replace(/\\/g, "/");
   try {
     // read without the writer lock: safe while rung watch runs
     const doc = JSON.parse(await readFile(join(root, ".rung", "state.json"), "utf8")) as { objects: Record<string, ObjectState> };
@@ -131,7 +131,7 @@ export async function baseText(root: string, uri: string): Promise<string | unde
 /** The workspace's unit tests: every *.test.yaml under tests/. */
 export async function workspaceTests(root: string): Promise<{ uri: string; text: string }[]> {
   const names = (await readdir(join(root, "tests"), { recursive: true }).catch(() => [] as string[])).map(String);
-  return Promise.all(names.filter((n) => /\.test\.ya?ml$/i.test(n)).map(async (n) => ({ uri: pathToFileURL(join(root, "tests", n)).href, text: await readFile(join(root, "tests", n), "utf8") })));
+  return Promise.all(names.filter((n) => /\.test\.ya?ml$/i.test(n)).map(async (n) => ({ uri: fileUri(join(root, "tests", n)), text: await readFile(join(root, "tests", n), "utf8") })));
 }
 
 /**

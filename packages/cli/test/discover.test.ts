@@ -10,8 +10,8 @@ import { main } from "../src/main.js";
 import { discoverWorkspace, parseDiscoveryConfig, discoveryForFile } from "../src/discover.js";
 
 const source = (body: string) => `FUNCTION_BLOCK "Motor"\nVAR_INPUT\n Start : Bool;\nEND_VAR\nVAR_OUTPUT\n Running : Bool;\nEND_VAR\nBEGIN\n${body}\nEND_FUNCTION_BLOCK`;
-function fixture(body = "#Running := #Start;") {
-  const dir = mkdtempSync(join(tmpdir(), "rung-discover-"));
+function fixture(body = "#Running := #Start;", prefix = "rung-discover-") {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "blocks"));
   writeFileSync(join(dir, "rung.toml"), 'format = 1\n[project]\npath = "unused.ap20"\ntiaVersion = "V20"\n');
@@ -28,7 +28,7 @@ const config = () => parseDiscoveryConfig("block: Motor\ninputs: { Start: [false
 
 describe("discover on real source revisions", () => {
   it("finds an unwritten latch scenario and exports a test passing on the reference, failing now", async () => {
-    const dir = fixture(), result = await discoverWorkspace(dir, config(), "HEAD");
+    const dir = fixture(undefined, "rung-discover~1-"), result = await discoverWorkspace(dir, config(), "HEAD");
     expect(result.status).toBe("found");
     expect(result.witness?.difference).toMatchObject({ signal: "Running", cycle: 2, before: true, after: false });
     expect(result.reference.commit).toMatch(/^[a-f0-9]{40}$/);

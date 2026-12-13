@@ -70,6 +70,64 @@ const until = async (cond: () => boolean, ms = 15_000) => {
 };
 
 describe("two-way CLI", () => {
+  it("says on every sync how many edits writes off held back: the explanation once, then one short line; watch once a session", async () => {
+    const t = setup();
+    await t.run(["init"]);
+    await t.run(["pull"]);
+    t.out.length = 0;
+    expect(await t.run(["sync"])).toBe(0);
+    expect(t.out.join("")).not.toMatch(/not sent/);
+    writeFileSync(t.file(...motorFile), 'FUNCTION_BLOCK "Fx_Motor"\nBEGIN\n  #a := 2;\nEND_FUNCTION_BLOCK\n');
+    writeFileSync(t.file("plc", "PLC_1", "blocks", "Fx_New.scl"), 'FUNCTION "Fx_New" : Void\nBEGIN\nEND_FUNCTION\n');
+    t.out.length = 0;
+    expect(await t.run(["sync", "--json"])).toBe(0);
+    expect(JSON.parse(t.out.join("")).warnings.map((w: { code: string }) => w.code)).toEqual(["WRITES_OFF", "WRITES_OFF"]);
+    t.out.length = 0;
+    expect(await t.run(["sync"])).toBe(0);
+    expect(t.out.join("")).toContain("Writes to TIA Portal are off, so 2 edits were not sent. They stay in the files; run rung writes on to send them with the next sync.\n");
+    expect(t.out.join("")).not.toMatch(/WRITES_OFF/);
+    const short = "2 edits not sent: writes to TIA Portal are off (rung writes on)\n";
+    for (let i = 0; i < 2; i++) {
+      t.out.length = 0;
+      expect(await t.run(["sync"])).toBe(0);
+      expect(t.out.join("")).toContain(short);
+      expect(t.out.join("")).not.toMatch(/Writes to TIA Portal are off,|WRITES_OFF/);
+    }
+    t.out.length = 0;
+
+    let stop!: () => void;
+    const watching = t.run(["watch"], { stopSignal: new Promise<void>((r) => { stop = r; }) });
+    try {
+      await until(() => t.out.some((line) => line.startsWith("exported")));
+      expect(t.out.join("")).toContain(short);
+      // another held-back edit makes the watch print its pass again, without the line
+      writeFileSync(t.file("plc", "PLC_1", "blocks", "Fx_Other.scl"), 'FUNCTION "Fx_Other" : Void\nBEGIN\nEND_FUNCTION\n');
+      await until(() => t.out.filter((line) => line.startsWith("exported")).length > 1);
+      expect(t.out.join("").match(/not sent/g)).toHaveLength(1);
+      t.out.length = 0;
+      expect(await t.run(["sync"])).toBe(0);
+      expect(t.out.join("")).toContain("3 edits not sent: writes to TIA Portal are off (rung writes on)\n");
+    } finally { stop(); await watching; }
+  });
+
+  it("rung watch says when it sends edits to TIA Portal", async () => {
+    const t = setup();
+    await t.run(["init"]);
+    await t.run(["pull"]);
+    for (const on of [false, true]) {
+      if (on) await t.run(["writes", "on"]);
+      t.out.length = 0;
+      let stop!: () => void;
+      const watching = t.run(["watch"], { stopSignal: new Promise<void>((r) => { stop = r; }) });
+      try {
+        await until(() => t.out.some((line) => line.startsWith("rung watch:")));
+        const banner = t.out.find((line) => line.startsWith("rung watch:"))!;
+        if (on) expect(banner).toContain("writes to TIA Portal on");
+        else expect(banner).not.toContain("writes");
+      } finally { stop(); await watching; }
+    }
+  });
+
   it("keeps local bytes when the bridge process exits after staging an export", async () => {
     const t = setup();
     expect(await t.run(["init"])).toBe(0);
@@ -248,18 +306,30 @@ describe("two-way CLI", () => {
     expect(t.out.join("")).toMatch(/imported 0/);
   });
 
+  it("a rebind back to the first project does not revive its write permission", async () => {
+    const t = setup();
+    expect(await t.run(["init", "--writes"])).toBe(0);
+    const db = t.db() as { project: { path: string } };
+    for (const [index, path] of [PROJECT, "C:\\fx\\Other\\Other.ap20", PROJECT].entries()) {
+      writeFileSync(t.objects, JSON.stringify({ ...db, project: { ...db.project, path } }));
+      expect(await t.run(["init", "--rebind"])).toBe(0);
+      t.out.length = 0;
+      expect(await t.run(["writes"])).toBe(0);
+      expect(t.out.join("")).toContain(index === 0 ? "writes to TIA Portal: on" : "writes to TIA Portal: off.");
+    }
+  });
+
   it("after init nothing is written into TIA Portal until rung writes on; a rebind to another project turns it off again", async () => {
     const t = setup();
     await t.run(["init"]);
-    expect(t.out.join("")).toContain("Writes to TIA Portal are off");
+    expect(t.out.join("")).not.toMatch(/not sent/);
     await t.run(["pull"]);
     writeFileSync(t.file(...motorFile), 'FUNCTION_BLOCK "Fx_Motor"\nbegin\n  #a := 2;\nEND_FUNCTION_BLOCK\n');
     writeFileSync(t.file("plc", "PLC_1", "blocks", "Fx_New.scl"), 'FUNCTION "Fx_New" : Void\nBEGIN\nEND_FUNCTION\n');
     t.out.length = 0;
     expect(await t.run(["sync"])).toBe(0); // writes off is a state the person chose, not a failed run
-    expect(t.out.join("")).toContain("WRITES_OFF");
-    expect(t.out.join("")).toContain("local edit not sent to TIA Portal: writes are off in this workspace (rung writes on)");
-    expect(t.out.join("")).toContain("new file not sent to TIA Portal");
+    expect(t.out.join("")).toContain("Writes to TIA Portal are off, so 2 edits were not sent.");
+    expect(t.out.join("")).not.toContain("WRITES_OFF");
     expect(t.db().objects.map((o) => o.address)).toEqual([MOTOR]);
     expect(t.db().objects[0]!.content).not.toContain("#a := 2;");
     expect(readFileSync(t.file(...motorFile), "utf8")).toContain("#a := 2;"); // the edit stays in the file

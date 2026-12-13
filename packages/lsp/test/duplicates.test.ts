@@ -120,3 +120,27 @@ describe("an instance DB of a block that is not there", () => {
       expect(codes(idx, `file:///w/${f}`), f).not.toContain("error UNKNOWN_DB_TYPE");
   });
 });
+
+describe("block numbers", () => {
+  // seen live on V20: TIA Portal takes a declared number another block has (a copied .s7dcl or SimaticML file)
+  const sd = (name: string, number: number) => `{\n    S7_Language := "LAD";\n    S7_BlockNumber := "${number}"\n}\nFUNCTION "${name}" : Void\nEND_FUNCTION\n`;
+  const xml = (type: string, name: string, number: number) => `<Document><SW.Blocks.${type} ID="0"><AttributeList><Name>${name}</Name><Number>${number}</Number></AttributeList></SW.Blocks.${type}></Document>\n`;
+
+  it("two files of one PLC declaring one number for one kind are an error in both, known without TIA Portal", () => {
+    const idx = new WorkspaceIndex();
+    idx.set("file:///w/plc/PLC_1/blocks/Interlock.s7dcl", sd("Interlock", 10), 0);
+    idx.set("file:///w/plc/PLC_1/blocks/Valves/Copy.s7dcl", sd("Copy", 10), 0);
+    idx.set("file:///w/plc/PLC_1/blocks/Counter.xml", xml("FB", "Counter", 10), 0);
+    idx.set("file:///w/plc/PLC_1/blocks/Data.xml", xml("GlobalDB", "Data", 3), 0);
+    idx.set("file:///w/plc/PLC_1/blocks/Inst.xml", xml("InstanceDB", "Inst", 3), 0);
+    idx.set("file:///w/plc/PLC_2/blocks/Interlock.s7dcl", sd("Interlock", 10), 0);
+    const copy = diagnostics(idx, "file:///w/plc/PLC_1/blocks/Valves/Copy.s7dcl").find((d) => d.code === "DUPLICATE_NUMBER")!;
+    expect(copy).toMatchObject({ severity: "error", message: "FC10 is declared in Interlock.s7dcl too: TIA Portal would give both blocks that number. Write a free FC number in one of the files instead" });
+    expect(idx.docs.get("file:///w/plc/PLC_1/blocks/Valves/Copy.s7dcl")!.text.slice(copy.start, copy.end)).toBe('S7_BlockNumber := "10"');
+    expect(codes(idx, "file:///w/plc/PLC_1/blocks/Interlock.s7dcl")).toContain("error DUPLICATE_NUMBER");
+    // every kind of data block shares one range; an FB10 is not an FC10, nor a block of another PLC
+    expect(codes(idx, "file:///w/plc/PLC_1/blocks/Data.xml")).toContain("error DUPLICATE_NUMBER");
+    expect(codes(idx, "file:///w/plc/PLC_1/blocks/Counter.xml")).not.toContain("error DUPLICATE_NUMBER");
+    expect(codes(idx, "file:///w/plc/PLC_2/blocks/Interlock.s7dcl")).not.toContain("error DUPLICATE_NUMBER");
+  });
+});

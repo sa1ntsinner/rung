@@ -88,7 +88,7 @@ export async function buildReport(input: ReportInput): Promise<string> {
 
 export async function cmdReport(dir: string, io: Io): Promise<number> {
   const { whitelistHere } = await import("./setup.js");
-  const checks = await runChecks(realProbes(io.env, () => whitelistHere(io.env), installKind(io.env)));
+  const checks = await runChecks(realProbes(io.env, (inventory) => whitelistHere(io.env, inventory), installKind(io.env)));
   io.stdout(await buildReport({ dir, checks, platform: process.platform, release: osRelease(), node: process.version, home: io.env.USERPROFILE ?? io.env.HOME ?? "" }));
   return 0;
 }

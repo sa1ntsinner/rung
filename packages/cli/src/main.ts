@@ -3,12 +3,15 @@ import { cmdDiscover } from "./discover.js";
 import { cmdRetrieve, cmdUpgrade, olderProjectHint, retrieveArchive } from "./upgrade.js";
 import { parseArgs } from "node:util";
 import { spawn } from "node:child_process";
-import { readFile, readdir, writeFile, appendFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { lstat, readFile, readdir, rm, writeFile, appendFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CONFIG_FILE,
   ENGINEERING_VERSIONS,
+  OPENNESS_GROUP_FIX,
+  OPENNESS_INSTALL_FIX,
   StateStore,
   WorkspaceError,
   assertPlcWritable,
@@ -17,7 +20,11 @@ import {
   grantWrites,
   loadConfig,
   readWrites,
+  revokeWrites,
   saveConfig,
+  tiaOpennessVersions,
+  tiaPortalVersions,
+  windowsInventory,
   writeFileAtomic,
   writesGranted,
   type EngineeringVersion,
@@ -67,7 +74,7 @@ import { cmdAgentMode, runAgentCommand } from "./agentMode.js";
 
 export type { Io } from "./common.js";
 
-export const VERSION = "0.3.7";
+export const VERSION = "0.3.8";
 
 export const HELP = `rung ${VERSION}: PLC code in your editor, with TIA Portal in step
 
@@ -259,11 +266,17 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
   }
   // checked before anything starts: --from-plc changes the project, so a bad argument must stop rung before that
   const wanted = v.tia as string | undefined;
-  if (wanted !== undefined && !ENGINEERING_VERSIONS.includes(wanted as EngineeringVersion)) throw new WorkspaceError("BAD_ARGUMENT", `unsupported version ${wanted} (V18, V19, V20, V21 or CODESYS)`);
+  const extension = /\.ap(\d+)(?:_\d+)?$/i.exec(String(v.project ?? ""));
+  for (const version of [wanted, extension ? `V${extension[1]}` : undefined]) {
+    if (version !== undefined && !ENGINEERING_VERSIONS.includes(version as EngineeringVersion)) throw new WorkspaceError("BAD_ARGUMENT", `unsupported version ${version} (V18, V19, V20, V21 or CODESYS)`);
+  }
   // a .project file is CODESYS: rung relays to its bridge script inside CODESYS (codesys.ts)
   const codesys = !!v.project && /\.project$/i.test(String(v.project)) && !io.env.RUNG_BRIDGE;
   // the bridge of the project's own TIA Portal opens it: a .ap19 needs V19's Openness
-  const opener = tiaOf(wanted ?? (v.project ? tiaOfProject(String(v.project)) : undefined));
+  const projectVersion = v.project ? tiaOfProject(String(v.project)) : undefined;
+  if (projectVersion && wanted && wanted !== projectVersion)
+    throw new WorkspaceError("BAD_ARGUMENT", `This project needs TIA Portal ${projectVersion}. Run rung init again without --tia.`);
+  const opener = tiaOf(wanted ?? projectVersion);
   const bridge = codesys
     ? codesysBridgeCommand(resolve(io.cwd, String(v.project)))
     : io.env.RUNG_BRIDGE
@@ -292,6 +305,16 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
   // --host: TIA Portal runs on another PC (this one is Linux or macOS); the bridge starts there over ssh
   const host = v.host as string | undefined;
   if (host && (codesys || !v.project)) throw new WorkspaceError("BAD_ARGUMENT", "rung init --host needs --project <path of the project on that PC>");
+  if (!host && !codesys && !io.env.RUNG_BRIDGE && process.platform === "win32") {
+    const inventory = await windowsInventory();
+    const installed = tiaPortalVersions(inventory);
+    const openness = tiaOpennessVersions(inventory, existsSync);
+    if (v.project && installed.includes(opener) && !openness.includes(opener))
+      throw new BridgeError("OPENNESS_MISSING", `TIA Portal ${opener} Openness is missing. ${OPENNESS_INSTALL_FIX}`);
+    if (v.project && installed.length && !installed.includes(opener) && !openness.includes(opener))
+      throw new BridgeError("TIA_VERSION_MISSING", `Install TIA Portal ${opener} with Openness to open this project.`);
+    if (inventory?.inOpennessGroup === false) throw new BridgeError("OPENNESS_GROUP", OPENNESS_GROUP_FIX);
+  }
   const password = fromPlc && await plcPassword(dir, fromPlc.address, io.env, webApiPrompt(io), host);
   const client = host
     ? await remoteBridge(host, "", args.slice(bridge.args.length), opener, io)
@@ -330,18 +353,17 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
       ? { ...previous, project: { path: info.path, tiaVersion: tia as EngineeringVersion }, devices, bridge: rebound! }
       : // the bridge that comes with rung is found at run time; only an explicit RUNG_BRIDGE is written down
         { ...defaultConfig(info.path, tia as EngineeringVersion, io.env.RUNG_BRIDGE ? bridge.command : "", devices), bridge: host ? { command: "", args: [], host } : io.env.RUNG_BRIDGE ? { command: bridge.command, args: bridge.args } : { command: "", args: [] } };
-    // Take the state lock before touching rung.toml so config and state never disagree about the binding.
-    // devices = [] means "all PLCs" and is stored as such, so adding a PLC later does not break the binding.
-    const state = await StateStore.open(dir, { projectPath: info.path, tiaVersion: tia, devices }, { rebind: !!v.rebind });
-    try {
-      await saveConfig(dir, config);
-      // writes into the project start off unless asked for: a rebind to another project or host leaves the old right behind
-      if (v.writes || fresh) await grantWrites(dir, config);
-    } finally {
-      await state.close();
-    }
+    // Appending to a link could change another file. Check before creating the binding or a write grant.
     const gi = join(dir, ".gitignore");
-    const current = (await exists(gi)) ? await readFile(gi, "utf8") : "";
+    const entry = await lstat(gi).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+      return undefined;
+    });
+    if (entry && (!entry.isFile() || entry.nlink > 1))
+      throw new WorkspaceError("BAD_ARGUMENT", `rung init needs a regular, unlinked file at ${gi}`);
+    const current = entry ? await readFile(gi, "utf8") : "";
+    // The support files come before the binding: when one cannot be written nothing is bound yet, and a retry finds
+    // the lines already there.
     // .rung/ is machine state; a conflict's helper files are not part of the project either
     const ignore = [".rung/", "*.conflict", "*.tia"].filter((l) => !current.split(/\r?\n/).includes(l));
     if (ignore.length) await appendFile(gi, (current && !current.endsWith("\n") ? "\n" : "") + ignore.join("\n") + "\n");
@@ -351,11 +373,33 @@ async function cmdInit(dir: string, v: Record<string, unknown>, io: Io): Promise
     // setting git merges these files as text, as before
     if (!(await exists(ga))) await writeFile(ga, "* text=auto eol=lf\n*.scl merge=rung\n*.db merge=rung\n*.udt merge=rung\n*.test.yaml merge=rung\n");
     if (!(await exists(join(dir, "AGENTS.md")))) await writeFile(join(dir, "AGENTS.md"), await agentsTemplate(info.path));
+    // Take the state lock before touching rung.toml so config and state never disagree about the binding.
+    // devices = [] means "all PLCs" and is stored as such, so adding a PLC later does not break the binding.
+    const state = await StateStore.open(dir, { projectPath: info.path, tiaVersion: tia, devices }, { rebind: !!v.rebind });
+    // state.json is written last: when a step before it fails, rung.toml and the grant go back to what they were
+    const oldConfig = await readFile(cfgPath).catch(() => undefined);
+    const oldGrant = await readWrites(dir);
+    try {
+      // A grant survives only a rebind to the same project and host. Otherwise going
+      // back to a previous binding could silently turn writes on again.
+      if (oldGrant && (!previous || !writesGranted(oldGrant, previous) || !writesGranted(oldGrant, config))) await revokeWrites(dir);
+      if (v.writes || fresh) await grantWrites(dir, config);
+      await saveConfig(dir, config);
+      await state.flush();
+    } catch (e) {
+      await (oldConfig ? writeFileAtomic(cfgPath, oldConfig) : rm(cfgPath, { force: true })).catch(() => undefined);
+      await (oldGrant
+        ? grantWrites(dir, { project: { path: oldGrant.project }, bridge: { host: oldGrant.host } } as Pick<RungConfig, "project" | "bridge">, new Date(oldGrant.since))
+        : v.writes || fresh ? revokeWrites(dir) : Promise.resolve()
+      ).catch(() => undefined);
+      await state.discard();
+      throw e;
+    } finally {
+      await state.close();
+    }
     io.stdout(`Bound ${dir} to ${info.path} (${tia}, devices: ${(devices.length ? devices : info.devices).join(", ")}).\n`);
     const writing = config.sync.import === "auto" && writesGranted(await readWrites(dir), config);
     if (writing) io.stdout(`Writes to TIA Portal are on for ${config.project.path}; rung writes off stops them.\n`);
-    else if (config.sync.import === "auto")
-      io.stdout("Writes to TIA Portal are off: rung pull and rung watch bring the project into files, your edits stay in the files. When you want rung to send them: rung writes on\n");
     io.stdout("Next: rung pull\n");
     // TIA Portal makes Main in LAD; in a project of SCL it is replaced, not converted
     if (fresh) io.stdout("Main comes in LAD (blocks/Main.xml). For Main in SCL: write blocks/Main.scl, delete Main.xml, rung confirm-delete it, then rung sync\n");
@@ -461,8 +505,8 @@ export function serverNote(cmd: string, terminal: boolean): string | undefined {
 
 /** rung init has no rung.toml yet: what to do next is about the project it was given, or should be given. */
 function initHint(code: string, project: boolean): string | undefined {
-  if (code === "NO_PROJECT" && project) return "Check the path: --project is the project file (.ap20) with its full path.";
-  if (code === "NO_PROJECT" || code === "TIA_NOT_RUNNING") return "Open the project in TIA Portal, or name it: rung init --project <path to the .ap20> (rung then opens it in a TIA Portal without window).";
+  if (code === "NO_PROJECT" && project) return "Check that the full path points to your TIA Portal project file.";
+  if (code === "NO_PROJECT" || code === "TIA_NOT_RUNNING") return 'Run rung init --project "<path to your TIA Portal project file>".';
   return undefined;
 }
 
@@ -721,6 +765,15 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
     await new Promise<void>(() => {}); // runs until the editor closes the connection
   }
   const dir = resolve(io.cwd, cmd === "live"||cmd==="trace" ? ((v.dir as string | undefined) ?? ".") : (target ?? "."));
+  // a --json command that fails before it printed its result still answers in JSON: { "error": { code, message } }
+  let answered = false;
+  if (v.json) {
+    const stdout = io.stdout;
+    io = { ...io, stdout: (s) => { answered = true; stdout(s); } };
+  }
+  const jsonError = (code: string, message: string, details?: Record<string, unknown>) => {
+    if (v.json && !answered) io.stdout(JSON.stringify({ error: { code, message, ...(details ? { details } : {}) } }, null, 2) + "\n");
+  };
   try {
     if (commandAction(positionals, argv)) assertHuman(io.env, commandAction(positionals, argv));
     const mutating = ["download", "upload", "confirm-delete", "rename"].includes(cmd)
@@ -1099,17 +1152,19 @@ async function mainCommand(argv: string[], io: Io): Promise<number> {
       // the bridge's own words for "started without the right to import" mean nothing to a person running rung
       const message = e.code === "READ_ONLY" && /--allow-import/.test(e.message) ? "TIA Portal was not changed: this workspace may not write into it now" : e.message;
       io.stderr(`rung: ${e.code}: ${message}\n`);
+      jsonError(String(e.code), message, e instanceof WorkspaceError ? e.details : undefined);
       if (/support packages are missing/i.test(message)) io.stderr("hint: Install them in TIA Portal under Options > Support packages (they come from Siemens Industry Online Support), then run the command again.\n");
       if (e.code === "PLC_READ_ONLY") return 2;
       // a bridge TIA Portal knows does not wait for the "Openness access" question: TIA was slow, not asking
       const slow = e.code === "TIMEOUT" && (await whitelistStatus(bridgeExecutable(io.env)).catch(() => "unknown")) === "ok";
       const hint = slow ? "TIA Portal took longer than rung waited. Opening a project in a TIA Portal without window can take minutes after a reboot or for a new project; run the command again." : ((cmd === "init" ? initHint(String(e.code), !!v.project) : undefined) ?? HINTS[e.code]);
-      if (hint) io.stderr(`hint: ${hint}\n`);
+      if (hint && !(e.code === "ACCESS_DENIED" && message.includes("Run: rung setup openness"))) io.stderr(`hint: ${hint}\n`);
       return 1;
     }
     const file = fileErrorText(e);
     if (file) {
       io.stderr(file);
+      jsonError(String((e as NodeJS.ErrnoException).code), file.split("\n")[0]!.replace(/^rung: /, ""));
       return 1;
     }
     throw e;

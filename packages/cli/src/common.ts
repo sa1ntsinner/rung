@@ -37,7 +37,7 @@ export interface Io {
 
 export const HINTS: Record<string, string> = {
   ACCESS_DENIED:
-    'Register rung with TIA Portal Openness once: rung setup openness (it asks for administrator rights). If that is done, your Windows user must be in the local group "Siemens TIA Openness" (as admin: net localgroup "Siemens TIA Openness" %USERNAME% /add, then sign out and in).',
+    'Run rung check on the TIA Portal PC to check the bridge registration and your membership in "Siemens TIA Openness".',
   TIA_NOT_RUNNING: "Start TIA Portal and open the project first.",
   TIMEOUT:
     "TIA Portal did not answer. It may be waiting for an \"Openness access\" confirmation (look at the TIA Portal window; a TIA Portal without window cannot show it). Register the bridge once with: rung setup openness",

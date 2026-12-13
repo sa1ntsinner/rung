@@ -10,6 +10,7 @@ export type TokenKind =
   | "number" // 12, 1.5e3, 16#FF, T#1s, DINT#5, ...
   | "absolute" // %I0.0, %DB1.DBX0.0, %MW10
   | "op" // := => <= >= <> ** .. and single-character operators/punctuation
+  | "regionName" // free text to the end of a REGION or END_REGION line
   | "pragma" // { ... } attribute list
   | "comment"
   | "eof";
@@ -49,6 +50,7 @@ export function lex(src: string, opts: LexOptions = {}): { tokens: Token[]; erro
   const tokens: Token[] = [];
   const errors: LexError[] = [];
   const n = src.length;
+  let inBody = false;
   let i = 0;
   const push = (kind: TokenKind, start: number, end: number) => {
     const text = src.slice(start, end);
@@ -191,6 +193,22 @@ export function lex(src: string, opts: LexOptions = {}): { tokens: Token[]; erro
         continue;
       }
       push("ident", start, i);
+      // A caption can contain punctuation, quotes and even END_FUNCTION. Keep it
+      // as one token so the formatter can verify it without parsing it as SCL.
+      const word = tokens[tokens.length - 1]!.upper;
+      if (word === "BEGIN") inBody = true;
+      else if (word === "END_FUNCTION" || word === "END_FUNCTION_BLOCK" || word === "END_ORGANIZATION_BLOCK" || word === "END_DATA_BLOCK") inBody = false;
+      if (inBody && !opts.nestedComments && (word === "REGION" || word === "END_REGION") &&
+          !src.slice(src.lastIndexOf("\n", start - 1) + 1, start).trim()) {
+        const eol = src.indexOf("\n", i);
+        const end = eol < 0 ? n : eol;
+        const name = src.slice(i, end).trim();
+        if (name && !name.startsWith(":=")) {
+          const at = src.indexOf(name, i);
+          push("regionName", at, at + name.length);
+          i = end;
+        }
+      }
       continue;
     }
     const two = src.slice(i, i + 2);
