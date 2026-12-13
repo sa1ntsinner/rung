@@ -16,7 +16,7 @@ import { UsagesView } from "./views/usagesView";
 import { registerCommands } from "./commands";
 import { Args } from "./core/args";
 import { plcReadOnly } from "./core/rungToml";
-import { addToUserPath, chooseRung, installBundledRung, onPath, rungVersion } from "./bundled";
+import { addToUserPath, chooseRung, installBundledRung, onPath, rungVersion, versionDir } from "./bundled";
 import { buildInvocation, findExecutable } from "./core/exec";
 import { isFile, isFileOnPath } from "./workspace";
 import { Lsp } from "./lsp";
@@ -133,6 +133,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
   const version = shim ? (await readFile(join(context.extensionPath, "rung", "VERSION"), "utf8").catch(() => "")).trim() : "";
   const choice = chooseRung({ setting, ...(shim ? { bundled: { shim, version } } : {}), ...(onPathRung ? { onPath: onPathRung } : {}) });
   RungCli.bundled = shim && choice.command[0] === shim ? shim : undefined;
+  RungCli.bundledRuntime = RungCli.bundled ? join(RungCli.bundledBase, versionDir(version || "0")) : undefined;
   if (choice.note) out.info(choice.note);
 
   const project = new ProjectView(ws);
@@ -142,28 +143,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
   const activity = new Activity();
   context.subscriptions.push(events, events.onEvent(({ event, params, at }) => activity.event(event, params, at)));
   context.subscriptions.push(plc.listen(events));
-  // rung watch waits for the person after an Openness refusal: one notification with the fix, not a retry loop
-  let accessAsked = false;
+  const accessAsked = new Set<string>();
   context.subscriptions.push(
     events.onEvent(({ event, params }) => {
       const p = params as { blocked?: boolean; code?: string };
-      if (event !== "error" || !p?.blocked || p.code !== "ACCESS_DENIED" || accessAsked) return;
-      accessAsked = true;
-      void (async () => {
-        const register = "Register rung with Openness";
-        const pick = await vscode.window.showWarningMessage(
-          "rung cannot reach TIA Portal yet: its bridge is not registered with TIA Portal Openness.",
-          { detail: "Registering it once asks for administrator rights. If it is registered already, your Windows user must be in the group \"Siemens TIA Openness\"." },
-          register,
-          "Show Output",
-        );
-        if (pick === "Show Output") out.show();
-        if (pick === register) {
-          await cli.run(FIXES.whitelist!.args);
-          await cli.capture(["sync"], { quiet: true }); // the waiting watch tries again
-        }
-        accessAsked = false;
-      })();
+      const root = ws.root;
+      if (!root || !vscode.workspace.isTrusted) return;
+      if (event === "report") accessAsked.delete(root);
+      if (event !== "error" || !p?.blocked || p.code !== "ACCESS_DENIED" || accessAsked.has(root)) return;
+      accessAsked.add(root);
+      const host = ws.config?.bridgeHost;
+      const action = host ? "Show Watch Terminal" : "Check Environment";
+      void vscode.window.showWarningMessage(`TIA Portal${host ? ` on ${host}` : ""} denied Openness access.`, action).then((pick) => {
+        if (!pick || ws.root !== root) return;
+        if (host) watch.show();
+        else void vscode.commands.executeCommand("rung.env.refresh");
+      });
     }),
   );
   const statusBar = new StatusBar(ws, watch, online, activity, events);
@@ -171,7 +166,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
   const activityView = new ActivityView(ws, activity, events);
   const changes = new ChangesView(ws, cli, events);
   const decorations = new ObjectDecorations(ws);
-  const environment = new EnvironmentView(cli);
+  const environment = new EnvironmentView(cli, ws);
   const monitor = new Monitor(ws, cli, out, access);
   why.captured = () => monitor.captured;
   context.subscriptions.push(monitor.onDidChange(() => why.invalidateCapture()));
@@ -230,7 +225,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
       await environment.refresh();
     }),
     vscode.commands.registerCommand("rung.env.fix", async (item?: CheckItem) => {
-      const fix = item && FIXES[item.id];
+      const fix = item?.status === "missing" && FIXES[item.id];
       if (!fix) return;
       await cli.run(fix.args, { terminal: "rung setup", icon: "tools" });
       await environment.refresh();
@@ -265,10 +260,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<RungEx
 
   // Optional compile on save; with rung watch running, watch imports and compiles the change itself.
   let compiling = false;
+  const offerWrites = () => {
+    const root = ws.root;
+    if (!root || !vscode.workspace.isTrusted || ws.writes !== "off" || ws.config?.tiaVersion === "CODESYS" || plcReadOnly(ws.config)) return;
+    const key = `rung.writesNotice:${process.platform === "win32" ? root.toLowerCase() : root}`;
+    if (context.globalState.get(key)) return;
+    void context.globalState.update(key, true);
+    const action = "Turn On Writes";
+    void vscode.window.showInformationMessage("Writes to TIA Portal are off. Your edits stay in the files.", action).then((pick) => {
+      if (pick === action && ws.root === root) return vscode.commands.executeCommand("rung.writes.on");
+    });
+  };
   context.subscriptions.push(
+    events.onEvent(({ event, params }) => {
+      const report = params as { warnings?: { code: string }[] };
+      if (event === "report" && report.warnings?.some(w => w.code === "WRITES_OFF")) offerWrites();
+    }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
+      const o = doc.uri.scheme === "file" ? ws.objectAt(doc.uri.fsPath) : undefined;
+      if (o && !o.readOnly && o.path === ws.rel(doc.uri.fsPath)) offerWrites();
       if (compiling || doc.languageId !== "scl" || !readSettings().compileOnSave || !ws.hasConfig || ws.watching) return;
-      const o = ws.objectAt(doc.uri.fsPath);
       if (!o || o.readOnly) return;
       compiling = true;
       void cli

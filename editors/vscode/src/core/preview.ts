@@ -56,7 +56,8 @@ export function describe(e: PlanEntry): { label: string; description: string } {
     case "remove":
       return { label: file, description: "deleted in TIA Portal: the file goes" };
     case "conflict":
-      return { label: file, description: "changed here and in TIA Portal on the same lines: nothing is sent" };
+      // a hand rename, a file git brought back or a block number taken are held back too: rung says which
+      return { label: file, description: e.detail ?? "changed here and in TIA Portal on the same lines: nothing is sent" };
     case "pending-delete":
       return { label: file, description: "deleted here: rung confirm-delete deletes it in TIA Portal" };
   }

@@ -11,6 +11,7 @@ export class Lsp implements vscode.Disposable {
   private client: LanguageClient | undefined;
   /** The workspace the running server indexes. */
   private root: string | undefined;
+  private folders = "";
   private readonly sub: vscode.Disposable;
   private trustWait: vscode.Disposable | undefined;
   private readonly reverts: vscode.Disposable;
@@ -24,7 +25,7 @@ export class Lsp implements vscode.Disposable {
   ) {
     // another folder chosen (or the chosen one gone): the server follows, so it never answers for a different project
     this.sub = ws.onDidChange(() => {
-      if (this.client && ws.root !== this.root) void this.restart();
+      if (this.client && (ws.root !== this.root || this.folders !== this.folderList())) void this.restart();
     });
     // unsaved edits of a deleted file thrown away (Don't Save): VS Code keeps the document a few minutes more, and the
     // server its text, so Problems would list a file that is gone. The server drops it now; saved, it is back.
@@ -37,6 +38,10 @@ export class Lsp implements vscode.Disposable {
 
   start(): Promise<void> {
     return this.serial(() => this.startNow());
+  }
+
+  private folderList(): string {
+    return JSON.stringify(vscode.workspace.workspaceFolders?.map((folder) => folder.uri.toString()) ?? []);
   }
 
   private serial(fn: () => Promise<void>): Promise<void> {
@@ -54,13 +59,14 @@ export class Lsp implements vscode.Disposable {
     // a second start while one runs: the server is there already
     if (this.client) return;
     this.root = this.ws.root;
+    this.folders = this.folderList();
     const inv = this.cli.invocation(["lsp", "--stdio"]);
     // No `transport`: stdio is the default, and TransportKind.stdio would append a second "--stdio"
     // after the verbatim cmd.exe line of a rung.cmd shim.
     const serverOptions: ServerOptions = {
       command: inv.file,
       args: inv.args,
-      options: { cwd: this.ws.root, ...(inv.shell ? { windowsVerbatimArguments: true } : {}) } as never,
+      options: { cwd: this.ws.root, ...(inv.env ? { env: { ...process.env, ...inv.env } } : {}), ...(inv.shell ? { windowsVerbatimArguments: true } : {}) } as never,
     };
     const clientOptions: LanguageClientOptions = {
       // TwinCAT sources stay XML-highlighted; the server reads the ST inside their CDATA sections.

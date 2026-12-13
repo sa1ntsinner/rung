@@ -1,0 +1,7 @@
+{
+  "name": "rung-golden-test",
+  "publisher": "rung-test",
+  "version": "0.0.0",
+  "engines": { "vscode": "^1.101.0" },
+  "private": true
+}

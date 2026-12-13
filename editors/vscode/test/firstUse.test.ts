@@ -38,6 +38,24 @@ describe("first use: Open TIA Project", () => {
     expect(preflight(good, "V19")).toMatchObject({ ok: false, message: expect.stringMatching(/TIA Portal V19 is not installed.*V20, V21/) });
   });
 
+  it("requires Openness for the selected version and uses the fix from rung check", () => {
+    const fix = 'In TIA Portal setup, choose Modify and select "TIA Openness".';
+    const items = good.map(i => i.id === "openness" ? item(i.id, "warn", "V20", fix) : i);
+    expect(preflight(items, "V21")).toEqual({ ok: false, message: `TIA Portal V21 Openness is missing. ${fix}` });
+    expect(preflight(items, "V20")).toEqual({ ok: true });
+  });
+
+  it("does not claim the user is out of the group when the check could not tell", () => {
+    const items = good.map(i => i.id === "openness-group" ? item(i.id, "warn") : i);
+    expect(preflight(items, "V21")).toEqual({ ok: true });
+  });
+
+  it("does not offer to register a bridge that rung check could not find", () => {
+    const fix = "Reinstall the rung extension in VS Code";
+    const items = good.map(i => i.id === "whitelist" ? item(i.id, "warn", "bridge missing", fix) : i);
+    expect(preflight(items, "V21")).toEqual({ ok: true });
+  });
+
   it("with no TIA Portal at all, says so and names the two ways on, whatever the project's version", () => {
     const none = [item("tia", "missing"), item("openness", "na")];
     const message = "TIA Portal is not installed on this PC. Install TIA Portal V20 with Openness here, or choose TIA Portal on another PC (ssh) when you open the project.";
@@ -46,12 +64,13 @@ describe("first use: Open TIA Project", () => {
   });
 
   it("stops when the Windows user is not in the Openness group: that needs an administrator and a new sign-in", () => {
-    const r = preflight([...good.filter((i) => i.id !== "openness-group"), item("openness-group", "missing", undefined, "an administrator adds you")], "V20");
-    expect(r).toMatchObject({ ok: false, message: expect.stringMatching(/Siemens TIA Openness.*sign out and in/) });
+    const fix = 'Ask an administrator to add your Windows account to the local group "Siemens TIA Openness", then sign out and back in.';
+    const r = preflight([...good.filter((i) => i.id !== "openness-group"), item("openness-group", "missing", undefined, fix)], "V20");
+    expect(r).toEqual({ ok: false, message: fix });
   });
 
   it("offers the whitelist fix but does not stop for it", () => {
-    const r = preflight([...good.filter((i) => i.id !== "whitelist"), item("whitelist", "warn")], "V20");
+    const r = preflight([...good.filter((i) => i.id !== "whitelist"), item("whitelist", "missing")], "V20");
     expect(r).toEqual({ ok: true, whitelist: true });
   });
 
@@ -76,4 +95,10 @@ it("the Environment view tells a missing must-have for TIA Portal from an option
   expect(envLook(item("codesys", "missing"))).toEqual({ icon: "circle-large-outline", description: "not installed" });
   expect(envLook(item("tia", "ok", "V20"))).toEqual({ icon: "pass", description: "V20" });
   expect(envLook(item("node", "warn"))).toEqual({ icon: "warning", description: "needs attention" });
+});
+
+it("shows TIA checks as optional in a plain source folder", () => {
+  expect(envLook(item("tia", "missing"), false).icon).toBe("circle-large-outline");
+  expect(envLook(item("whitelist", "warn", "bridge missing"), false).icon).toBe("circle-large-outline");
+  expect(envLook(item("node", "warn"), false).icon).toBe("warning");
 });

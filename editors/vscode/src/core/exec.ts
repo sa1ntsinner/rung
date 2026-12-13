@@ -11,6 +11,7 @@ export interface Invocation {
   display: string;
   /** true: `file` is cmd.exe and args[3] is the complete quoted command line. */
   shell: boolean;
+  env?: Record<string, string>;
 }
 
 /** Quotes one argument for cmd.exe /s /c "…" (CreateProcess rules plus doubled quotes). */

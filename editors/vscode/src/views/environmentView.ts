@@ -7,7 +7,7 @@ import { parseCheck, type CheckItem } from "../core/args";
 import { envLook, tiaReadiness } from "../core/firstUse";
 import { findExecutable } from "../core/exec";
 import { RungCli } from "../runner/cli";
-import { isFile } from "../workspace";
+import { isFile, type RungWorkspace } from "../workspace";
 
 export type { CheckItem };
 
@@ -20,7 +20,7 @@ const GROUPS: readonly [string, string][] = [
 
 /** Problems rung fixes itself; the command runs in a terminal so the person sees what happens. */
 export const FIXES: Readonly<Record<string, { args: string[]; label: string }>> = {
-  whitelist: { args: ["setup", "openness"], label: "Register the rung bridge with TIA Portal Openness" },
+  whitelist: { args: ["setup", "openness"], label: "Register Bridge" },
 };
 
 type Node = { type: "group"; group: string; label: string } | { type: "item"; item: CheckItem } | { type: "message"; text: string };
@@ -32,13 +32,28 @@ export class EnvironmentView implements vscode.TreeDataProvider<Node>, vscode.Di
   items: CheckItem[] | undefined;
   private error: string | undefined;
   private loading: Promise<void> | undefined;
+  private readonly trust: vscode.Disposable;
+  private readonly workspaceChange: vscode.Disposable;
 
-  constructor(private readonly cli: RungCli) {
+  constructor(private readonly cli: RungCli, private readonly ws: RungWorkspace) {
     this.view = vscode.window.createTreeView("rung.environment", { treeDataProvider: this });
+    this.trust = vscode.workspace.onDidGrantWorkspaceTrust(() => this.changed.fire(undefined));
+    this.workspaceChange = ws.onDidChange(() => {
+      this.updateMessage();
+      this.changed.fire(undefined);
+    });
+  }
+
+  private updateMessage(): void {
+    this.view.message = this.error ?? (this.ws.hasConfig && this.items ? tiaReadiness(this.items).message : undefined);
   }
 
   /** Runs rung check again (a click on refresh, or after a fix). */
   refresh(): Promise<void> {
+    if (!RungCli.trusted) {
+      this.cli.requireTrust();
+      return Promise.resolve();
+    }
     if (!this.loading) void vscode.commands.executeCommand("setContext", "rung.tiaReady", false);
     this.loading ??= this.cli
       .capture(["check", "--json"], { quiet: true, timeoutMs: 120_000 })
@@ -46,7 +61,7 @@ export class EnvironmentView implements vscode.TreeDataProvider<Node>, vscode.Di
         this.items = parseCheck(r.output);
         this.error = this.items ? undefined : RungCli.summary(r.output) || "rung check gave no answer";
         const readiness = tiaReadiness(r.error ? undefined : this.items);
-        this.view.message = this.error ?? readiness.message;
+        this.updateMessage();
         void vscode.commands.executeCommand("setContext", "rung.tiaReady", readiness.ok);
         // the extension's own rung works here; terminals and agents need it on PATH
         if (this.items && RungCli.bundled) {
@@ -79,21 +94,23 @@ export class EnvironmentView implements vscode.TreeDataProvider<Node>, vscode.Di
     }
     const i = n.item;
     const t = new vscode.TreeItem(i.name);
-    const look = envLook(i);
+    const look = envLook(i, this.ws.hasConfig);
     t.description = look.description;
     const color = { pass: "testing.iconPassed", warning: "list.warningForeground", error: "list.errorForeground" }[look.icon as string];
     t.iconPath = new vscode.ThemeIcon(look.icon, color ? new vscode.ThemeColor(color) : undefined);
     const md = new vscode.MarkdownString(`**${i.name}**${i.detail ? ` · ${i.detail}` : ""}\n\n${i.enables ? `For ${i.enables}.` : ""}${i.fix ? `\n\n${i.fix}` : ""}${i.link ? `\n\n${i.link}` : ""}`);
     t.tooltip = md;
-    t.contextValue = `env.${i.status}${FIXES[i.id] ? ".fixable" : ""}${i.link ? ".link" : ""}`;
+    const fix = i.status === "missing" ? FIXES[i.id] : undefined;
+    t.contextValue = `env.${i.status}${fix ? ".fixable" : ""}${i.link ? ".link" : ""}`;
     if (i.id === "rung-command" && i.status !== "ok") t.command = { command: "rung.installCommand", title: "Put rung on PATH" };
-    else if (i.status !== "ok" && FIXES[i.id]) t.command = { command: "rung.env.fix", title: FIXES[i.id]!.label, arguments: [i] };
+    else if (fix) t.command = { command: "rung.env.fix", title: fix.label, arguments: [i] };
     else if (i.status !== "ok" && i.link) t.command = { command: "vscode.open", title: "Open", arguments: [vscode.Uri.parse(i.link)] };
     return t;
   }
 
   getChildren(n?: Node): Node[] {
     if (!n) {
+      if (!RungCli.trusted) return [{ type: "message", text: "Trust this folder to run rung check." }];
       if (!this.items) {
         if (!this.loading && !this.error) void this.refresh();
         return [{ type: "message", text: this.error ?? "Checking this PC…" }];
@@ -105,6 +122,8 @@ export class EnvironmentView implements vscode.TreeDataProvider<Node>, vscode.Di
   }
 
   dispose(): void {
+    this.trust.dispose();
+    this.workspaceChange.dispose();
     this.view.dispose();
     this.changed.dispose();
   }

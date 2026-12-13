@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Runs the rung CLI: in a terminal (the user watches) or in the background (the extension reads the result).
+import { join } from "node:path";
 import * as vscode from "vscode";
 import { buildInvocation, type Invocation } from "../core/exec";
 import type { Output } from "../output";
@@ -39,6 +40,7 @@ export class RungCli implements vscode.Disposable {
   static bundled: string | undefined;
   /** The extension's storage folder the bundled rung and its command live in. */
   static bundledBase: string | undefined;
+  static bundledRuntime: string | undefined;
   private readonly finished = new vscode.EventEmitter<Finished>();
   /** Fires after every CLI command, so views can refresh. */
   readonly onDidFinish = this.finished.event;
@@ -59,6 +61,18 @@ export class RungCli implements vscode.Disposable {
     const r = { platform: process.platform, env: process.env, isFile: isFileOnPath, ...(this.ws.root ? { cwd: this.ws.root } : {}) };
     const command = readSettings().command;
     const bundled = RungCli.bundled && command.length === 1 && command[0] === "rung" ? [RungCli.bundled] : command;
+    if (bundled[0] === RungCli.bundled && RungCli.bundledRuntime && process.platform === "win32" && this.ws.root?.startsWith("\\\\")) {
+      // cmd.exe falls back to the Windows directory when its working directory is a UNC share.
+      const home = RungCli.bundledRuntime;
+      return {
+        ...buildInvocation([process.execPath, join(home, "rung.cjs")], args, r),
+        env: {
+          ELECTRON_RUN_AS_NODE: "1",
+          RUNG_HOME: home,
+          NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE || join(home, "..", "node-compile-cache"),
+        },
+      };
+    }
     return buildInvocation(bundled, args, r);
   }
 
@@ -104,12 +118,18 @@ export class RungCli implements vscode.Disposable {
   private static askedTrust = false;
 
   /** Says once per window why nothing runs; every later attempt fails quietly. */
-  private untrusted(): RunResult {
-    if (!RungCli.askedTrust) void vscode.window.showInformationMessage("rung runs once you trust this folder. In Restricted Mode it only highlights the files.", "Trust folder").then((pick) => {
+  requireTrust(): boolean {
+    if (RungCli.trusted) return true;
+    if (!RungCli.askedTrust) void vscode.window.showInformationMessage("Trust this folder to run rung commands.", "Manage Workspace Trust").then((pick) => {
       if (pick) void vscode.commands.executeCommand("workbench.trust.manage");
     });
     RungCli.askedTrust = true;
-    return { code: null, output: "", error: new Error("Restricted Mode: rung runs once you trust this folder") };
+    return false;
+  }
+
+  private untrusted(): RunResult {
+    this.requireTrust();
+    return { code: null, output: "", error: new Error("Trust this folder to run rung commands.") };
   }
 
   private report(inv: Invocation, r: RunResult): void {

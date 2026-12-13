@@ -13,6 +13,7 @@ import { plcReadOnly } from "../core/rungToml";
  * watch. Writes to TIA Portal stay off until the engineer turns them on.
  */
 export async function initCommand(ws: RungWorkspace, cli: RungCli, context: vscode.ExtensionContext): Promise<void> {
+  if (!cli.requireTrust()) return;
   if (ws.hasConfig) {
     const pick = await vscode.window.showInformationMessage("This folder already has a rung.toml.", "Open rung.toml");
     if (pick) await vscode.commands.executeCommand("rung.openConfig");
@@ -61,13 +62,12 @@ export async function initCommand(ws: RungWorkspace, cli: RungCli, context: vsco
   if (!pre.ok) return void vscode.window.showErrorMessage(host ? `${host}: ${pre.message}` : pre.message, { modal: true });
   if (pre.whitelist) {
     if (host) {
-      const pick = await vscode.window.showWarningMessage(`The rung bridge is not registered with TIA Portal Openness on ${host}. Run rung setup openness on that PC, or TIA Portal may ask "Openness access" first.`, "Continue");
+      const pick = await vscode.window.showWarningMessage(`Run rung setup openness on ${host} to register the rung bridge with TIA Portal.`, "Continue");
       if (!pick) return;
     } else {
       const fix = FIXES.whitelist!;
-      const pick = await vscode.window.showWarningMessage("The rung bridge is not registered with TIA Portal Openness, so TIA Portal may ask \"Openness access\" first.", fix.label, "Continue");
-      if (pick === fix.label) await cli.run(fix.args);
-      else if (!pick) return;
+      const pick = await vscode.window.showWarningMessage("The rung bridge needs Openness registration.", fix.label, "Continue");
+      if (!pick || (pick === fix.label && (await cli.run(fix.args)).code !== 0)) return;
     }
   }
 

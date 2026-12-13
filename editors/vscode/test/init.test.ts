@@ -21,13 +21,14 @@ import { initCommand } from "../src/commands/init";
 const project = "D:\\Projects\\Líne 3\\Líne 3.ap21";
 const good = JSON.stringify([
   { id: "tia", group: "plc", name: "TIA Portal", status: "ok", detail: "V21" },
+  { id: "openness", group: "plc", name: "TIA Portal Openness", status: "ok", detail: "V21" },
   { id: "openness-group", group: "plc", name: "group", status: "ok" },
   { id: "whitelist", group: "plc", name: "bridge", status: "ok" },
 ]);
 
 function setup(root: string | undefined = "/mirror") {
   const ws = { root, hasConfig: false, reload: vi.fn(async () => { ws.hasConfig = true; }) };
-  const cli = { capture: vi.fn(async () => ({ code: 0, output: good })), run: vi.fn(async () => ({ code: 0, output: "" })) };
+  const cli = { requireTrust: vi.fn(() => true), capture: vi.fn(async () => ({ code: 0, output: good })), run: vi.fn(async () => ({ code: 0, output: "" })) };
   const globalState = { get: vi.fn(() => "previous@pc"), update: vi.fn(async () => {}) };
   const run = () => initCommand(ws as unknown as RungWorkspace, cli as unknown as RungCli, { globalState } as unknown as ExtensionContext);
   return { ws, cli, globalState, run };
@@ -43,6 +44,15 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("Open TIA Project", () => {
+  it("asks for trust before showing any project picker", async () => {
+    const t = setup();
+    t.cli.requireTrust.mockReturnValue(false);
+    await t.run();
+    expect(t.cli.requireTrust).toHaveBeenCalledOnce();
+    expect(ui.showQuickPick).not.toHaveBeenCalled();
+    expect(t.cli.run).not.toHaveBeenCalled();
+  });
+
   it("does not start watch automatically while the environment locks writes", async () => {
     vi.stubEnv("RUNG_READ_ONLY", "1");
     const t = setup();
@@ -98,7 +108,7 @@ describe("Open TIA Project", () => {
 
   it("keeps remote whitelist registration on the remote PC", async () => {
     const t = setup();
-    t.cli.capture.mockResolvedValue({ code: 0, output: good.replace('"name":"bridge","status":"ok"', '"name":"bridge","status":"warn"') });
+    t.cli.capture.mockResolvedValue({ code: 0, output: good.replace('"name":"bridge","status":"ok"', '"name":"bridge","status":"missing"') });
     ui.showWarningMessage.mockResolvedValue("Continue");
     await t.run();
     expect(ui.showWarningMessage.mock.calls[0]?.[0]).toContain("rung setup openness");

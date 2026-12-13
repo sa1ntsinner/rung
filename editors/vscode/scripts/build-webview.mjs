@@ -2,7 +2,7 @@
 // Builds rung's webviews into out/webview: one browser bundle per view, the shared styles and VS Code's codicons
 // (copied, never loaded from the network). Prints the sizes so the budget stays visible.
 import { build } from "esbuild";
-import { cpSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -14,7 +14,8 @@ rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
 const views = ["declarations", "tests", "trace", "ladder"];
-await build({
+const { metafile } = await build({
+  absWorkingDir: root,
   entryPoints: views.map((v) => join(root, "src", "webview", `${v}.ts`)),
   bundle: true,
   platform: "browser",
@@ -24,7 +25,9 @@ await build({
   minify,
   sourcemap: !minify,
   logLevel: "warning",
+  metafile: true,
 });
+writeFileSync(join(out, "bundle.meta.json"), JSON.stringify(metafile));
 for (const css of ["tokens.css", "rung.css"]) cpSync(join(root, "src", "webview", css), join(out, css));
 const codicons = join(root, "node_modules", "@vscode", "codicons", "dist");
 for (const f of ["codicon.css", "codicon.ttf"]) cpSync(join(codicons, f), join(out, f));

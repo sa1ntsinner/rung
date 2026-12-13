@@ -20,12 +20,13 @@ export type Preflight = { ok: true; whitelist?: true } | { ok: false; message: s
 const TIA_NEEDS = ["tia", "openness", "openness-group", "whitelist"];
 
 /** A row of the Environment view: a must-have for TIA Portal that is missing looks unlike an optional tool. */
-export function envLook(i: CheckItem): { icon: "pass" | "warning" | "error" | "circle-large-outline"; description: string } {
+export function envLook(i: CheckItem, needsTia = true): { icon: "pass" | "warning" | "error" | "circle-large-outline"; description: string } {
   if (i.status === "ok") return { icon: "pass", description: i.detail ?? "" };
   // TIA Portal on Linux or macOS: not a fault here, it is reached over ssh
   if (i.status === "na") return { icon: "circle-large-outline", description: i.detail ?? "not available here" };
-  if (TIA_NEEDS.includes(i.id)) return { icon: "error", description: "needed for TIA Portal" };
+  if (!needsTia && TIA_NEEDS.includes(i.id)) return { icon: "circle-large-outline", description: i.detail ?? "optional" };
   if (i.status === "warn") return { icon: "warning", description: i.detail ?? "needs attention" };
+  if (TIA_NEEDS.includes(i.id)) return { icon: "error", description: i.detail ?? "needed for TIA Portal" };
   return { icon: "circle-large-outline", description: "not installed" };
 }
 
@@ -45,11 +46,15 @@ export function preflight(items: CheckItem[] | undefined, tia: string | undefine
   if (of("tia")?.status === "missing")
     return { ok: false, message: `TIA Portal is not installed on this PC. Install TIA Portal ${tia ?? "V18 to V21"} with Openness here, or choose TIA Portal on another PC (ssh) when you open the project.` };
   if (tia && of("tia") && !installed.includes(tia))
-    return { ok: false, message: `TIA Portal ${tia} is not installed on this PC${installed.length ? ` (found: ${installed.join(", ")})` : ""}. rung opens a project with its own TIA Portal version.` };
+    return { ok: false, message: `TIA Portal ${tia} is not installed on this PC${installed.length ? ` (found: ${installed.join(", ")})` : ""}. Install ${tia} with Openness.` };
+  const openness = of("openness");
+  if (openness && (tia ? !(openness.detail ?? "").split(",").map(v => v.trim()).includes(tia) : openness.status === "missing"))
+    return { ok: false, message: `TIA Portal${tia ? ` ${tia}` : ""} Openness is missing. ${openness.fix ?? 'In TIA Portal setup, choose Modify and select "TIA Openness".'}` };
   const group = of("openness-group");
-  if (group && group.status !== "ok")
-    return { ok: false, message: `Your Windows user is not in the group "Siemens TIA Openness". An administrator has to add you; then sign out and in once.${group.fix ? ` (${group.fix})` : ""}` };
-  return of("whitelist")?.status === "ok" || !of("whitelist") ? { ok: true } : { ok: true, whitelist: true };
+  if (group?.status === "missing")
+    return { ok: false, message: group.fix ?? 'Ask an administrator to add your Windows account to the local group "Siemens TIA Openness", then sign out and back in.' };
+  const whitelist = of("whitelist");
+  return whitelist?.status === "missing" ? { ok: true, whitelist: true } : { ok: true };
 }
 
 /** Next to the project's folder: C:\Work\Line\Line.ap20 → C:\Work\Line-rung (TIA Portal's own folder stays its own). */

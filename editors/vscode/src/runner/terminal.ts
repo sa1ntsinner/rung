@@ -42,7 +42,7 @@ export function stopLive(child: ChildProcess, graceMs = 2000): void {
 export function startProcess(inv: Invocation, cwd: string | undefined, onData?: (text: string) => void, env: Record<string, string> = {}, parentStdio = false, base: NodeJS.ProcessEnv = process.env): { child: ChildProcess; done: Promise<RunResult> } {
   const child = spawn(inv.file, inv.args, {
     cwd,
-    env: { ...base, FORCE_COLOR: "0", ...env },
+    env: { ...base, FORCE_COLOR: "0", RUNG_EDITOR_WRITES_NOTICE: "1", ...inv.env, ...env },
     stdio: [parentStdio ? "pipe" : "ignore", "pipe", "pipe"],
     windowsHide: true,
     windowsVerbatimArguments: inv.shell,

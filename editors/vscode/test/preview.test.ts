@@ -17,4 +17,9 @@ group("Preview Sync", () => {
     expect(e("conflict").description).toMatch(/nothing is sent/);
     expect(e("pending-delete").description).toMatch(/rung confirm-delete/);
   });
+
+  it("a change held back for another reason says that reason, not a merge conflict", () => {
+    const held = describe({ address: "a", path: "plc/PLC_1/blocks/Copy.s7dcl", action: "conflict", detail: "not sent: FC10 is Interlock in TIA Portal" });
+    expect(held.description).toBe("not sent: FC10 is Interlock in TIA Portal");
+  });
 });

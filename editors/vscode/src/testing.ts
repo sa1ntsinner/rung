@@ -24,6 +24,7 @@ export class RungTests implements vscode.Disposable {
   private readonly subs: vscode.Disposable[] = [this.ctrl, this.blocksChanged, this.reported];
   /** the lines of the last coverage run, by file */
   private details = new Map<string, vscode.StatementCoverage[]>();
+  private root: string | undefined;
 
   constructor(
     private readonly ws: RungWorkspace,
@@ -48,7 +49,16 @@ export class RungTests implements vscode.Disposable {
       this.ctrl.items.delete(this.idOf(uri));
       if (this.blocks.delete(this.idOf(uri))) this.blocksChanged.fire();
     });
-    this.subs.push(watcher);
+    this.root = ws.root;
+    this.subs.push(watcher, ws.onDidChange(() => {
+      if (this.root === ws.root) return;
+      this.root = ws.root;
+      this.ctrl.items.replace([]);
+      this.blocks.clear();
+      this.details.clear();
+      this.blocksChanged.fire();
+      void this.discover();
+    }));
   }
 
   dispose(): void {
@@ -69,7 +79,9 @@ export class RungTests implements vscode.Disposable {
 
   /** Runs one case of a file (or the whole file) through the test explorer, as if picked there. */
   async runIn(uri: vscode.Uri, caseIndex?: number): Promise<void> {
+    if (!this.ws.root || !this.idOf(uri).startsWith("tests/")) return;
     const file = await this.add(uri);
+    if (this.ctrl.items.get(file.id) !== file) return;
     let item = caseIndex === undefined ? file : file.children.get(`${file.id}#${caseIndex}`);
     // a case the explorer's quick reading did not list (cases written as [ … ]): rung test knows it
     if (!item && caseIndex !== undefined) {
@@ -103,14 +115,23 @@ export class RungTests implements vscode.Disposable {
   }
 
   private async discover(): Promise<void> {
-    if (!this.ws.root) return;
-    const files = await vscode.workspace.findFiles(new vscode.RelativePattern(this.ws.root, "tests/**/*.test.{yaml,yml}"));
+    const root = this.ws.root;
+    if (!root) return;
+    const files = await vscode.workspace.findFiles(new vscode.RelativePattern(root, "tests/**/*.test.{yaml,yml}"));
+    if (root !== this.ws.root) return;
     // a folder of tests without rung.toml (the conveyor example): the Project view offers to run them
     void vscode.commands.executeCommand("setContext", "rung.hasTests", files.length > 0);
     const seen = new Set<string>();
-    for (const uri of files) seen.add((await this.add(uri)).id);
+    for (const uri of files) {
+      if (root !== this.ws.root) return;
+      seen.add((await this.add(uri)).id);
+    }
+    if (root !== this.ws.root) return;
     this.ctrl.items.forEach((item) => {
-      if (!seen.has(item.id)) this.ctrl.items.delete(item.id);
+      if (!seen.has(item.id)) {
+        this.ctrl.items.delete(item.id);
+        if (this.blocks.delete(item.id)) this.blocksChanged.fire();
+      }
     });
   }
 
@@ -130,6 +151,7 @@ export class RungTests implements vscode.Disposable {
   private async refresh(file: vscode.TestItem): Promise<void> {
     if (!file.uri) return;
     const text = await readFile(file.uri.fsPath, "utf8").catch(() => "");
+    if (this.ctrl.items.get(file.id) !== file) return;
     const block = blockOf(text)?.toLowerCase();
     if (this.blocks.get(file.id) !== block) {
       if (block) this.blocks.set(file.id, block);
@@ -145,13 +167,15 @@ export class RungTests implements vscode.Disposable {
   }
 
   private async run(request: vscode.TestRunRequest, token: vscode.CancellationToken, coverage = false): Promise<void> {
-    if (!this.ws.root) return;
+    const root = this.ws.root;
+    if (!root) return;
     const run = this.ctrl.createTestRun(request);
     const lines = new Map<string, Map<number, number>>();
     // which files, and in them which cases (all when the file itself was asked for)
     const wanted = new Map<string, { file: vscode.TestItem; cases?: Set<string> }>();
     const want = (item: vscode.TestItem) => {
       const file = item.parent ?? item;
+      if (this.ctrl.items.get(file.id) !== file) return;
       const w = wanted.get(file.id);
       if (!item.parent) wanted.set(file.id, { file }); // the whole file
       else if (!w || w.cases) wanted.set(file.id, { file, cases: new Set([...(w?.cases ?? []), item.id]) });
@@ -173,7 +197,7 @@ export class RungTests implements vscode.Disposable {
             : [{ file: w.file.id, args: ["--filter", w.file.id] }],
         );
     for (const one of runs) {
-      if (token.isCancellationRequested) break;
+      if (token.isCancellationRequested || this.ws.root !== root) break;
       const mine = (w: { file: vscode.TestItem }) => !one.file || w.file.id === one.file;
       const started = (id: string) => one.args[0] !== "--case" || one.args[1] === id;
       for (const w of wanted.values()) if (mine(w)) w.file.children.forEach((c) => shown(w, c.id) && started(c.id) && run.started(c));
@@ -191,6 +215,7 @@ export class RungTests implements vscode.Disposable {
         addLcov(await readFile(lcov, "utf8").catch(() => ""), lines);
         await rm(lcov, { force: true }).catch(() => undefined);
       }
+      if (this.ws.root !== root) break;
       const results = parseResults(r.output);
       if (!results) {
         for (const w of wanted.values()) if (mine(w)) this.reported.fire({ file: w.file.id, running: [], error: "rung test did not answer" });
@@ -207,10 +232,10 @@ export class RungTests implements vscode.Disposable {
         run.appendOutput(resultText(f), undefined, w.file);
       }
     }
-    if (coverage) {
+    if (coverage && this.ws.root === root) {
       this.details = new Map();
       for (const [path, counts] of lines) {
-        const uri = vscode.Uri.file(join(this.ws.root, path));
+        const uri = vscode.Uri.file(join(root, path));
         const details = [...counts].sort((a, b) => a[0] - b[0]).map(([line, n]) => new vscode.StatementCoverage(n, new vscode.Position(line - 1, 0)));
         this.details.set(uri.toString(), details);
         run.addCoverage(vscode.FileCoverage.fromDetails(uri, details));

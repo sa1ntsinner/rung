@@ -31,10 +31,9 @@ export class BlockCodeLens implements vscode.CodeLensProvider, vscode.Disposable
 
   provideCodeLenses(doc: vscode.TextDocument): vscode.CodeLens[] {
     if (!readSettings().codeLens) return [];
-    // the declarations table needs only the language server; the rest needs a rung workspace
-    const inWorkspace = this.ws.hasConfig && !!this.ws.rel(doc.uri.fsPath);
+    const inWorkspace = !!this.ws.rel(doc.uri.fsPath);
     const lenses: vscode.CodeLens[] = [];
-    const mirrored = inWorkspace && !!this.ws.objectAt(doc.uri.fsPath);
+    const mirrored = inWorkspace && this.ws.hasConfig && !!this.ws.objectAt(doc.uri.fsPath);
     for (const h of findBlockHeaders(doc.getText())) {
       const range = new vscode.Range(h.line, h.column, h.line, h.column);
       lenses.push(new vscode.CodeLens(range, { title: "Declarations", tooltip: `The interface of ${h.name} as a table`, command: "rung.declarations.open", arguments: [doc.uri, new vscode.Position(h.line, h.column)] }));

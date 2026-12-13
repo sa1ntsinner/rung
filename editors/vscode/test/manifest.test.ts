@@ -34,9 +34,16 @@ describe("manifest", () => {
   it("needs a VS Code whose Node.js runs the rung it brings (Node.js 22: VS Code 1.101, Electron 35)", () => {
     expect(pkg.engines.vscode).toBe("^1.101.0");
   });
+  it("enables encoding detection for legacy SCL exports", () => {
+    expect(pkg.contributes.configurationDefaults["[scl]"]).toMatchObject({
+      "files.autoGuessEncoding": true,
+      "files.candidateGuessEncodings": ["utf8", "windows1252"],
+    });
+  });
   it("completes the computer check on readiness rather than a command click", () => {
     const step = pkg.contributes.walkthroughs.find((w: { id: string }) => w.id === "rung.getStarted").steps.find((s: { id: string }) => s.id === "check");
     expect(step.completionEvents).toEqual(["onContext:rung.tiaReady"]);
+    expect(step.when).toBe("rung.workspace");
   });
   it("offers release in the PLC title menu", () => {
     expect(commands.has("rung.session.release")).toBe(true);
@@ -44,7 +51,8 @@ describe("manifest", () => {
   });
   it("the getting-started walkthrough runs existing commands and has its pages", () => {
     const w = pkg.contributes.walkthroughs.find((x: { id: string }) => x.id === "rung.getStarted");
-    expect(w.steps.map((s: { id: string }) => s.id)).toEqual(["check", "project", "declarations", "usages", "test", "debug", "preview", "writes"]);
+    expect(w.steps.filter((s: { when?: string }) => !s.when).map((s: { id: string }) => s.id)).toEqual(["declarations", "usages", "test", "debug", "project"]);
+    expect(w.steps.filter((s: { when?: string }) => s.when === "rung.workspace").map((s: { id: string }) => s.id)).toEqual(["check", "preview", "writes"]);
     for (const s of w.steps) {
       for (const m of String(s.description).matchAll(/command:([\w.]+)/g)) expect(commands.has(m[1]!)).toBe(true);
       expect(existsSync(join(root, s.media.markdown))).toBe(true);

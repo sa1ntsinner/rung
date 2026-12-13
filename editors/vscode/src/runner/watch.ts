@@ -70,6 +70,7 @@ export class WatchController implements vscode.Disposable {
   }
 
   async start(): Promise<void> {
+    if (!this.cli.requireTrust()) return;
     if (!this.ws.hasConfig) {
       offerInit();
       return;
@@ -93,6 +94,7 @@ export class WatchController implements vscode.Disposable {
       // cmd.exe needs its /c line verbatim; a string is passed through unchanged on Windows
       shellArgs: inv.shell ? inv.args.join(" ") : inv.args,
       iconPath: new vscode.ThemeIcon("sync"),
+      env: { RUNG_EDITOR_WRITES_NOTICE: "1" },
       isTransient: true,
     });
     this.terminal.show(true);
