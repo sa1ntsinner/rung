@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Builds what the site runs from rung's own code: the playground (the simulator and test runner) as one
-// browser worker.  node tools/site/build.mjs  -> site/assets/play-worker.js
+// browser worker.  node tools/site/build.mjs [outfile]  -> site/assets/play-worker.js
 import { build } from "esbuild";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,12 +18,12 @@ await build({
   target: "es2022",
   minify: true,
   legalComments: "none",
-  outfile: join(root, "site", "assets", "play-worker.js"),
+  outfile: process.argv[2] ?? join(root, "site", "assets", "play-worker.js"),
   alias: {
     "@rung/lsp": join(root, "tools", "site", "lsp-lite.ts"),
     "@rung/sim": join(root, "packages", "sim", "src", "index.ts"),
     // the language server parses addresses with core's pure parser; the rest of core is Node-only
-    "@rung/core": join(root, "packages", "core", "src", "address.ts"),
+    "@rung/core": join(root, "tools", "site", "core-lite.ts"),
     "node:crypto": nodeStub,
     "node:util": nodeStub,
     "node:fs/promises": nodeStub,

@@ -3,7 +3,7 @@
 import { expect, it } from "vitest";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -23,9 +23,9 @@ function workspace() {
   const cwd = mkdtempSync(join(tmpdir(), "rung-start-values-"));
   const output: string[] = [];
   const io = { cwd, env: process.env, stdout: (s: string) => output.push(s), stderr: (s: string) => output.push(s) };
-  const run = (args: string[]) => main(args, io);
-  const runUntilPortalExits = async (args: string[]) => {
-    try { return await run(args); }
+  const run = (args: string[], env?: NodeJS.ProcessEnv) => main(args, env ? { ...io, env } : io);
+  const runUntilPortalExits = async (args: string[], env?: NodeJS.ProcessEnv) => {
+    try { return await run(args, env); }
     finally {
       // Detaching the bridge can finish before the headless Portal process exits.
       await execFileAsync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
@@ -124,6 +124,37 @@ it.runIf(!!project)("keeps a multi-instance whose start value SCL cannot carry a
   } finally {
     await t.runUntilPortalExits(["session", "--release"]);
     rmSync(t.cwd, { recursive: true, force: true });
+  }
+}, 600_000);
+
+it.runIf(!!project)("scratch compile fits TIA Portal's 143 characters, or says which folder to shorten", async () => {
+  // V20 retrieves the copy only into a folder of at most 143 characters; with TEMP\rung-scratch-<32 hex>\project the
+  // 112 check failed at 144 with INTERNAL. TEMP\rs-<8 hex>\p\RungStartValues leaves TEMP 113 characters.
+  const t = workspace();
+  const name = (project!.split(/[\\/]/).pop() ?? "").replace(/\.ap\d+$/i, "");
+  const room = 143 - "\\rs-12345678\\p\\".length - name.length;
+  const base = mkdtempSync(join(tmpdir(), "r-"));
+  const temp = (length: number) => {
+    const dir = base + "\\" + "t".repeat(length - base.length - 1);
+    mkdirSync(dir, { recursive: true });
+    return { ...process.env, TEMP: dir, TMP: dir };
+  };
+  try {
+    expect(base.length).toBeLessThan(room - 2);
+    expect(await t.run(["init", "--project", project!]), t.output.join("")).toBe(0);
+    expect(await t.run(["pull"]), t.output.join("")).toBe(0);
+    expect(await t.runUntilPortalExits(["session", "--release"]), t.output.join("")).toBe(0);
+    t.output.length = 0;
+    expect(await t.runUntilPortalExits(["compile", "--scratch"], temp(room)), t.output.join("")).toBe(0);
+    expect(t.output.join("")).toMatch(/compile: ok/);
+    t.output.length = 0;
+    expect(await t.runUntilPortalExits(["compile", "--scratch"], temp(room + 1)), t.output.join("")).toBe(1);
+    expect(t.output.join("")).toMatch(/PATH_TOO_LONG: TIA Portal takes project paths of at most 143 characters.*needs 144.*at most 113 characters/);
+    expect(t.output.join("")).not.toMatch(/INTERNAL/);
+  } finally {
+    await t.runUntilPortalExits(["session", "--release"]);
+    rmSync(t.cwd, { recursive: true, force: true });
+    rmSync(base, { recursive: true, force: true });
   }
 }, 600_000);
 

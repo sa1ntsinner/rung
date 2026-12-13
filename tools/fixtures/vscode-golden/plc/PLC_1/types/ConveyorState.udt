@@ -1,0 +1,6 @@
+TYPE "ConveyorState"
+VERSION : 0.1
+   STRUCT
+      Ready : Bool;
+   END_STRUCT;
+END_TYPE

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 name: ci
-on: [push, pull_request]
+on: [push, pull_request, workflow_call]
 permissions:
   contents: read
 jobs:
@@ -12,13 +12,28 @@ jobs:
         node: [22, 24]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: "${{ matrix.node }}", cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm test
+      - name: update from the previous release
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 24
+        run: node tools/release/check-update.mjs
+  vscode-golden:
+    runs-on: windows-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: npm ci --no-audit --no-fund
+        working-directory: editors/vscode
+      - run: node editors/vscode/test-e2e/golden/run.mjs
   bridge-core:
     # Public CI builds only the Siemens-free core. The Openness adapter is built on a trusted host with TIA installed.
     strategy:
@@ -30,8 +45,8 @@ jobs:
           - { os: ubuntu-latest, framework: net10.0 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with: { global-json-file: bridge/global.json }
       - run: dotnet test bridge/tests/Rung.Bridge.Core.Tests/Rung.Bridge.Core.Tests.csproj -f ${{ matrix.framework }}
   grammar:
@@ -40,8 +55,8 @@ jobs:
       run:
         working-directory: grammars/tree-sitter-scl
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - run: npm install --no-audit --no-fund
       - run: npx tree-sitter generate && git diff --exit-code src/
@@ -52,9 +67,10 @@ jobs:
       run:
         working-directory: editors/zed
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: wasm32-wasip2
       - run: cargo build --release --target wasm32-wasip2
   neovim:
@@ -65,9 +81,9 @@ jobs:
       NVIM_DAP: ${{ github.workspace }}/../nvim-deps/nvim-dap
       NEOTEST_DEPS: ${{ github.workspace }}/../nvim-deps
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm build

@@ -26,3 +26,7 @@ body:
       label: rung report (optional)
       description: Output of `rung report` (versions and checks, no project code).
       render: text
+  - type: input
+    id: heard-about
+    attributes:
+      label: Where did you hear about rung?

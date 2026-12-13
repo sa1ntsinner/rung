@@ -1,0 +1,7 @@
+block: FB_Conveyor
+cases:
+  - name: runs when started
+    steps:
+      - set: { Start: true }
+      - cycle: 1
+      - expect: { Running: true }

@@ -1,0 +1,84 @@
+{
+  "https://api.github.com/repos/sa1ntsinner/rung/releases/tags/v0.3.7": {
+    "tag_name": "v0.3.7",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "rung-0.3.7-win-x64.zip",
+        "state": "uploaded",
+        "size": 146361126,
+        "digest": "sha256:027d869961293237d33d4045bdddfbeb131db599fd269fc9db7dd4b02b9c7431"
+      },
+      {
+        "name": "rung-plc-cli-0.3.7.tgz",
+        "state": "uploaded",
+        "size": 37244234,
+        "digest": "sha256:1b5b8674cd90708620a131ed7cbe9e31e8736b2c0d6e5809083b46d6510cd36e"
+      },
+      {
+        "name": "rung-scl.vsix",
+        "state": "uploaded",
+        "size": 37656544,
+        "digest": "sha256:20c2d96723e5ccca05cc87e898e0c6f974dcb5e995e677d5da6db811f4bd564e"
+      },
+      {
+        "name": "rung.cjs",
+        "state": "uploaded",
+        "size": 3864115,
+        "digest": "sha256:390b2bf686d22d0b42c5309768373c517c7de6e0db2a85bc8c9671a6f9fc4e0b"
+      },
+      {
+        "name": "rung.exe",
+        "state": "uploaded",
+        "size": 93884928,
+        "digest": "sha256:418d20766504df3a5a5d55f74f72f34e2ef2d040847a145a8169e1877e5514da"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "state": "uploaded",
+        "size": 408,
+        "digest": "sha256:ba048d3f45b9e7af6e49a312c3c4b883d09383d7fa94612f45c3813671038f74"
+      }
+    ]
+  },
+  "https://github.com/sa1ntsinner/rung/releases/download/v0.3.7/SHA256SUMS.txt": "027d869961293237d33d4045bdddfbeb131db599fd269fc9db7dd4b02b9c7431  rung-0.3.7-win-x64.zip\n390b2bf686d22d0b42c5309768373c517c7de6e0db2a85bc8c9671a6f9fc4e0b  rung.cjs\n418d20766504df3a5a5d55f74f72f34e2ef2d040847a145a8169e1877e5514da  rung.exe\n20c2d96723e5ccca05cc87e898e0c6f974dcb5e995e677d5da6db811f4bd564e  rung-scl.vsix\n1b5b8674cd90708620a131ed7cbe9e31e8736b2c0d6e5809083b46d6510cd36e  rung-plc-cli-0.3.7.tgz\n",
+  "https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery": {
+    "results": [
+      {
+        "extensions": [
+          {
+            "publisher": {
+              "publisherName": "sa1ntsinner"
+            },
+            "extensionName": "rung-scl",
+            "versions": [
+              {
+                "version": "0.3.7",
+                "flags": "validated",
+                "lastUpdated": "2026-12-09T17:09:31.907Z"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "https://open-vsx.org/api/sa1ntsinner/rung-scl": {
+    "namespace": "sa1ntsinner",
+    "name": "rung-scl",
+    "version": "0.3.7"
+  },
+  "https://registry.npmjs.org/@rung-plc/cli": {
+    "name": "@rung-plc/cli",
+    "dist-tags": {
+      "latest": "0.3.7"
+    },
+    "versions": {
+      "0.3.7": {
+        "version": "0.3.7"
+      }
+    }
+  },
+  "https://sa1ntsinner.github.io/rung/": "<div class=\"tile\"><p class=\"nm\">0.3.7</p><p>9 December 2026</p><p><a href=\"https://github.com/sa1ntsinner/rung/releases\">All releases</a></p></div>"
+}

@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- rung corpus: a LAD FC on automatic numbering above a gap (FC12, FC1 free). Value := 12345 when Enable. -->
+<Document>
+  <Engineering version="V20" />
+  <SW.Blocks.FC ID="0">
+    <AttributeList>
+      <Interface><Sections xmlns="http://www.siemens.com/automation/Openness/SW/Interface/v5">
+  <Section Name="Input">
+    <Member Name="Enable" Datatype="Bool" />
+  </Section>
+  <Section Name="Output">
+    <Member Name="Value" Datatype="Int" />
+  </Section>
+  <Section Name="InOut" />
+  <Section Name="Temp" />
+  <Section Name="Constant" />
+  <Section Name="Return">
+    <Member Name="Ret_Val" Datatype="Void" />
+  </Section>
+</Sections></Interface>
+      <MemoryLayout>Optimized</MemoryLayout>
+      <Name>Rt_LadPreset</Name>
+      <Namespace />
+      <Number>12</Number>
+      <ProgrammingLanguage>LAD</ProgrammingLanguage>
+    </AttributeList>
+    <ObjectList>
+      <SW.Blocks.CompileUnit ID="1" CompositionName="CompileUnits">
+        <AttributeList>
+          <NetworkSource><FlgNet xmlns="http://www.siemens.com/automation/Openness/SW/NetworkSource/FlgNet/v4">
+  <Parts>
+    <Access Scope="LocalVariable" UId="21">
+      <Symbol><Component Name="Enable" /></Symbol>
+    </Access>
+    <Access Scope="LiteralConstant" UId="22">
+      <Constant><ConstantType>Int</ConstantType><ConstantValue>12345</ConstantValue></Constant>
+    </Access>
+    <Access Scope="LocalVariable" UId="23">
+      <Symbol><Component Name="Value" /></Symbol>
+    </Access>
+    <Part Name="Contact" UId="24" />
+    <Part Name="Move" UId="25" DisabledENO="false">
+      <TemplateValue Name="Card" Type="Cardinality">1</TemplateValue>
+    </Part>
+  </Parts>
+  <Wires>
+    <Wire UId="26"><Powerrail /><NameCon UId="24" Name="in" /></Wire>
+    <Wire UId="27"><IdentCon UId="21" /><NameCon UId="24" Name="operand" /></Wire>
+    <Wire UId="28"><NameCon UId="24" Name="out" /><NameCon UId="25" Name="en" /></Wire>
+    <Wire UId="29"><IdentCon UId="22" /><NameCon UId="25" Name="in" /></Wire>
+    <Wire UId="30"><NameCon UId="25" Name="out1" /><IdentCon UId="23" /></Wire>
+  </Wires>
+</FlgNet></NetworkSource>
+          <ProgrammingLanguage>LAD</ProgrammingLanguage>
+        </AttributeList>
+      </SW.Blocks.CompileUnit>
+    </ObjectList>
+  </SW.Blocks.FC>
+</Document>

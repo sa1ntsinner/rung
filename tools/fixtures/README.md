@@ -5,6 +5,7 @@ Everything here is original content written for rung's tests. Never put real cus
 
 - `scl/` — SCL, STL, DB and UDT sources imported into the fixture.
 - `xml/Fx_LadInterlock.xml` — a small LAD FC in SimaticML (V20).
+- `roundtrip-corpus/` — cases for `roundtrip-corpus.ps1` (see its help). `lad-number` edits a LAD FC mirrored as SIMATIC SD and checks that it keeps its block number. `lad-duplicate` copies a pulled LAD FC with a manual number and checks that `rung sync --preview` and `rung sync` refuse the copy before TIA Portal changes.
 - `New-FixtureProject.ps1` — builds `%USERPROFILE%\rung-fixtures\RungFixture\RungFixture.ap20` (override with `RUNG_FIXTURE_DIR`).
 
 ```

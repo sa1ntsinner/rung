@@ -2,15 +2,17 @@
 // Bundles the rung CLI into one CommonJS file and collects third-party licence notices.
 //   node tools/release/bundle.mjs            -> dist/release/rung.cjs + THIRD_PARTY_NOTICES.txt
 import { build } from "esbuild";
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bundledPackages } from "./sbom.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "dist", "release");
 mkdirSync(out, { recursive: true });
 
 const result = await build({
+  absWorkingDir: root,
   entryPoints: [join(root, "packages", "cli", "src", "bin.ts")],
   bundle: true,
   platform: "node",
@@ -25,20 +27,11 @@ const result = await build({
 });
 
 // Third-party packages that ended up in the bundle, with their licence texts.
-const packages = new Map();
-for (const input of Object.keys(result.metafile.inputs)) {
-  const norm = input.split(sep).join("/");
-  const m = /node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)\//.exec(norm);
-  if (!m) continue;
-  const name = m[1];
-  if (name.startsWith("@rung/")) continue;
-  const marker = `node_modules/${name}/`;
-  const pkgDir = join(root, norm.slice(0, norm.lastIndexOf(marker) + marker.length - 1));
-  if (!packages.has(name) && existsSync(join(pkgDir, "package.json"))) packages.set(name, pkgDir);
-}
+writeFileSync(join(out, "rung.meta.json"), JSON.stringify(result.metafile));
+const packages = bundledPackages(root, result.metafile);
 const notices = [];
-for (const [name, dir] of [...packages].sort()) {
-  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+for (const [dir, pkg] of [...packages].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
+  const { name } = pkg;
   const licFile = readdirSync(dir).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
   notices.push(`${"=".repeat(72)}\n${name}@${pkg.version} — ${pkg.license ?? "see below"}\n${"=".repeat(72)}\n${licFile ? readFileSync(join(dir, licFile), "utf8").trim() : "(no licence file shipped; licence field: " + (pkg.license ?? "unknown") + ")"}\n`);
 }

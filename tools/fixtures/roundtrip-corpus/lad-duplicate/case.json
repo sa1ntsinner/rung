@@ -1,0 +1,6 @@
+{
+  "sources": ["Rt_LadManual.xml"],
+  "edit": {"block": "Rt_LadManual", "form": "s7dcl", "before": "IN := 12345", "after": "IN := 12346",
+           "oldLiteral": "12345", "newLiteral": "12346"},
+  "copy": "Rt_LadCopy"
+}

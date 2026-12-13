@@ -1,0 +1,5 @@
+ORGANIZATION_BLOCK "Main"
+VERSION : 0.1
+BEGIN
+    "ConveyorData".State.Ready := "ReadConveyor"();
+END_ORGANIZATION_BLOCK

@@ -1,0 +1,9 @@
+format = 1
+devices = ["PLC_1"]
+
+[project]
+path = "Conveyor.ap20"
+tiaVersion = "V20"
+
+[tia]
+start = "headless"

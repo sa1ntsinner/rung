@@ -1,0 +1,5 @@
+{
+  "sources": ["Rt_LadPreset.xml"],
+  "edit": {"block": "Rt_LadPreset", "form": "s7dcl", "before": "IN := 12345", "after": "IN := 12346",
+           "oldLiteral": "12345", "newLiteral": "12346"}
+}

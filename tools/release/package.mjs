@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Builds the Windows release archive: rung.exe + bridge + editor packages + licences.
 //   node tools/release/package.mjs [--skip-build]
-// Output: dist/release/rung-<version>-win-x64.zip, the npm package rung-plc-cli-<version>.tgz and SHA256SUMS.txt. The programs are not code-signed: the checksums
+// Output: dist/release/ contains the Windows archive, npm tarball, CycloneDX SBOM and SHA256SUMS.txt. The programs are not code-signed: the checksums
 // on the release page are how a download is checked. Publishing is a manual step.
 import { execFileSync, execSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { stageOnline, auditOnlineRelease } from "./online.mjs";
 import { installedTiaVersions, stageBridges } from "./bridges.mjs";
 import { stagePlugin } from "./plugin.mjs";
+import { packageVsix, walk } from "./vsix.mjs";
+import { writeReleaseSbom } from "./sbom.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(root, "dist", "release");
@@ -64,24 +66,12 @@ writeFileSync(
 );
 
 // Audit: no Siemens binaries may ever be redistributed.
-const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 const siemens = walk(stage).filter((f) => /siemens.*\.(dll|exe|so|dylib)$/i.test(relative(stage, f)));
 if (siemens.length) throw new Error(`Siemens files in the release: ${siemens.join(", ")}`);
 auditOnlineRelease(stage);
 
-// The VS Code extension carries the same rung without rung.exe (VS Code's own Node.js runs rung.cjs), so installing
-// the extension is enough. VERSION changes with the content: the extension copies a new one into place.
-const inExt = join(root, "editors", "vscode", "rung");
-await rm(inExt, { recursive: true, force: true });
-// the plugin's own copy of the runtime is for the zip's agents folder: beside the extension's and npm's rung the
-// launcher finds the CLI one level up, and the copy would double both packages
+const vsix = await packageVsix(root, stage, version, !process.argv.includes("--skip-build"));
 const pluginRuntime = join("agents", "claude-plugin", "bin", "runtime");
-cpSync(stage, inExt, { recursive: true, filter: (src) => !["rung.exe", pluginRuntime].includes(relative(stage, src)) });
-const digest = createHash("sha256");
-for (const f of walk(inExt).sort()) digest.update(relative(inExt, f)).update(readFileSync(f));
-writeFileSync(join(inExt, "VERSION"), `${version}+${digest.digest("hex").slice(0, 12)}\n`);
-if (!process.argv.includes("--skip-build")) run("npm run package", join(root, "editors", "vscode"));
-const vsix = join(root, "editors", "vscode", "rung-scl.vsix");
 if (existsSync(vsix)) {
   cpSync(vsix, join(stage, "editors", "rung-scl.vsix"));
   cpSync(vsix, join(out, "rung-scl.vsix"));
@@ -99,7 +89,7 @@ writeFileSync(
     {
       name: "@rung-plc/cli",
       version,
-      description: "Write Siemens SCL or CODESYS ST in your editor, keep it in git and test it without a PLC, while rung keeps TIA Portal or CODESYS in step.",
+      description: "Check and test Siemens SCL offline from the command line and sync project files with TIA Portal.",
       license: "SEE LICENSE IN LICENSE.txt",
       homepage: "https://sa1ntsinner.github.io/rung/",
       repository: { type: "git", url: "git+https://github.com/sa1ntsinner/rung.git" },
@@ -114,7 +104,33 @@ writeFileSync(
 );
 writeFileSync(
   join(npmStage, "README.md"),
-  `# rung\n\nrung puts a Siemens S7 or CODESYS project in your code editor: files that stay in sync with the project both ways, an SCL language server for VS Code, Zed and Neovim, tests without a PLC (\`rung test\`) and tools for coding agents.\n\n\`\`\`sh\nnpm install -g @rung-plc/cli\nrung check\n\`\`\`\n\nOn Windows next to TIA Portal V18 to V21 everything works; on Linux and macOS the language server, \`rung test\` and \`rung mcp\`, and sync through a Windows PC [over ssh](https://github.com/sa1ntsinner/rung/blob/main/docs/remote.md). In CI: \`npx -y @rung-plc/cli test\`.\n\n[Website](https://sa1ntsinner.github.io/rung/) · [Quickstart](https://github.com/sa1ntsinner/rung/blob/main/docs/quickstart.md) · [Docs](https://github.com/sa1ntsinner/rung/tree/main/docs)\n\nLicence: the core is BUSL-1.1, free for individuals, education, non-commercial open source and organizations of up to three people; see LICENSE.txt. Not affiliated with Siemens AG.\n`,
+  `# rung
+
+Check Siemens SCL, run PLC unit tests offline, and mirror TIA Portal projects as files you can review in Git. The CLI needs Node.js 22 or later.
+
+## Check and test SCL files
+
+From a folder of \`.scl\` files, run the checker and the folder’s YAML tests.
+
+\`\`\`sh
+npx -y @rung-plc/cli lint
+npx -y @rung-plc/cli test
+\`\`\`
+
+These commands work on Windows, Linux and macOS without TIA Portal, a PLC or PLCSIM. Try them in the [conveyor example](https://github.com/sa1ntsinner/rung/tree/main/examples/conveyor).
+
+## Mirror a TIA Portal project
+
+Use Windows with your own licensed TIA Portal V18–V21 and Openness. Run \`npx -y @rung-plc/cli check\` to check your setup, then follow the [command-line quickstart](https://github.com/sa1ntsinner/rung/blob/main/docs/quickstart.md#3-mirror-a-project) to pull the project files into a folder.
+
+## More workflows
+
+- [Language server and editor setup](https://github.com/sa1ntsinner/rung/blob/main/docs/editors/README.md) for VS Code, Zed and Neovim.
+- [Sync through a Windows PC over SSH](https://github.com/sa1ntsinner/rung/blob/main/docs/remote.md).
+- [CODESYS](https://github.com/sa1ntsinner/rung/blob/main/docs/codesys.md), [TwinCAT](https://github.com/sa1ntsinner/rung/blob/main/docs/editors/README.md#twincat-3-and-plain-iec-61131-3-st), and [coding agents](https://github.com/sa1ntsinner/rung/tree/main/docs/agents).
+
+Licence: the core is BUSL-1.1, free for individuals, education, non-commercial open source and organizations of up to three people. See LICENSE.txt. Not affiliated with Siemens AG.
+`,
 );
 const [{ filename: packed }] = JSON.parse(execSync(`npm pack --json --pack-destination "${out}"`, { cwd: npmStage, encoding: "utf8" }));
 const tarball = join(out, packed);
@@ -124,9 +140,10 @@ await rm(zip, { force: true });
 // Windows ships bsdtar (zip-capable); GNU tar from Git is not.
 const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 execFileSync(tar, ["-a", "-c", "-f", zip, "-C", out, `rung-${version}-win-x64`], { stdio: "inherit" });
+const sbom = writeReleaseSbom(root, out, stage, version, tiaVersions, existsSync(vsix));
 // what the release page lists, in the format of sha256sum (Get-FileHash on Windows shows the same hex)
-const sums = [zip, join(out, "rung.cjs"), join(out, "rung.exe"), join(stage, "editors", "rung-scl.vsix"), tarball]
+const sums = [zip, join(out, "rung.cjs"), join(out, "rung.exe"), join(stage, "editors", "rung-scl.vsix"), tarball, sbom]
   .filter((f) => existsSync(f))
   .map((f) => `${createHash("sha256").update(readFileSync(f)).digest("hex")}  ${f.split(/[\\/]/).pop()}`);
 writeFileSync(join(out, "SHA256SUMS.txt"), sums.join("\n") + "\n");
-console.log(`release: ${relative(root, zip)} (${(statSync(zip).size / 1024 / 1024).toFixed(1)} MiB), ${walk(stage).length} files, Siemens audit clean; SHA256SUMS.txt`);
+console.log(`release: ${relative(root, zip)} (${(statSync(zip).size / 1024 / 1024).toFixed(1)} MiB), ${walk(stage).length} files, Siemens audit clean; ${relative(root, sbom)} and SHA256SUMS.txt`);

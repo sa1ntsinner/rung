@@ -4,19 +4,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseChecksums } from "./checksums.mjs";
 
 const [dir, ...files] = process.argv.slice(2);
 if (!dir || !files.length) {
   console.error("usage: node verify.mjs <dir> <file>...");
   process.exit(2);
 }
-const sums = new Map(
-  readFileSync(join(dir, "SHA256SUMS.txt"), "utf8")
-    .split(/\r?\n/)
-    .map((l) => /^([0-9a-f]{64}) [ *](.+)$/i.exec(l.trim()))
-    .filter(Boolean)
-    .map((m) => [m[2], m[1].toLowerCase()]),
-);
+const sums = parseChecksums(readFileSync(join(dir, "SHA256SUMS.txt"), "utf8"));
 let bad = 0;
 for (const f of files) {
   const want = sums.get(f);

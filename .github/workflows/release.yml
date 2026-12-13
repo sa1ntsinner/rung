@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+name: publish release
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of the latest GitHub release (for example 0.3.8)"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'sa1ntsinner/rung' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      ASSETS: dist/rung-release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Download and check GitHub release assets
+        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Use a version in major.minor.patch format."
+            exit 1
+          fi
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          if [[ "$latest" != "v$VERSION" ]]; then
+            echo "::error::Requested v$VERSION, but the latest GitHub release is $latest."
+            exit 1
+          fi
+          tgz="rung-plc-cli-$VERSION.tgz"
+          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir "$ASSETS" \
+            --pattern SHA256SUMS.txt --pattern rung-scl.vsix --pattern "$tgz"
+          node tools/release/verify.mjs "$ASSETS" rung-scl.vsix "$tgz"
+          unzip -p "$ASSETS/rung-scl.vsix" extension/package.json |
+            jq -e --arg version "$VERSION" '.publisher == "sa1ntsinner" and .name == "rung-scl" and .version == $version'
+          tar -xOzf "$ASSETS/$tgz" package/package.json |
+            jq -e --arg version "$VERSION" '.name == "@rung-plc/cli" and .version == $version and .repository.url == "git+https://github.com/sa1ntsinner/rung.git"'
+      - name: Publish to VS Code Marketplace
+        run: npx --yes --ignore-scripts @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath "$ASSETS/rung-scl.vsix"
+      - name: Publish to Open VSX
+        if: ${{ !cancelled() && steps.assets.outcome == 'success' }}
+        run: npx --yes --ignore-scripts ovsx@1.4.0 publish --trusted-publishing --skip-duplicate "$ASSETS/rung-scl.vsix"
+      - name: Publish to npm
+        if: ${{ !cancelled() && steps.assets.outcome == 'success' }}
+        run: |
+          tgz="$ASSETS/rung-plc-cli-$VERSION.tgz"
+          integrity=$(curl -fsS --max-time 30 https://registry.npmjs.org/@rung-plc/cli |
+            jq -r --arg version "$VERSION" '.versions[$version] | if . == null then "" else .dist.integrity // error("missing integrity") end')
+          if [[ -z "$integrity" ]]; then
+            npm publish --ignore-scripts --provenance --access public "$tgz"
+          elif [[ "$integrity" == "sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)" ]]; then
+            echo "@rung-plc/cli@$VERSION is already published with the same tarball."
+          else
+            echo "::error::@rung-plc/cli@$VERSION is already published with different bytes."
+            exit 1
+          fi
+      - name: Verify the published version
+        if: ${{ !cancelled() && steps.assets.outcome == 'success' }}
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if node tools/release/verify-published.mjs "$VERSION"; then exit 0; fi
+            if [[ "$attempt" != 5 ]]; then sleep 30; fi
+          done
+          exit 1

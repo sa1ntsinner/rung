@@ -1,0 +1,5 @@
+FUNCTION "ReadConveyor" : Bool
+VERSION : 0.1
+BEGIN
+    #ReadConveyor := "ConveyorData".State.Ready AND "StartButton";
+END_FUNCTION
