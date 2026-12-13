@@ -35,4 +35,26 @@ public class SdCheckTests
         Assert.False(SdCheck.LosesObType("<Document><SW.Blocks.OB><AttributeList><SecondaryType>ProgramCycle</SecondaryType></AttributeList></SW.Blocks.OB></Document>"));
         Assert.True(SdCheck.LosesObType("<Document><SW.Blocks.OB><AttributeList><SecondaryType>CyclicInterrupt</SecondaryType></AttributeList></SW.Blocks.OB></Document>"));
     }
+
+    // Seen live on V20: SD declares the number only for a block with a manual number; a block on automatic
+    // numbering (TIA's default) has no S7_BlockNumber, and TIA gives it the lowest free number on import.
+    const string ManualHeader = "{\r\n    S7_Optimized := \"TRUE\";\r\n    S7_Language := \"LAD\";\r\n    S7_BlockNumber := \"30\"\r\n}\r\nFUNCTION_BLOCK \"Fx_LadFb\"\r\n";
+    const string AutoHeader = "{\r\n    S7_Optimized := \"TRUE\";\r\n    S7_Language := \"LAD\";\r\n}\r\nFUNCTION \"Fx_LadInterlock\" : Void\r\n";
+
+    [Fact] public void TheDeclaredBlockNumberIsReadFromTheHeader()
+    {
+        Assert.Equal(30, SdCheck.DeclaredNumber(ManualHeader));
+        Assert.Null(SdCheck.DeclaredNumber(AutoHeader));
+        // an attribute of the same name further down (a network or a member) is not the block's
+        Assert.Null(SdCheck.DeclaredNumber(AutoHeader + "    {\r\n      S7_BlockNumber := \"7\"\r\n    }\r\n    NETWORK\r\n"));
+    }
+
+    [Fact] public void SdLosesTheNumberOnlyWhenItDeclaresAnotherOne()
+    {
+        const string xml = "<Document><SW.Blocks.FB><AttributeList><Name>Fx_LadFb</Name><Number>30</Number></AttributeList></SW.Blocks.FB></Document>";
+        Assert.False(SdCheck.LosesNumber(xml, ManualHeader));
+        Assert.True(SdCheck.LosesNumber(xml.Replace(">30<", ">31<"), ManualHeader));
+        // no number in SD: the import keeps the one TIA Portal has
+        Assert.False(SdCheck.LosesNumber(xml, AutoHeader));
+    }
 }

@@ -906,7 +906,8 @@ namespace Rung.Bridge.V20
 
         /// <summary>
         /// SD must not lose what the block holds: TIA V20 before Update 4 writes no network titles or comments into
-        /// SD, and SD drops the OB type. Compared against the block's SimaticML export; any loss means XML.
+        /// SD, and SD drops the OB type. Compared against the block's SimaticML export; any loss means XML. SD
+        /// leaves out the number of a block on automatic numbering: the import keeps that one (ImportForm).
         /// </summary>
         bool SdKeepsEverything(PlcBlock block, string sdDir)
         {
@@ -918,7 +919,7 @@ namespace Rung.Bridge.V20
                 block.Export(xmlFile, ExportOptions.None, DocumentInfoOptions.None);
                 var xml = File.ReadAllText(xmlFile.FullName);
                 var sd = string.Join("\n", Directory.GetFiles(sdDir, Stem + ".*").Select(File.ReadAllText));
-                return !SdCheck.LosesObType(xml) && SdCheck.MissingTexts(xml, sd).Count == 0;
+                return !SdCheck.LosesObType(xml) && !SdCheck.LosesNumber(xml, File.ReadAllText(Path.Combine(sdDir, Stem + ".s7dcl"))) && SdCheck.MissingTexts(xml, sd).Count == 0;
             }
             catch (EngineeringException) { return false; }
             finally
@@ -968,6 +969,11 @@ namespace Rung.Bridge.V20
             // the person's own TIA Portal with changes they have not saved: a save now would save those too
             var unsavedBefore = _args.SaveAfterImport && !Keeper.Holds(_project.Path.FullName, _tiaPid) && _project.IsModified;
             var attempted = false;
+            Kept kept = null;
+            // a new table, and the folders made for it: what a failed create takes away again
+            var newTable = isNew && (r.Entry.Kind == "tagtable" || r.Entry.Kind == "watchtable");
+            var newGroups = new List<object>();
+            KeepOutcome keep = null;
             _inImport = true;
             var guard = new PasswordPromptGuard(_tiaPid);
             try
@@ -975,14 +981,18 @@ namespace Rung.Bridge.V20
                 using (var access = _portal.ExclusiveAccess("rung: importing " + AddressFormat.Parse(address).Name))
                 {
                     if (!isNew && Revision(r) != expectedTiaRevision) throw new RpcException(ErrorCodes.StaleRevision, address + " changed in TIA Portal since it was exported");
+                    // the name was free a moment ago; under exclusive access nobody can take it any more
+                    if (isNew) RefuseTakenName(address);
                     if (!isNew && (r.Obj is PlcTagTable || r.Obj is PlcWatchTable)) backup = BackupTable(r, operationId);
+                    // a source import resets what the text cannot hold: what the object holds now is put back after it
+                    if (!isNew && IsSourceForm(form) && (r.Obj is PlcBlock || r.Obj is PlcType)) kept = ReadKept(r, operationId);
                     if (StartValues.IsProgramForm(form) && (r.Entry.Kind == "block" || r.Entry.Kind == "type"))
                         expectedStarts = CheckStartValueImport(r, form, path, operationId, isNew, startValueMessages);
                     try
                     {
                         using (var tx = access.Transaction(_project, "rung import " + operationId))
                         {
-                            if (isNew) r.ParentGroup = EnsureGroup(r);
+                            if (isNew) r.ParentGroup = EnsureGroup(r, newGroups);
                             attempted = true;
                             imported = ImportForm(r, form, path, operationId);
                             CheckImported(address, imported);
@@ -991,14 +1001,22 @@ namespace Rung.Bridge.V20
                         // committed: a rung stopped from here on learns it on its next pass. Written before anything
                         // else (the prompt guard's Dispose alone waits up to 200 ms): a stop in between left a landed
                         // import without its receipt, and the next pass took the send for lost (seen in the soak)
-                        Receipts.Write(operationId, address);
+                        Receipts.Write(operationId, address, keeping: kept != null);
+                        if (kept != null)
+                        {
+                            keep = KeepWhatTheSourceCannotHold(access, address, form, kept, operationId);
+                            Receipts.Kept(operationId, keep.Warnings);
+                        }
                         // TIA Portal takes a table with an entry it cannot hold (seen live: a watch table entry with an
                         // unknown tag) and then cannot export it any more. Still under the same exclusive access, such
                         // a table is refused and the previous version put back.
-                        var broken = backup != null ? TableExportError(address) : null;
+                        // A new table has nothing to put back: it is removed again (seen live: a new watch table with
+                        // an unknown tag was created, could not be exported, and stayed).
+                        var broken = backup != null || newTable ? TableExportError(address) : null;
                         if (broken != null)
                         {
-                            Receipts.Remove(operationId);
+                            // a new table's receipt goes once the table is gone (RemoveCreatedTable)
+                            if (!newTable) Receipts.Remove(operationId);
                             throw new RpcException(ErrorCodes.ImportFailed, "TIA Portal took the table but cannot export it any more (" + broken + "): an entry is probably something it cannot hold, such as an unknown tag or address.");
                         }
                         // end-to-end tests on a fixture project only: stop as if killed, an import committed and its answer lost
@@ -1009,7 +1027,8 @@ namespace Rung.Bridge.V20
                         // The failed transaction is rolled back by now. Only what this import may have changed is put
                         // back (a refusal before it leaves the table alone), and still under the same exclusive
                         // access: nobody can have changed the table between the backup and the restore.
-                        var note = attempted && backup != null ? RestoreTable(access, address, backup) : "";
+                        var note = attempted && backup != null ? RestoreTable(access, address, backup)
+                            : attempted && newTable ? RemoveCreatedTable(access, address, operationId, newGroups) : "";
                         if (e is RpcException rpc) throw new RpcException(rpc.Code, rpc.Message + note);
                         throw new RpcException(ErrorCodes.ImportFailed, e.Message + note);
                     }
@@ -1023,22 +1042,34 @@ namespace Rung.Bridge.V20
             {
                 _inImport = false;
                 guard.Dispose();
-                try { Directory.Delete(WorkDir(operationId, "src"), true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                // not WorkDir, which creates it: a folder that cannot be made must not turn a landed import into an error
+                try { Directory.Delete(Path.Combine(Path.GetTempPath(), "rung-bridge", operationId, "src"), true); }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
             timing.Lap("import");
 
-            // Compile outside the transaction (Siemens forbids compile inside it), then return the fresh export.
-            var fresh = Refresh(address);
-            timing.Lap("lookup");
+            // Compile outside the transaction (Siemens forbids compile inside it), then return the fresh export. The
+            // keep step compiled the object as it left it already: that compile answers for it, not a second one
             var cancelled = guard.Cancelled;
-            CompilerResult compiled = null;
-            using (var compileGuard = new PasswordPromptGuard(_tiaPid))
+            var compiledMessages = keep?.Compiled;
+            if (compiledMessages == null)
             {
-                try { compiled = (fresh.Obj as IEngineeringServiceProvider)?.GetService<ICompilable>()?.Compile(); }
-                catch (EngineeringException) { }
-                cancelled += compileGuard.Cancelled;
+                var fresh = Refresh(address);
+                timing.Lap("lookup");
+                CompilerResult compiled = null;
+                using (var compileGuard = new PasswordPromptGuard(_tiaPid))
+                {
+                    try { compiled = (fresh.Obj as IEngineeringServiceProvider)?.GetService<ICompilable>()?.Compile(); }
+                    catch (EngineeringException) { }
+                    cancelled += compileGuard.Cancelled;
+                }
+                if (compiled != null)
+                {
+                    compiledMessages = new List<CompileMessage>();
+                    FlattenImported(compiled.Messages, address, compiledMessages);
+                }
+                timing.Lap("compile");
             }
-            timing.Lap("compile");
             Refresh(address);
             var outDir = WorkDir(operationId, "out");
             var result = Export(address, "auto", outDir);
@@ -1066,13 +1097,9 @@ namespace Rung.Bridge.V20
             }
             // the compile above is the one the client needs for this object: its messages come with the answer, so
             // a block whose interface stayed the same is not compiled a second time
-            if (compiled != null)
-            {
-                var messages = new List<CompileMessage>();
-                FlattenImported(compiled.Messages, address, messages);
-                result.Compile = messages.ToArray();
-            }
+            if (compiledMessages != null) result.Compile = compiledMessages.ToArray();
             if (startValueMessages.Count > 0) result.StartValueWarnings = startValueMessages.ToArray();
+            if (keep?.Warnings.Count > 0) result.SourceWarnings = keep.Warnings.ToArray();
             timing.Lap("export");
             if (cancelled > 0) result.Warnings = result.Warnings.Concat(new[] { WarningCodes.PasswordPromptCancelled }).ToArray();
             if (unsavedBefore) result.Warnings = result.Warnings.Concat(new[] { WarningCodes.SaveHeld }).ToArray();
@@ -1136,7 +1163,10 @@ namespace Rung.Bridge.V20
         {
             _index.Clear();
             var dir = Path.Combine(Path.GetTempPath(), "rung-probe-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(dir);
+            // no folder to export into: the check cannot run, and the import that landed stands (the export that
+            // follows it shows whether the table exports)
+            try { Directory.CreateDirectory(dir); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return null; }
             try
             {
                 var cur = Resolve(address);
@@ -1204,6 +1234,23 @@ namespace Rung.Bridge.V20
             // GenerateBlocksFromSource replaces a same-named block wherever it lives, so a file copied or moved
             // into another folder would overwrite the original. Names are unique per PLC across blocks and types.
             // TIA Portal as it is now, not the index: another client may have created the name a moment ago.
+            RefuseTakenName(address);
+            var allowed = parts.Kind == "block" ? new[] { "scl", "awl", "db", "s7dcl", "xml" }
+                : parts.Kind == "type" ? new[] { "udt", "s7dcl", "xml" }
+                : parts.Kind == "tagtable" ? new[] { "tags.st", "tags.xml" }
+                : parts.Kind == "watchtable" ? new[] { "xml" } : new string[0];
+            if (Array.IndexOf(allowed, form) < 0) throw new RpcException(ErrorCodes.UnsupportedObject, "Cannot create a " + parts.Kind + " from form " + form);
+            var at = Plc(parts.Device);
+            return new ObjectRef { Entry = new ObjectEntry { Address = address, Kind = parts.Kind, Fingerprint = "absent" }, Plc = at, Root = RootOf(at, parts.Device, parts.Unit) };
+        }
+
+        /// <summary>
+        /// Refuses a new object whose name TIA Portal has now. Asked before exclusive access and again under it, before
+        /// any folder is made: an object someone made in between is theirs, and a failed create must not take it away.
+        /// </summary>
+        void RefuseTakenName(string address)
+        {
+            var parts = AddressFormat.Parse(address);
             var want = Identity(parts.Name, parts.Namespace);
             string taken = null;
             for (var attempt = 0; ; attempt++)
@@ -1224,17 +1271,10 @@ namespace Rung.Bridge.V20
             if (taken == address) throw new RpcException(ErrorCodes.StaleRevision, address + " already exists in TIA Portal");
             if (taken != null)
                 throw new RpcException(ErrorCodes.NameTaken, "\"" + parts.Name + "\" already exists at " + taken + "; TIA Portal names are unique per PLC. To move a block to another folder, move it in TIA Portal and rung follows.");
-            var allowed = parts.Kind == "block" ? new[] { "scl", "awl", "db", "s7dcl", "xml" }
-                : parts.Kind == "type" ? new[] { "udt", "s7dcl", "xml" }
-                : parts.Kind == "tagtable" ? new[] { "tags.st", "tags.xml" }
-                : parts.Kind == "watchtable" ? new[] { "xml" } : new string[0];
-            if (Array.IndexOf(allowed, form) < 0) throw new RpcException(ErrorCodes.UnsupportedObject, "Cannot create a " + parts.Kind + " from form " + form);
-            var at = Plc(parts.Device);
-            return new ObjectRef { Entry = new ObjectEntry { Address = address, Kind = parts.Kind, Fingerprint = "absent" }, Plc = at, Root = RootOf(at, parts.Device, parts.Unit) };
         }
 
         /// <summary>Finds or creates the user-group chain named in the address (called inside the transaction).</summary>
-        static object EnsureGroup(ObjectRef r)
+        static object EnsureGroup(ObjectRef r, List<object> created = null)
         {
             var parts = AddressFormat.Parse(r.Entry.Address);
             switch (parts.Kind)
@@ -1242,29 +1282,79 @@ namespace Rung.Bridge.V20
                 case "block":
                 {
                     PlcBlockGroup g = r.Root.Blocks;
-                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? g.Groups.Create(name);
+                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? Made(g.Groups.Create(name), created);
                     return g;
                 }
                 case "type":
                 {
                     PlcTypeGroup g = r.Root.Types;
-                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? g.Groups.Create(name);
+                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? Made(g.Groups.Create(name), created);
                     return g;
                 }
                 case "tagtable":
                 {
                     PlcTagTableGroup g = r.Root.Tags;
-                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? g.Groups.Create(name);
+                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? Made(g.Groups.Create(name), created);
                     return g;
                 }
                 case "watchtable":
                 {
                     PlcWatchAndForceTableGroup g = r.Root.Watch ?? throw new RpcException(ErrorCodes.UnsupportedObject, "Watch tables belong to the PLC, not to a software unit");
-                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? g.Groups.Create(name);
+                    foreach (var name in parts.Groups) g = g.Groups.Find(name) ?? Made(g.Groups.Create(name), created);
                     return g;
                 }
                 default:
                     throw new RpcException(ErrorCodes.UnsupportedObject, "Cannot create " + parts.Kind);
+            }
+        }
+
+        static T Made<T>(T group, List<object> created) { created?.Add(group); return group; }
+
+        /// <summary>
+        /// After a failed create of a tag or watch table, under the import's exclusive access: removes the table TIA
+        /// Portal made anyway and the folders made for it, and checks it is gone. A note for the error message.
+        /// </summary>
+        string RemoveCreatedTable(ExclusiveAccess access, string address, string operationId, List<object> groups)
+        {
+            _index.Clear();
+            ObjectRef cur = null;
+            try { cur = Resolve(address); }
+            catch (RpcException e) when (e.Code == ErrorCodes.NotFound) { return ""; } // rolled back: nothing to take away
+            catch (Exception e) when (e is RpcException || e is EngineeringException && !RpcDispatcher.PortalGone(e))
+            {
+                return " rung could not tell whether TIA Portal made the new table anyway (" + TiaText.Clean(e.Message) + "); check it in TIA Portal.";
+            }
+            try
+            {
+                using (var tx = access.Transaction(_project, "rung remove " + operationId))
+                {
+                    if (cur.Obj is PlcTagTable tt) tt.Delete();
+                    else if (cur.Obj is PlcWatchTable w) w.Delete();
+                    // innermost first; only what this import made, and only while empty
+                    for (var i = groups.Count - 1; i >= 0; i--)
+                    {
+                        if (groups[i] is PlcTagTableUserGroup tg && tg.TagTables.Count == 0 && tg.Groups.Count == 0) tg.Delete();
+                        else if (groups[i] is PlcWatchAndForceTableUserGroup wg && wg.WatchTables.Count == 0 && wg.ForceTables.Count == 0 && wg.Groups.Count == 0) wg.Delete();
+                    }
+                    tx.CommitOnDispose();
+                }
+                _index.Clear();
+                try { Resolve(address); }
+                catch (RpcException e) when (e.Code == ErrorCodes.NotFound)
+                {
+                    Receipts.Remove(operationId);
+                    return " rung removed the new table again. Nothing was changed";
+                }
+                catch (Exception e) when (e is RpcException || e is EngineeringException && !RpcDispatcher.PortalGone(e))
+                {
+                    return " rung removed the new table, but could not check that it is gone (" + TiaText.Clean(e.Message) + "); check it in TIA Portal.";
+                }
+                return " TIA Portal still lists the new table after rung removed it; delete it in TIA Portal.";
+            }
+            catch (EngineeringException e)
+            {
+                _index.Clear();
+                return " The new table is still in TIA Portal, and rung could not remove it (" + TiaText.Clean(e.Message) + "); delete it in TIA Portal.";
             }
         }
 
@@ -1707,8 +1797,9 @@ namespace Rung.Bridge.V20
                 .ToDictionary(g => g.Key, g => g.Count() == 1 ? g.First().Entry.Address : null, StringComparer.Ordinal);
         }
 
+        // the compiled object's own address is the default: a name index built from a partial cache can miss it
         static void Flatten(IEnumerable<CompilerResultMessage> list, string address, Dictionary<string, string> byName, List<CompileMessage> into) =>
-            Flatten(list, null, name => byName.TryGetValue(name, out var hit) ? hit : null, into);
+            Flatten(list, address, name => byName.TryGetValue(name, out var hit) ? hit : null, into);
 
         /// <summary>An import's compile: its own block's name answers at once; the name index of the PLC is built
         /// only when the compiler names another object (it costs a second on a large project).</summary>
@@ -1789,6 +1880,7 @@ namespace Rung.Bridge.V20
 
         IList<string> ImportForm(ObjectRef r, string form, string path, string operationId, string sourceDir = null)
         {
+            if (r.Entry.Kind == "block") RefuseTakenNumber(r, form, path);
             switch (form)
             {
                 case "scl":
@@ -1818,14 +1910,33 @@ namespace Rung.Bridge.V20
                     var dir = new DirectoryInfo(Path.GetDirectoryName(path));
                     var stem = Path.GetFileNameWithoutExtension(path);
                     if (r.ParentGroup is PlcBlockGroup bg)
-                        return bg.Blocks.ImportFromDocuments(dir, stem, ImportDocumentOptions.Override).ImportedPlcBlocks.Select(b => Identity(b.Name, b.Namespace)).ToList();
+                    {
+                        // SD has no number for a block on automatic numbering (TIA's default), and TIA gives such a
+                        // block the lowest free number on import, edited or not (seen live on V20: FC10 became FC6).
+                        // The number it had goes back inside the same transaction; a number the file declares is
+                        // the person's and stays.
+                        var old = r.Obj as PlcBlock;
+                        var keep = old != null && SdCheck.DeclaredNumber(File.ReadAllText(path)) == null ? (old.Number, old.AutoNumber) : ((int, bool)?)null;
+                        var blocks = bg.Blocks.ImportFromDocuments(dir, stem, ImportDocumentOptions.Override).ImportedPlcBlocks.ToList();
+                        if (keep != null && blocks.Count == 1) KeepNumber(blocks[0], keep.Value.Item1, keep.Value.Item2);
+                        return blocks.Select(b => Identity(b.Name, b.Namespace)).ToList();
+                    }
                     if (r.ParentGroup is PlcTypeGroup tg)
                         return tg.Types.ImportFromDocuments(dir, stem, ImportDocumentOptions.Override).ImportedPlcTypes.Select(t => Identity(t.Name, t.Namespace)).ToList();
                     break;
 #endif
                 }
                 case "xml":
-                    if (r.ParentGroup is PlcBlockGroup xb) return xb.Blocks.Import(new FileInfo(path), ImportOptions.Override, SWImportOptions.None).Select(b => Identity(b.Name, b.Namespace)).ToList();
+                    if (r.ParentGroup is PlcBlockGroup xb)
+                    {
+                        // SimaticML without <Number> gave an existing block the lowest free number, as SD did (seen
+                        // live on V20: FC10 became FC6): an update keeps the number it has; a new block gets a free one
+                        var old = r.Obj as PlcBlock;
+                        var keep = old != null && BlockNumbers.LeavesOutNumber(File.ReadAllText(path)) ? (old.Number, old.AutoNumber) : ((int, bool)?)null;
+                        var blocks = xb.Blocks.Import(new FileInfo(path), ImportOptions.Override, SWImportOptions.None).ToList();
+                        if (keep != null && blocks.Count == 1) KeepNumber(blocks[0], keep.Value.Item1, keep.Value.Item2);
+                        return blocks.Select(b => Identity(b.Name, b.Namespace)).ToList();
+                    }
                     if (r.ParentGroup is PlcTypeGroup xt) return xt.Types.Import(new FileInfo(path), ImportOptions.Override, SWImportOptions.None).Select(t => Identity(t.Name, t.Namespace)).ToList();
                     break;
                 case "tags.xml":
@@ -1849,6 +1960,53 @@ namespace Rung.Bridge.V20
             if (form == "xml" && r.Entry.Kind == "watchtable" && r.ParentGroup is PlcWatchAndForceTableGroup wg)
                 return wg.WatchTables.Import(new FileInfo(path), ImportOptions.Override).Select(t => t.Name).ToList();
             throw new RpcException(ErrorCodes.UnsupportedObject, "Cannot import form " + form + " for " + r.Entry.Address);
+        }
+
+        static string KindOf(PlcBlock b) => b is DataBlock ? "DB" : b.GetType().Name;
+
+        /// <summary>
+        /// Refuses a file that declares a number another block of its kind has, before anything changes. TIA Portal
+        /// takes such a number without a word (seen live on V20: a second FC10 from SD or SimaticML, and the next
+        /// compile moved the automatically numbered original to FC11), and a source naming its block FC 10 replaces
+        /// the block that has that number, under any name.
+        /// </summary>
+        void RefuseTakenNumber(ObjectRef r, string form, string path)
+        {
+            var declared = BlockNumbers.Declared(form, File.ReadAllText(path));
+            if (declared == null) return;
+            var (kind, number) = declared.Value;
+            // its own number: nothing else can lose it
+            if (r.Obj is PlcBlock self && self.Number == number && KindOf(self) == kind) return;
+            string Match(PlcBlockComposition blocks) => blocks.Cast<PlcBlock>().FirstOrDefault(b => b.Number == number && KindOf(b) == kind)?.Name;
+            // instance DBs of system blocks have DB numbers too
+            string InSystem(PlcSystemBlockGroup g) => Match(g.Blocks) ?? g.Groups.Cast<PlcSystemBlockGroup>().Select(InSystem).FirstOrDefault(n => n != null);
+            string InUser(PlcBlockGroup g) => Match(g.Blocks) ?? g.Groups.Cast<PlcBlockUserGroup>().Select(InUser).FirstOrDefault(n => n != null)
+                ?? (g is PlcBlockSystemGroup s ? s.SystemBlockGroups.Cast<PlcSystemBlockGroup>().Select(InSystem).FirstOrDefault(n => n != null) : null);
+            var parts = AddressFormat.Parse(r.Entry.Address);
+            var other = Roots(r.Plc, parts.Device).Select(root => InUser(root.Blocks)).FirstOrDefault(n => n != null);
+            if (other != null) throw new RpcException(ErrorCodes.ImportFailed, BlockNumbers.Taken(form, parts.Name, kind, number, other));
+        }
+
+        /// <summary>
+        /// Puts back the number and numbering mode a block had before its import, inside the import's transaction.
+        /// When that fails the import is refused, and the transaction rolled back with it.
+        /// </summary>
+        static void KeepNumber(PlcBlock block, int number, bool auto)
+        {
+            if (block.Number == number && block.AutoNumber == auto) return;
+            var kind = block.GetType().Name.EndsWith("DB", StringComparison.Ordinal) ? "DB" : block.GetType().Name;
+            var given = block.Number;
+            string why = null;
+            try
+            {
+                // TIA refuses a number while automatic numbering is on; turned on again, it keeps the number
+                block.AutoNumber = false;
+                block.Number = number;
+                if (auto) block.AutoNumber = true;
+            }
+            catch (EngineeringException e) { why = " (" + TiaText.Clean(e.Message) + ")"; }
+            if (why == null && block.Number == number && block.AutoNumber == auto) return;
+            throw new RpcException(ErrorCodes.ImportFailed, "TIA Portal gave " + block.Name + " the number " + kind + given + " on import instead of " + kind + number + ", and rung could not set " + kind + number + " again" + why + ". Nothing was changed");
         }
 
         /// <summary>This bridge opened the project itself (no TIA Portal had it): close it again on exit.</summary>

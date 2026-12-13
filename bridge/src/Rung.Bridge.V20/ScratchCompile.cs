@@ -144,7 +144,9 @@ namespace Rung.Bridge.V20
         public ScratchCompileResult CompileScratch(string device, IReadOnlyList<ScratchInput> inputs)
         {
             Alive();
-            var dir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), "rung-scratch-" + Guid.NewGuid().ToString("N")));
+            var place = ScratchPlace.Choose(Path.GetTempPath(), ScratchPlace.RetrievedName(_project.Path.FullName), Directory.Exists, out var tooLong);
+            if (place == null) throw new RpcException(ErrorCodes.PathTooLong, tooLong);
+            var dir = new DirectoryInfo(place);
             dir.Create();
             try
             {
@@ -184,7 +186,7 @@ namespace Rung.Bridge.V20
         ScratchCompileResult CompileCopy(TiaPortal portal, FileInfo archive, DirectoryInfo dir, string device, IReadOnlyList<ScratchInput> inputs)
         {
             // Openness checks DirectoryInfo's original path, including for directories that already exist.
-            var target = new DirectoryInfo(Path.Combine(dir.FullName, "project"));
+            var target = new DirectoryInfo(Path.Combine(dir.FullName, "p")); // short: see ScratchPlace
             target.Create();
             var project = portal.Projects.Retrieve(archive, target);
             try

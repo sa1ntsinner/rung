@@ -67,6 +67,8 @@ namespace Rung.Bridge.Core.Model
         public CompileMessage[] Compile;
         public string[] StartValueWarnings;
         public string[] StartValueChanges;
+        /// <summary>An import's answer: what TIA Portal reset on a source import that rung could not check or put back.</summary>
+        public string[] SourceWarnings;
     }
 
     /// <summary>A project archive TIA Portal wrote (TIA Portal's Project → Retrieve opens it again).</summary>

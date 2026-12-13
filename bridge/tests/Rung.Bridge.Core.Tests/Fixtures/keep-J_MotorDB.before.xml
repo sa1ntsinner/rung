@@ -1,0 +1,104 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Document>
+  <Engineering version="V20" />
+  <SW.Blocks.InstanceDB ID="0">
+    <AttributeList>
+      <DBAccessibleFromOPCUA>false</DBAccessibleFromOPCUA>
+      <HeaderAuthor>Field</HeaderAuthor>
+      <HeaderFamily>Plant</HeaderFamily>
+      <HeaderName>Nm</HeaderName>
+      <HeaderVersion>2.3</HeaderVersion>
+      <InstanceOfName>Fx_Motor</InstanceOfName>
+      <InstanceOfType>FB</InstanceOfType>
+      <Interface><Sections xmlns="http://www.siemens.com/automation/Openness/SW/Interface/v5">
+  <Section Name="Input">
+    <Member Name="Start" Datatype="Bool">
+      <Comment>
+        <MultiLanguageText Lang="de-DE">de Start</MultiLanguageText>
+        <MultiLanguageText Lang="en-US">en Start</MultiLanguageText>
+      </Comment>
+    </Member>
+    <Member Name="Stop" Datatype="Bool">
+      <Comment>
+        <MultiLanguageText Lang="de-DE">de Stop</MultiLanguageText>
+        <MultiLanguageText Lang="en-US">en Stop</MultiLanguageText>
+      </Comment>
+    </Member>
+    <Member Name="SpeedSetpoint" Datatype="Real">
+      <Comment>
+        <MultiLanguageText Lang="de-DE">de SpeedSetpoint</MultiLanguageText>
+        <MultiLanguageText Lang="en-US">en SpeedSetpoint</MultiLanguageText>
+      </Comment>
+    </Member>
+  </Section>
+  <Section Name="Output">
+    <Member Name="Running" Datatype="Bool">
+      <Comment>
+        <MultiLanguageText Lang="de-DE">de Running</MultiLanguageText>
+        <MultiLanguageText Lang="en-US">en Running</MultiLanguageText>
+      </Comment>
+    </Member>
+    <Member Name="SpeedOut" Datatype="Real">
+      <Comment>
+        <MultiLanguageText Lang="de-DE">de SpeedOut</MultiLanguageText>
+        <MultiLanguageText Lang="en-US">en SpeedOut</MultiLanguageText>
+      </Comment>
+    </Member>
+  </Section>
+  <Section Name="InOut" />
+  <Section Name="Static">
+    <Member Name="Latch" Datatype="Bool" Remanence="Retain">
+      <AttributeList>
+        <BooleanAttribute Name="ExternalAccessible" SystemDefined="true">false</BooleanAttribute>
+        <BooleanAttribute Name="ExternalVisible" SystemDefined="true">false</BooleanAttribute>
+        <BooleanAttribute Name="ExternalWritable" SystemDefined="true">false</BooleanAttribute>
+        <BooleanAttribute Name="SetPoint" SystemDefined="true">true</BooleanAttribute>
+      </AttributeList>
+      <Comment>
+        <MultiLanguageText Lang="de-DE">de Latch</MultiLanguageText>
+        <MultiLanguageText Lang="en-US">en Latch</MultiLanguageText>
+      </Comment>
+    </Member>
+  </Section>
+</Sections></Interface>
+      <Name>J_MotorDB</Name>
+      <Namespace />
+      <Number>2</Number>
+      <ProgrammingLanguage>DB</ProgrammingLanguage>
+    </AttributeList>
+    <ObjectList>
+      <MultilingualText ID="1" CompositionName="Comment">
+        <ObjectList>
+          <MultilingualTextItem ID="2" CompositionName="Items">
+            <AttributeList>
+              <Culture>de-DE</Culture>
+              <Text>Wartung Comment</Text>
+            </AttributeList>
+          </MultilingualTextItem>
+          <MultilingualTextItem ID="3" CompositionName="Items">
+            <AttributeList>
+              <Culture>en-US</Culture>
+              <Text>Service Comment</Text>
+            </AttributeList>
+          </MultilingualTextItem>
+        </ObjectList>
+      </MultilingualText>
+      <MultilingualText ID="4" CompositionName="Title">
+        <ObjectList>
+          <MultilingualTextItem ID="5" CompositionName="Items">
+            <AttributeList>
+              <Culture>de-DE</Culture>
+              <Text>Wartung Title</Text>
+            </AttributeList>
+          </MultilingualTextItem>
+          <MultilingualTextItem ID="6" CompositionName="Items">
+            <AttributeList>
+              <Culture>en-US</Culture>
+              <Text>Service Title</Text>
+            </AttributeList>
+          </MultilingualTextItem>
+        </ObjectList>
+      </MultilingualText>
+    </ObjectList>
+  </SW.Blocks.InstanceDB>
+</Document>

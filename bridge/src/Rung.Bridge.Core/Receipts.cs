@@ -22,18 +22,60 @@ namespace Rung.Bridge.Core
         static string FileOf(string operationId) =>
             Guid.TryParseExact(operationId, "D", out var g) ? Path.Combine(Dir, g.ToString("D")) : null;
 
-        public static void Write(string operationId, string address)
+        /// <summary>keeping: a source import whose keep step (SourceImport) follows; until Kept, it reads as unverified.</summary>
+        public static void Write(string operationId, string address, bool keeping = false)
         {
             var path = FileOf(operationId);
             if (path == null) return;
             try
             {
                 Directory.CreateDirectory(Dir);
-                File.WriteAllText(path, address);
+                File.WriteAllText(path, address + (keeping ? "\n" + Pending : ""));
                 Sweep();
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        const string Pending = "keep: pending", Done = "keep: done";
+
+        /// <summary>The keep step of a source import finished: what it lost (SOURCE_LOSS warnings, none when nothing).</summary>
+        public static void Kept(string operationId, IEnumerable<string> warnings)
+        {
+            var path = FileOf(operationId);
+            if (path == null) return;
+            try
+            {
+                var address = File.ReadAllLines(path).FirstOrDefault() ?? "";
+                File.WriteAllLines(path, new[] { address, Done }.Concat((warnings ?? Enumerable.Empty<string>()).Select(w => w.Replace("\r", " ").Replace("\n", " "))));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>
+        /// For the committed source imports among these, what each lost, as its keep step said; for one stopped before
+        /// that step finished, that it could not be verified. Imports that lost nothing, or had no keep step, are left out.
+        /// </summary>
+        public static Dictionary<string, string[]> Losses(IEnumerable<string> operationIds)
+        {
+            var losses = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            foreach (var id in Landed(operationIds))
+            {
+                string[] lines;
+                try { lines = File.ReadAllLines(FileOf(id)); }
+                catch (IOException) { continue; }
+                catch (UnauthorizedAccessException) { continue; }
+                if (lines.Length < 2) continue;
+                if (lines[1] == Pending)
+                {
+                    string name;
+                    try { name = AddressFormat.Parse(lines[0]).Name; } catch (Exception e) when (!(e is OutOfMemoryException)) { name = lines[0]; }
+                    losses[id] = new[] { "In " + name + ", rung could not verify the settings and texts its source text cannot hold: the import landed, but rung stopped before it checked them; check them in TIA Portal." };
+                }
+                else if (lines[1] == Done && lines.Length > 2) losses[id] = lines.Skip(2).ToArray();
+            }
+            return losses;
         }
 
         /// <summary>An import that was committed and then undone (a table put back): it did not land.</summary>

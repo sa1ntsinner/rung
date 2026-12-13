@@ -145,7 +145,10 @@ namespace Rung.Bridge.Core.Protocol
                         return InTempDir(dir => Inline(Session.Import(Str(p, "address"), Str(p, "form"), WriteSent(dir, sent, Str(p, "primary")), Str(p, "expectedTiaRevision"), Str(p, "operationId"))));
                     return Session.Import(Str(p, "address"), Str(p, "form"), Str(p, "path"), Str(p, "expectedTiaRevision"), Str(p, "operationId"));
                 case "objects.receipts":
-                    return new { landed = Receipts.Landed(StrArray(p, "operationIds")) };
+                    {
+                    var ids = StrArray(p, "operationIds");
+                    return new { landed = Receipts.Landed(ids), losses = Receipts.Losses(ids) };
+                }
                 case "objects.delete":
                     Session.Delete(Str(p, "address"), Str(p, "expectedTiaRevision"), Str(p, "operationId"));
                     return new { deleted = true };

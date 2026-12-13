@@ -64,6 +64,18 @@ public class TagTableTextTests
         }
     }
 
+    [Theory]
+    [InlineData("  channel 0")]
+    [InlineData("channel 0 ")]
+    [InlineData("channel 0\n")]
+    [InlineData("   ")]
+    public void KeepsXmlWhenTextWouldTrimATagComment(string comment)
+    {
+        var result = TagTableText.FromXml(Table("Inputs", Tag("1", "Channel", "Bool", "%I0.0", comment)));
+        Assert.Null(result.Text);
+        Assert.NotEmpty(result.Reason);
+    }
+
     [Fact] public void AnEmptyTableIsAnEmptyList()
     {
         var r = TagTableText.FromXml(Table("Default tag table"));

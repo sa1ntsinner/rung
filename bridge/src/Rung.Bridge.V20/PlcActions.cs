@@ -64,7 +64,8 @@ namespace Rung.Bridge.V20
         /// </summary>
         sealed class Legitimation
         {
-            public bool PasswordAsked, TlsAsked, UserNeeded;
+            public bool PasswordAsked, TlsAsked;
+            public bool UserNeeded { get; private set; } // never set on V18, which has no PLC user management
             public string TlsInfo;
             readonly OnlineCredentialsInput _given;
             public Legitimation(OnlineCredentialsInput given) { _given = given; }

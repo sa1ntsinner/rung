@@ -50,7 +50,7 @@ namespace Rung.Bridge.Core
         public static TagTableTextResult FromXml(string xml)
         {
             XDocument doc;
-            try { doc = XDocument.Parse(xml); }
+            try { doc = XDocument.Parse(xml, LoadOptions.PreserveWhitespace); }
             catch (XmlException e) { return Lossy("the export is not readable XML (" + e.Message + ")"); }
             var table = doc.Root?.Element("SW.Tags.PlcTagTable");
             if (table == null) return Lossy("the export holds no tag table");
@@ -94,8 +94,8 @@ namespace Rung.Bridge.Core
                         if (item.Name.LocalName != "MultilingualTextItem" || item.Elements().Any(e => e.Name.LocalName != "AttributeList")) return Lossy(tagName + " has a comment the text form cannot hold");
                         var itemAttrs = item.Element("AttributeList")?.Elements().ToList() ?? new List<XElement>();
                         if (itemAttrs.Any(a => a.Name.LocalName != "Culture" && a.Name.LocalName != "Text")) return Lossy(tagName + " has a comment the text form cannot hold");
-                        // spaces at the ends of a comment are not kept (they carry nothing and are common in real projects)
-                        var text = (itemAttrs.FirstOrDefault(a => a.Name.LocalName == "Text")?.Value ?? "").Trim();
+                        // Compare the text reader against the original comment, including whitespace.
+                        var text = itemAttrs.FirstOrDefault(a => a.Name.LocalName == "Text")?.Value ?? "";
                         if (text.Length == 0) continue;
                         var lang = itemAttrs.FirstOrDefault(a => a.Name.LocalName == "Culture")?.Value ?? "";
                         if (culture != null && culture != lang) return Lossy("its comments are in more than one language (" + culture + ", " + lang + ")");

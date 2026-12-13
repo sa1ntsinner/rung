@@ -28,6 +28,24 @@ public class ReceiptsTests
             Receipts.Write("..\\escape", "x");
             Assert.Empty(Receipts.Landed(new[] { "..\\escape", "" }));
             Assert.False(File.Exists(Path.Combine(dir, "..", "escape")));
+
+            // a source import: its keep step's outcome goes with the receipt
+            var plain = Guid.NewGuid().ToString("D");
+            var pending = Guid.NewGuid().ToString("D");
+            var kept = Guid.NewGuid().ToString("D");
+            var quiet = Guid.NewGuid().ToString("D");
+            Receipts.Write(plain, "plc:PLC_1/tags/T");
+            Receipts.Write(pending, "plc:PLC_1/blocks/Fx_B", keeping: true);
+            Receipts.Write(kept, "plc:PLC_1/blocks/Fx_C", keeping: true);
+            Receipts.Kept(kept, new[] { "In Fx_C, one\nloss", "another" });
+            Receipts.Write(quiet, "plc:PLC_1/blocks/Fx_D", keeping: true);
+            Receipts.Kept(quiet, new string[0]);
+            Assert.Equal(new[] { plain, pending, kept, quiet }, Receipts.Landed(new[] { plain, pending, kept, quiet }));
+            var losses = Receipts.Losses(new[] { plain, pending, kept, quiet, lost });
+            Assert.Equal(new[] { pending, kept }, losses.Keys);
+            Assert.Contains("Fx_B", Assert.Single(losses[pending]));
+            Assert.Contains("could not verify", losses[pending][0]);
+            Assert.Equal(new[] { "In Fx_C, one loss", "another" }, losses[kept]);
         }
         finally
         {

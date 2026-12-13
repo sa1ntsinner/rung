@@ -77,6 +77,8 @@ namespace Rung.Bridge.Core.Protocol
         public const string PasswordRequired = "PASSWORD_REQUIRED";
         /// <summary>The PLC shows a TLS certificate TIA Portal does not trust yet; trusting it is the engineer's step in TIA Portal.</summary>
         public const string TlsUntrusted = "TLS_UNTRUSTED";
+        /// <summary>A path TIA Portal would refuse as too long (143 characters for a project or archive); the message says which folder to shorten.</summary>
+        public const string PathTooLong = "PATH_TOO_LONG";
     }
 
     /// <summary>Nonfatal warning codes attached to results.</summary>

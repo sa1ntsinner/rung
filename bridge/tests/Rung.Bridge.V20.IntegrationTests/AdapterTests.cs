@@ -145,6 +145,196 @@ public class AdapterTests : IClassFixture<FixtureSession>
         Assert.True(r.Form == "s7dcl" || (r.Form == "xml" && r.Warnings.Contains("SD_FALLBACK")), "form " + r.Form + " warnings " + string.Join(",", r.Warnings));
     }
 
+    /// <summary>Number and automatic numbering of a block as TIA Portal holds them, read over a second attach.</summary>
+    static (int Number, bool Auto) Native(string projectPath, string folder, string name)
+    {
+        var process = Siemens.Engineering.TiaPortal.GetProcesses().First(p => p.ProjectPath != null && string.Equals(p.ProjectPath.FullName, Path.GetFullPath(projectPath), StringComparison.OrdinalIgnoreCase));
+        using (var portal = process.Attach())
+        {
+            Siemens.Engineering.SW.PlcSoftware Find(Siemens.Engineering.HW.DeviceItemComposition items)
+            {
+                foreach (var item in items)
+                {
+                    if (((Siemens.Engineering.IEngineeringServiceProvider)item).GetService<Siemens.Engineering.HW.Features.SoftwareContainer>()?.Software is Siemens.Engineering.SW.PlcSoftware plc) return plc;
+                    var nested = Find(item.DeviceItems);
+                    if (nested != null) return nested;
+                }
+                return null;
+            }
+            var software = portal.Projects.First().Devices.Select(d => Find(d.DeviceItems)).First(p => p != null);
+            var block = (folder == null ? (Siemens.Engineering.SW.Blocks.PlcBlockGroup)software.BlockGroup : software.BlockGroup.Groups.Find(folder)).Blocks.Find(name);
+            return (block.Number, block.AutoNumber);
+        }
+    }
+
+    [Fact] public void AnSdImportKeepsTheBlockNumber()
+    {
+        // TIA Portal V20 leaves the number out of SD for a block on automatic numbering, and its SD import then
+        // gave the block the lowest free number (seen live: FC10 became FC6, with or without an edit)
+        const string address = "plc:PLC_1/blocks/20_Valves/Fx_LadInterlock";
+        Assert.Contains(address, _fx.ManifestAddresses); // a fixture without it would test nothing
+        var before = Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock");
+        Assert.Equal((10, true), before);
+        var xml = _fx.Session.Export(address, "xml", Tmp());
+        var cur = _fx.Session.Export(address, "auto", Tmp());
+        if (cur.Form != "s7dcl") return; // SD fallback: nothing to check
+        var sd = cur.Files.Single(f => f.Role == "primary").Path;
+        var text = File.ReadAllText(sd);
+        Assert.DoesNotContain("S7_BlockNumber", text);
+        try
+        {
+            File.WriteAllText(sd, text.Replace("#Guard", "#Enable"));
+            var edited = _fx.Session.Import(address, "s7dcl", sd, cur.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Equal(before, Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock"));
+            Assert.Equal(10, _fx.Session.ListObjects("PLC_1").Single(o => o.Address == address).Number);
+            // a number the file declares is the person's own: TIA Portal takes it, as a manual number
+            File.WriteAllText(sd, text.Replace("S7_Language := \"LAD\";\r\n}", "S7_Language := \"LAD\";\r\n    S7_BlockNumber := \"11\"\r\n}").Replace("S7_Language := \"LAD\";\n}", "S7_Language := \"LAD\";\n    S7_BlockNumber := \"11\"\n}"));
+            Assert.Contains("S7_BlockNumber := \"11\"", File.ReadAllText(sd));
+            _fx.Session.Import(address, "s7dcl", sd, edited.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Equal((11, false), Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock"));
+        }
+        finally
+        {
+            var now = _fx.Session.ListObjects("PLC_1").Single(o => o.Address == address);
+            _fx.Session.Import(address, "xml", xml.Files.Single(f => f.Role == "primary").Path, now.Fingerprint, Guid.NewGuid().ToString());
+        }
+        Assert.Equal(before, Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock"));
+    }
+
+    [Fact] public void AnXmlImportWithoutANumberKeepsTheBlockNumber()
+    {
+        // SimaticML without <Number> gave an existing block the lowest free number (seen live on V20: Fx_LadInterlock
+        // FC10 became FC6, and FC7 while FC6 was taken), like SD did before; an update keeps the number it has
+        const string address = "plc:PLC_1/blocks/20_Valves/Fx_LadInterlock";
+        Assert.Contains(address, _fx.ManifestAddresses); // a fixture without it would test nothing
+        var before = Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock");
+        Assert.Equal((10, true), before);
+        var xml = _fx.Session.Export(address, "xml", Tmp());
+        var original = xml.Files.Single(f => f.Role == "primary").Path;
+        var db = "Fx_NumberDb_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+        var dbAddress = "plc:PLC_1/blocks/" + db;
+        try
+        {
+            var file = Path.Combine(Tmp(), "obj.xml");
+            File.WriteAllText(file, File.ReadAllText(original).Replace("<Number>10</Number>", ""));
+            Assert.DoesNotContain("<Number>", File.ReadAllText(file));
+            _fx.Session.Import(address, "xml", file, xml.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Equal(before, Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock"));
+            Assert.Equal(10, _fx.Session.ListObjects("PLC_1").Single(o => o.Address == address).Number);
+            // a data block high above a gap
+            var source = Path.Combine(Tmp(), "obj.db");
+            File.WriteAllText(source, "DATA_BLOCK \"" + db + "\"\n{ S7_Optimized_Access := 'TRUE' }\nVERSION : 0.1\n   VAR\n      x : Int;\n   END_VAR\nBEGIN\nEND_DATA_BLOCK\n");
+            _fx.Session.Import(dbAddress, "db", source, "absent", Guid.NewGuid().ToString());
+            var created = _fx.Session.Export(dbAddress, "xml", Tmp());
+            var numbered = Path.Combine(Tmp(), "obj.xml");
+            File.WriteAllText(numbered, System.Text.RegularExpressions.Regex.Replace(File.ReadAllText(created.Files[0].Path), "<Number>\\d+</Number>", "<Number>50</Number>"));
+            var fifty = _fx.Session.Import(dbAddress, "xml", numbered, created.Fingerprint, Guid.NewGuid().ToString());
+            var at50 = Native(_fx.ProjectPath, null, db);
+            Assert.Equal(50, at50.Number);
+            var bare = Path.Combine(Tmp(), "obj.xml");
+            File.WriteAllText(bare, File.ReadAllText(numbered).Replace("<Number>50</Number>", ""));
+            _fx.Session.Import(dbAddress, "xml", bare, fifty.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Equal(at50, Native(_fx.ProjectPath, null, db));
+        }
+        finally
+        {
+            var now = _fx.Session.ListObjects("PLC_1").Single(o => o.Address == address);
+            _fx.Session.Import(address, "xml", original, now.Fingerprint, Guid.NewGuid().ToString());
+            var left = _fx.Session.ListObjects("PLC_1").FirstOrDefault(o => o.Address == dbAddress);
+            if (left != null) _fx.Session.Delete(dbAddress, left.Fingerprint, Guid.NewGuid().ToString());
+        }
+        Assert.Equal(before, Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock"));
+    }
+
+    [Fact] public void ANewBlockMayNotTakeTheNumberOfAnother()
+    {
+        // TIA Portal V20 takes a declared number another block already has (seen live: a new FC10 next to FC10, and
+        // the next compile moved the automatically numbered original to FC11); a source naming its block FC 10
+        // replaces the block that has that number, whatever its name
+        const string address = "plc:PLC_1/blocks/20_Valves/Fx_LadInterlock";
+        if (!_fx.ManifestAddresses.Contains(address)) return;
+        var before = Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock");
+        var id = Guid.NewGuid().ToString("N").Substring(0, 6);
+        var copies = new List<string>();
+        try
+        {
+            var cur = _fx.Session.Export(address, "auto", Tmp());
+            if (cur.Form == "s7dcl")
+            {
+                var name = "Fx_SdCopy_" + id;
+                var dir = Tmp();
+                foreach (var f in cur.Files) File.WriteAllText(Path.Combine(dir, Path.GetFileName(f.Path)), File.ReadAllText(f.Path).Replace("\"Fx_LadInterlock\"", "\"" + name + "\""));
+                var sd = Path.Combine(dir, Path.GetFileName(cur.Files.Single(f => f.Role == "primary").Path));
+                File.WriteAllText(sd, File.ReadAllText(sd).Replace("S7_Language := \"LAD\";\r\n}", "S7_Language := \"LAD\";\r\n    S7_BlockNumber := \"" + before.Number + "\"\r\n}").Replace("S7_Language := \"LAD\";\n}", "S7_Language := \"LAD\";\n    S7_BlockNumber := \"" + before.Number + "\"\n}"));
+                copies.Add("plc:PLC_1/blocks/20_Valves/" + name);
+                var ex = Assert.Throws<RpcException>(() => _fx.Session.Import(copies.Last(), "s7dcl", sd, "absent", Guid.NewGuid().ToString()));
+                Assert.Equal("IMPORT_FAILED", ex.Code);
+                Assert.Contains(name + " declares FC" + before.Number, ex.Message);
+                Assert.Contains("is Fx_LadInterlock in TIA Portal", ex.Message);
+            }
+            var xml = _fx.Session.Export(address, "xml", Tmp());
+            var xmlName = "Fx_XmlCopy_" + id;
+            var xmlFile = Path.Combine(Tmp(), "obj.xml");
+            File.WriteAllText(xmlFile, File.ReadAllText(xml.Files.Single(f => f.Role == "primary").Path).Replace("<Name>Fx_LadInterlock</Name>", "<Name>" + xmlName + "</Name>"));
+            copies.Add("plc:PLC_1/blocks/20_Valves/" + xmlName);
+            Assert.Contains("<Number>" + before.Number + "</Number>", File.ReadAllText(xmlFile));
+            var xex = Assert.Throws<RpcException>(() => _fx.Session.Import(copies.Last(), "xml", xmlFile, "absent", Guid.NewGuid().ToString()));
+            Assert.Contains(xmlName + " declares FC" + before.Number + " (<Number>", xex.Message);
+            // a source naming the block by its number would replace Fx_LadInterlock
+            var scl = Path.Combine(Tmp(), "obj.scl");
+            File.WriteAllText(scl, "FUNCTION FC " + before.Number + " : Void\nBEGIN\nEND_FUNCTION\n");
+            copies.Add("plc:PLC_1/blocks/FC" + before.Number);
+            var sex = Assert.Throws<RpcException>(() => _fx.Session.Import(copies.Last(), "scl", scl, "absent", Guid.NewGuid().ToString()));
+            Assert.Contains("TIA Portal would replace Fx_LadInterlock", sex.Message);
+            var listed = _fx.Session.ListObjects("PLC_1");
+            Assert.Contains(listed, o => o.Address == address && o.Number == before.Number);
+            foreach (var c in copies) Assert.DoesNotContain(listed, o => o.Address == c);
+            Assert.Equal(before, Native(_fx.ProjectPath, "20_Valves", "Fx_LadInterlock"));
+        }
+        finally
+        {
+            foreach (var left in _fx.Session.ListObjects("PLC_1").Where(o => copies.Contains(o.Address)).ToList())
+                _fx.Session.Delete(left.Address, left.Fingerprint, Guid.NewGuid().ToString());
+        }
+    }
+
+    [Fact] public void AnSdImportKeepsTheNumberOfALadOb()
+    {
+        // a LAD OB on automatic numbering has no number in SD either; a plain SD import gave such an OB 200 the
+        // number OB1, which Main has (seen live on V20)
+        var main = _fx.Session.ListObjects("PLC_1").SingleOrDefault(o => o.Address == "plc:PLC_1/blocks/Main");
+        if (main == null || main.Language != "LAD") return;
+        var name = "Fx_Cycle_" + Guid.NewGuid().ToString("N").Substring(0, 6);
+        var address = "plc:PLC_1/blocks/" + name;
+        foreach (var old in _fx.Session.ListObjects("PLC_1").Where(o => o.Address.StartsWith("plc:PLC_1/blocks/Fx_Cycle_", StringComparison.Ordinal)).ToList())
+            _fx.Session.Delete(old.Address, old.Fingerprint, Guid.NewGuid().ToString());
+        try
+        {
+            var xml = File.ReadAllText(_fx.Session.Export(main.Address, "xml", Tmp()).Files.Single(f => f.Role == "primary").Path);
+            var file = Path.Combine(Tmp(), "obj.xml");
+            File.WriteAllText(file, new System.Text.RegularExpressions.Regex("<Number>\\d+</Number>").Replace(xml.Replace("<Name>Main</Name>", "<Name>" + name + "</Name>"), "<Number>200</Number>", 1));
+            _fx.Session.Import(address, "xml", file, "absent", Guid.NewGuid().ToString());
+            Assert.Equal((200, true), Native(_fx.ProjectPath, null, name));
+            // V20's SD of an OB leaves out Initial_Call and Remanence, whose comments TIA Portal puts back on every
+            // compile: rung keeps such an OB as SimaticML. A hand-written .s7dcl still reaches the SD import.
+            var cur = _fx.Session.Export(address, "auto", Tmp());
+            Assert.Equal("xml", cur.Form);
+            Assert.Contains("SD_FALLBACK", cur.Warnings);
+            var dir = Tmp();
+            var sd = Path.Combine(dir, "obj.s7dcl");
+            File.WriteAllText(sd, "{\n    S7_Optimized := \"TRUE\";\n    S7_Language := \"LAD\";\n}\nORGANIZATION_BLOCK \"" + name + "\"\n\n    {\n      S7_Language := \"LAD\"\n    }\n    NETWORK\n        RUNG wire#powerrail\n        END_RUNG\n\n    END_NETWORK\n\nEND_ORGANIZATION_BLOCK\n");
+            File.WriteAllText(Path.Combine(dir, "obj.s7res"), "<root />\n");
+            _fx.Session.Import(address, "s7dcl", sd, cur.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Equal((200, true), Native(_fx.ProjectPath, null, name));
+            Assert.Equal((1, true), Native(_fx.ProjectPath, null, "Main"));
+        }
+        finally
+        {
+            var left = _fx.Session.ListObjects("PLC_1").FirstOrDefault(o => o.Address == address);
+            if (left != null) _fx.Session.Delete(address, left.Fingerprint, Guid.NewGuid().ToString());
+        }
+    }
+
     [Fact] public void ProtectedBlockBecomesReadOnlyYaml()
     {
         if (!_fx.ManifestAddresses.Contains("plc:PLC_1/blocks/Fx_Secret")) return;
@@ -304,6 +494,57 @@ public class TwoWayAdapterTests : IClassFixture<FixtureSession>
             Console.WriteLine("refused: " + e.Code + " " + e.Message);
         }
         Assert.Equal(before, File.ReadAllText(_fx.Session.Export(address, "auto", Tmp()).Files[0].Path));
+    }
+
+    [Fact] public void AFailedTableCreateLeavesNothingBehind()
+    {
+        // TIA Portal V20 created a new watch table with an entry it cannot hold, and then could not export it: the
+        // import answered with an error and the broken table stayed in the project (seen live: listed after the error)
+        const string address = "plc:PLC_1/watch/Fx_Watch";
+        Assert.Contains(_fx.Session.ListObjects("PLC_1"), o => o.Address == address); // a fixture without it would test nothing
+        var id = Guid.NewGuid().ToString("N").Substring(0, 6);
+        var name = "Fx_NewWatch_" + id;
+        var created = "plc:PLC_1/watch/Fx_Group_" + id + "/" + name;
+        var good = File.ReadAllText(_fx.Session.Export(address, "auto", Tmp()).Files[0].Path).Replace("<Name>Fx_Watch</Name>", "<Name>" + name + "</Name>");
+        const string entry = "      <SW.WatchAndForceTables.PlcWatchTableEntry ID=\"90\" CompositionName=\"Entries\">\n        <AttributeList>\n          <Name>\"Nope\".nothing</Name>\n          <Address>%ZZ99.9</Address>\n        </AttributeList>\n      </SW.WatchAndForceTables.PlcWatchTableEntry>\n";
+        var end = good.LastIndexOf("</ObjectList>", StringComparison.Ordinal);
+        var close = good.LastIndexOf("  </SW.WatchAndForceTables.PlcWatchTable>", StringComparison.Ordinal);
+        var bad = end > 0 ? good.Substring(0, end) + entry + good.Substring(end) : good.Substring(0, close) + "    <ObjectList>\n" + entry + "    </ObjectList>\n" + good.Substring(close);
+        var file = Path.Combine(Tmp(), "obj.xml");
+        File.WriteAllText(file, bad);
+        var op = Guid.NewGuid().ToString();
+        try
+        {
+            var ex = Assert.Throws<RpcException>(() => _fx.Session.Import(created, "xml", file, "absent", op));
+            Assert.Equal("IMPORT_FAILED", ex.Code);
+            Assert.Contains("rung removed the new table again", ex.Message);
+            Assert.DoesNotContain(_fx.Session.ListObjects("PLC_1"), o => o.Address.StartsWith("plc:PLC_1/watch/Fx_Group_" + id, StringComparison.Ordinal));
+            Assert.Empty(Receipts.Landed(new[] { op }));
+            Assert.Contains(_fx.Session.ListObjects("PLC_1"), o => o.Address == address); // the original is still there
+            // the same table without the broken entry is created at the same address
+            File.WriteAllText(file, good);
+            var retry = Guid.NewGuid().ToString();
+            _fx.Session.Import(created, "xml", file, "absent", retry);
+            Assert.Contains(_fx.Session.ListObjects("PLC_1"), o => o.Address == created);
+            Assert.NotEmpty(Receipts.Landed(new[] { retry }));
+            // a new tag table that names an unknown type: refused or taken, never left behind half-made
+            var tags = File.ReadAllText(_fx.Session.Export("plc:PLC_1/tags/Fx_Inputs", "tags.xml", Tmp()).Files[0].Path).Replace("<Name>Fx_Inputs</Name>", "<Name>Fx_NewTags_" + id + "</Name>").Replace("Fx_Inputs_", "Fx_NewTag" + id + "_");
+            var tagFile = Path.Combine(Tmp(), "obj.tags.xml");
+            File.WriteAllText(tagFile, new System.Text.RegularExpressions.Regex("<DataTypeName>[^<]*</DataTypeName>").Replace(tags, "<DataTypeName>\"Nope\"</DataTypeName>", 1));
+            var tagAddress = "plc:PLC_1/tags/Fx_NewTags_" + id;
+            // V20 takes a tag of an unknown type (seen live) and can export the table: it lands whole, with its receipt
+            var tagOp = Guid.NewGuid().ToString();
+            _fx.Session.Import(tagAddress, "tags.xml", tagFile, "absent", tagOp);
+            Assert.Contains(_fx.Session.ListObjects("PLC_1"), o => o.Address == tagAddress);
+            Assert.Contains("Nope", File.ReadAllText(_fx.Session.Export(tagAddress, "tags.xml", Tmp()).Files[0].Path));
+            Assert.NotEmpty(Receipts.Landed(new[] { tagOp }));
+        }
+        finally
+        {
+            // a watch table's revision is its exported bytes
+            foreach (var left in _fx.Session.ListObjects("PLC_1").Where(o => o.Address.Contains("_" + id) && (o.Kind == "watchtable" || o.Kind == "tagtable")).ToList())
+                _fx.Session.Delete(left.Address, left.Kind == "watchtable" ? _fx.Session.Export(left.Address, "auto", Tmp()).Fingerprint : left.Fingerprint, Guid.NewGuid().ToString());
+        }
     }
 
     static string Tmp() => Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "rung-it", Guid.NewGuid().ToString("N"))).FullName;
