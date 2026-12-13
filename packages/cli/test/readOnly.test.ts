@@ -54,7 +54,8 @@ it.runIf(process.platform === "win32")("under the lock init --from-plc creates o
   const root = await mkdtemp(join(tmpdir(), "rung-readonly-"));
   await saveConfig(root, defaultConfig("fixture.ap20", "V20", "", ["PLC_1"]));
   const spawn = vi.spyOn(BridgeClient, "spawn").mockRejectedValue(new Error("spawned"));
-  const io = { cwd: root, env: { RUNG_READ_ONLY: "1" }, stdout: vi.fn(), stderr: vi.fn() };
+  // a named bridge skips the check of this PC's TIA Portal, which a build machine does not have
+  const io = { cwd: root, env: { RUNG_READ_ONLY: "1", RUNG_BRIDGE: "rung-bridge-v20.exe" }, stdout: vi.fn(), stderr: vi.fn() };
   try {
     await writeFile(join(root, "old.ap20"), "");
     expect(await main(["init", "--from-plc", "192.168.0.1", "--project", "old.ap20", "--rebind"], io)).toBe(2);

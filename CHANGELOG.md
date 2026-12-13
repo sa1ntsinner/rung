@@ -48,6 +48,7 @@ To check your project, compare the numbers of your LAD and FBD blocks with the P
 - The formatter keeps a REGION caption with brackets, quotes or SCL keywords in it as text. In a source with several blocks it keeps the body of a data block and the declaration that follows. It writes Windows-1252 sources back in Windows-1252.
 - A UTF-8 source that calls a block from a Windows-1252 source no longer gets a false unknown-global note.
 - The simulator runs `DTL_TO_TOD`.
+- `rung watch` no longer ends with an error on a folder Windows cannot watch, such as some network shares. It goes on with its regular poll.
 - In a workspace reached through a Windows short path (such as `C:\DOCUME~1\...`), `rung discover` and `rung review` no longer treat one file as two.
 - `rung setup openness` finds TIA Portal the way `rung check` does, through the registry, also on another drive.
 

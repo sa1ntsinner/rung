@@ -90,6 +90,8 @@ export class Watcher {
       if (/(^|[\\/])\./.test(String(file))) return; // our own temp files
       this.poke("plc/" + String(file).split(sep).join("/"));
     });
+    // some network shares cannot be watched: the poll below still finds every change
+    this.fsWatcher.on("error", () => { this.fsWatcher?.close(); this.fsWatcher = null; });
     this.timer = setInterval(() => this.tick(), this.opts.config.sync.pollMs);
     void this.syncNow().catch(() => {});
   }

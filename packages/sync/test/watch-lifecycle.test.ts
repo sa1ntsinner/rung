@@ -141,4 +141,16 @@ it("an Openness access refusal waits for the person instead of retrying every fe
   assert.equal(w.blocked?.message, "Openness registration is missing");
   await w.syncNow(true); // the person fixed it and asked again
   assert.equal(made, 2);
+});it("a folder that cannot be watched leaves the poll running instead of ending rung watch", async () => {
+  const { root, config, state } = await fixture();
+  const b = new Bridge().add(address, { content: "a\n" });
+  const w = new Watcher(root, state, { config, bridgeFactory: async () => b });
+  w.start();
+  try {
+    const fsWatcher = (w as unknown as { fsWatcher: import("node:fs").FSWatcher }).fsWatcher;
+    // what Node emits for a share it cannot watch; without a listener this ends the process
+    fsWatcher.emit("error", Object.assign(new Error("UNKNOWN: unknown error, watch"), { code: "UNKNOWN" }));
+    assert.equal((w as unknown as { fsWatcher: unknown }).fsWatcher, null);
+    assert.notEqual(await w.syncNow(), null);
+  } finally { await w.stop(); }
 });
