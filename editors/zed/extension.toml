@@ -1,6 +1,6 @@
 id = "rung"
 name = "rung"
-version = "0.3.8"
+version = "0.3.9"
 schema_version = 1
 authors = ["Elmir Mirzayev"]
 description = "Write Siemens SCL in Zed, keep it in git and test it without a PLC, while rung keeps the TIA Portal project in step. Uses rung from PATH, or installs it from npm (@rung-plc/cli)."

@@ -2,7 +2,7 @@
   "name": "rung-scl",
   "displayName": "rung: SCL and TIA Portal sync",
   "description": "SCL language support, offline PLC unit tests and TIA Portal sync for VS Code.",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "publisher": "sa1ntsinner",
   "license": "MIT",
   "icon": "media/icon.png",

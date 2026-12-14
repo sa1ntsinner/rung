@@ -34,7 +34,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm install -g @rung-plc/cli@0.3.8
+      - run: npm install -g @rung-plc/cli@0.3.9
       - run: rung lint
       - run: rung test --junit plc-tests.xml
       - run: rung review --base "origin/$BASE_REF" > review.md

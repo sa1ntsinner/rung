@@ -1,9 +1,8 @@
 # Changelog
 
-## 0.3.9
+## 0.3.9 — 2026-12-14
 
 - On TIA Portal V20 and V21, fixing an SCL compile error restores settings and texts when rung can verify the broken block hasn’t changed.
-- rung warns when it cannot check a block’s texts before import, even in a project with one language.
 - If rung cannot save that it reported a `SOURCE_LOSS` warning, the next sync reports it again.
 - When an STL network is copied and its original edited, rung warns if the copy could take the original’s translations.
 - `rung status` drops the old `WRITES_OFF` note as soon as you run `rung writes on`.

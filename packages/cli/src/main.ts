@@ -74,7 +74,7 @@ import { cmdAgentMode, runAgentCommand } from "./agentMode.js";
 
 export type { Io } from "./common.js";
 
-export const VERSION = "0.3.8";
+export const VERSION = "0.3.9";
 
 export const HELP = `rung ${VERSION}: PLC code in your editor, with TIA Portal in step
 

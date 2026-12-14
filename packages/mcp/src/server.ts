@@ -181,7 +181,7 @@ const sourceHash = async (root: string, index: WorkspaceIndex) => {
 const NO_WORKSPACE = (root: string) => `No rung workspace here (${root} has no rung.toml). Open the agent in one, or start rung mcp <workspace folder>. A person makes one with rung init --project <the .ap20 or .project>, then rung pull.`;
 
 export function createMcpServer(ctx: McpContext): McpServer {
-  const server = new McpServer({ name: "rung", version: "0.3.8" }, { instructions: SAFETY_RULES });
+  const server = new McpServer({ name: "rung", version: "0.3.9" }, { instructions: SAFETY_RULES });
   let lastSync: SyncReport | undefined;
   const syncResult = (report: SyncReport) => {
     lastSync = report;
