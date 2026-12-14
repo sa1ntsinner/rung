@@ -27,14 +27,27 @@ async function grantPath(root: string): Promise<string> {
   return path;
 }
 
-export async function readWrites(root: string): Promise<WritesGrant | undefined> {
+async function storedGrant(root: string): Promise<WritesGrant | undefined> {
   try {
     const g = JSON.parse(await readFile(await grantPath(root), "utf8")) as Partial<WritesGrant>;
-    if (typeof g.project !== "string" || typeof g.since !== "string" || typeof g.root !== "string" || !samePath(g.root, resolve(root))) return undefined;
+    if (typeof g.project !== "string" || typeof g.since !== "string" || typeof g.root !== "string") return undefined;
     return { project: g.project, root: g.root, since: g.since, ...(typeof g.host === "string" ? { host: g.host } : {}) };
   } catch {
     return undefined;
   }
+}
+
+export async function readWrites(root: string): Promise<WritesGrant | undefined> {
+  const grant = await storedGrant(root);
+  return grant && samePath(grant.root, resolve(root)) ? grant : undefined;
+}
+
+export const OTHER_WRITES_PATH = "Writes were enabled for a different path. Run rung writes on here.";
+
+export async function writeAccess(root: string, config: Pick<RungConfig, "project" | "bridge">): Promise<"on" | "off" | "otherPath"> {
+  const grant = await storedGrant(root);
+  if (!grant || !writesGranted(grant, config)) return "off";
+  return samePath(grant.root, resolve(root)) ? "on" : "otherPath";
 }
 
 /** Windows paths compare without letter case; the path is the one rung init recorded from TIA Portal. */

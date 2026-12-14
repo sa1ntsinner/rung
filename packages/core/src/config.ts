@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { writeFileAtomic } from "./atomic.js";
 import { WorkspaceError } from "./errors.js";
-import { readWrites, writesGranted } from "./writes.js";
+import { writeAccess, OTHER_WRITES_PATH } from "./writes.js";
 import { plcReadOnly } from "./plcReadOnly.js";
 import { tomlLine } from "./tomlLocation.js";
 
@@ -53,6 +53,7 @@ export interface RungConfig {
    * right to write into its project (`rung writes on`, kept in .rung/writes.json); sync.import then reads "manual".
    */
   writesOff?: true;
+  writesOffReason?: string;
 }
 
 export interface LiveWebApiConfig { url: string; user: string; insecure?: boolean }
@@ -291,8 +292,10 @@ export async function loadConfig(root: string, opts: { raw?: boolean } = {}): Pr
   }
   const config = parseConfig(text);
   if (!opts.raw && plcReadOnly(config)) return { ...config, sync: { ...config.sync, import: "manual" }, writesOff: true };
-  if (opts.raw || config.sync.import !== "auto" || writesGranted(await readWrites(root), config)) return config;
-  return { ...config, sync: { ...config.sync, import: "manual" }, writesOff: true };
+  if (opts.raw || config.sync.import !== "auto") return config;
+  const access = await writeAccess(root, config);
+  if (access === "on") return config;
+  return { ...config, sync: { ...config.sync, import: "manual" }, writesOff: true, ...(access === "otherPath" ? { writesOffReason: OTHER_WRITES_PATH } : {}) };
 }
 
 export async function saveConfig(root: string, c: RungConfig): Promise<void> {

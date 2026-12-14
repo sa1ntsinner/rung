@@ -58,6 +58,11 @@ describe("parseBody", () => {
     expect(lits).toEqual([255, 5, 5, 150, "it's"]);
   });
 
+  it.each(["#x := 1;", "Caption; #x := 1;", "; #x := 1;"])("does not execute the END_REGION caption %s", (caption) => {
+    const body = "REGION Caption\n#x := 0;\nEND_REGION " + caption + "\r\n#x := 2;";
+    expect(parseBody(body)).toMatchObject([{ value: { value: 0 } }, { value: { value: 2 } }]);
+  });
+
   it("ignores punctuation in region names and reports it in statements", () => {
     const region = "REGION What's next?\r\n#x := 1;\r\nEND_REGION Done?\r\n";
     expect(parseBody(region)).toMatchObject([{ k: "assign", value: { value: 1 } }]);

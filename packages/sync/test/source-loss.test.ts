@@ -64,6 +64,27 @@ const lossOf = (r: { warnings: { address: string; code: string; message?: string
   r.warnings.filter((w) => w.code === "SOURCE_LOSS").map((w) => w.address.split("/").pop() + ": " + w.message);
 
 describe("source loss warnings", () => {
+  it.each([false, true])("retries a warning when saving reported fails (reopen: %s)", async (reopen) => {
+    const t = await fixture();
+    try {
+      await t.sync();
+      t.state.addLosses("one", addr("A"), [reset("A")]);
+      await t.state.flush();
+      const flush = t.state.flush.bind(t.state);
+      t.state.flush = async (force) => {
+        if (!t.state.pendingLosses().length) throw new Error("state write failed");
+        await flush(force);
+      };
+      await expect(t.sync()).rejects.toThrow("state write failed");
+      t.state.flush = flush;
+      if (reopen) await t.reopen();
+      expect(lossOf(await t.sync())).toEqual([`A: ${reset("A")}`]);
+      expect(lossOf(await t.sync())).toEqual([]);
+    } finally {
+      await t.state.close();
+    }
+  });
+
   it("reports a loss of one import when a later import of the same pass is interrupted", async () => {
     const t = await fixture();
     try {

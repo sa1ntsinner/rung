@@ -336,14 +336,23 @@ export class StateStore {
   }
 
   /** These operations' losses were in a report that was handed back. */
-  lossesReported(ops: readonly string[], at = Date.now()): void {
+  async lossesReported(ops: readonly string[], at = Date.now()): Promise<void> {
     this.assertOpen();
+    const marked: PendingLoss[] = [];
     for (const op of ops) {
       const l = this.losses.get(op);
       if (l && l.reported === undefined) {
         l.reported = at;
+        marked.push(l);
         this.dirty = true;
       }
+    }
+    try {
+      await this.flush();
+    } catch (e) {
+      // No report reached the caller. A retry or close must still see these as pending.
+      for (const loss of marked) delete loss.reported;
+      throw e;
     }
   }
 

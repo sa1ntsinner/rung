@@ -410,6 +410,25 @@ public class SourceKeepTests
         Assert.Contains("the network 2 comment (de-DE)", merged.Unplaced);
     }
 
+    [Theory, InlineData(false), InlineData(true)]
+    public void AnExactCopyBesideAnEditedNetworkDoesNotTakeItsTranslations(bool copyFirst)
+    {
+        var (before, after) = Stl(Pair, u =>
+        {
+            var edited = Net(u, "", "BB", "Service Title", "Service Comment");
+            var second = Net(u, "F", "AA", "Service Title", "Second Comment");
+            var copy = Net(u, "E", "AB", "Service Title", "Service Comment");
+            return copyFirst ? copy + second + edited : edited + second + copy;
+        });
+        var merged = SourceKeep.Merge(before, after, "en-US");
+        var units = UnitsOf(merged.Xml ?? after);
+        Assert.All(units, x => Assert.DoesNotContain("<Text>Wartung", x));
+        Assert.Contains("<Text>Zweite Comment</Text>", units[1]);
+        Assert.Equal(2, merged.Unplaced.Count);
+        Assert.Contains("the network 1 title (de-DE)", merged.Unplaced);
+        Assert.Contains("the network 1 comment (de-DE)", merged.Unplaced);
+    }
+
     [Fact] public void ACopyKeepingTheTitleWithAnotherCommentDoesNotTakeTheOldComment()
     {
         var (before, after) = Stl(Pair, u => Net(u, "", "BB", "Service Title", "Service Comment") + Net(u, "F", "AA", "Service Title", "Second Comment") + Net(u, "E", "AB", "Service Title", "Changed Comment"));

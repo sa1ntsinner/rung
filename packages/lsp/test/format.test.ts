@@ -100,7 +100,7 @@ describe("formatting as TIA Portal writes SCL", () => {
     expect(formatScl(tia)).toBe(tia); // already formatted: unchanged
   });
 
-  it.each(["Motor's permissives", "Check END_FUNCTION", "Release (A", "Pump #1?"])("keeps the region name %s as text", name => {
+  it.each(["Motor's permissives", "Check END_FUNCTION", "Release (A", "Pump #1?", "Caption; #x := 1;"])("keeps the region name %s as text", name => {
     const source = block(["region   " + name, "#a:=#a+1;", "end_region " + name]);
     const expected = block(["\tREGION " + name, "\t    #a := #a + 1;", "\tEND_REGION " + name]);
     expect(formatScl(source)).toBe(expected);

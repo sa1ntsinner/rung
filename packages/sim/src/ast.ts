@@ -293,7 +293,8 @@ export function parseBody(src: string, from = 0, to = src.length, opts: BodyOpti
   function skipRegionName(keyword: Token) {
     const eol = src.indexOf("\n", keyword.end);
     const stop = eol < 0 ? to : Math.min(eol, to);
-    while (peek().kind !== "eof" && peek().start < stop && (keyword.upper !== "END_REGION" || peek().text !== ";")) next();
+    // TIA exports the whole END_REGION suffix as text, even after a semicolon.
+    while (peek().kind !== "eof" && peek().start < stop && (!opts.iec || keyword.upper !== "END_REGION" || peek().text !== ";")) next();
     regionNames.push({ start: keyword.end, end: Math.min(stop, peek().start) });
   }
 

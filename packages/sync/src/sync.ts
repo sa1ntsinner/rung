@@ -229,7 +229,7 @@ const nameKey = (p: string) => p.normalize("NFC").toLowerCase();
 
 /** Why a file edit stays in the workspace: writes not turned on for this copy, or sync.import = "manual". */
 const notSent = (cfg: RungConfig, what: string): [string, string] =>
-  cfg.writesOff ? ["WRITES_OFF", `${what} not sent to TIA Portal: writes are off in this workspace (rung writes on)`] : ["IMPORT_MANUAL", `${what} not sent to TIA (sync.import = manual)`];
+  cfg.writesOff ? ["WRITES_OFF", cfg.writesOffReason ?? `${what} not sent to TIA Portal: writes are off in this workspace (rung writes on)`] : ["IMPORT_MANUAL", `${what} not sent to TIA (sync.import = manual)`];
 /** The sends whose outcome was never recorded, newest first (a state written before operation ids: files only). */
 function sendsOf(st: ObjectState): { files: StateFile[]; op?: string }[] {
   const older = (st.sent ?? []).map((s) => (Array.isArray(s) ? { files: s as StateFile[] } : s));
@@ -538,10 +538,7 @@ export async function syncOnce(root: string, bridge: SyncBridge, state: StateSto
 export async function lossesTold(state: StateStore, report: SyncReport): Promise<SyncReport> {
   const said = new Set(report.warnings.filter((w) => w.code === "SOURCE_LOSS").map((w) => w.address + "\u0000" + (w.message ?? "")));
   const told = state.pendingLosses().filter((l) => l.messages.every((m) => said.has(l.address + "\u0000" + m))).map((l) => l.op);
-  if (told.length) {
-    state.lossesReported(told);
-    await state.flush();
-  }
+  if (told.length) await state.lossesReported(told);
   return report;
 }
 

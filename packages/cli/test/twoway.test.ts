@@ -110,6 +110,27 @@ describe("two-way CLI", () => {
     } finally { stop(); await watching; }
   });
 
+  it("explains why a workspace opened through another path needs its own grant", async () => {
+    const t = setup();
+    await t.run(["init", "--writes"]);
+    await t.run(["pull"]);
+    const file = t.file(".rung", "writes.json");
+    const grant = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...grant, root: "\\\\localhost\\c$\\other" }));
+    writeFileSync(t.file(...motorFile), 'FUNCTION_BLOCK "Fx_Motor"\nBEGIN\n  #a := 2;\nEND_FUNCTION_BLOCK\n');
+    for (const args of [["writes"], ["status"], ["sync"], ["sync", "--json"], ["sync", "--preview"]]) {
+      t.out.length = 0;
+      expect(await t.run(args)).toBe(0);
+      expect(t.out.join("")).toMatch(/different (workspace )?path.*rung writes on/i);
+      expect(t.db().objects[0]!.content).toContain("#a := 1;");
+    }
+    await t.run(["writes", "on"]);
+    t.out.length = 0;
+    await t.run(["sync"]);
+    expect(t.out.join("")).toContain("imported 1");
+    expect(t.out.join("")).not.toMatch(/different (workspace )?path/i);
+  });
+
   it("rung watch says when it sends edits to TIA Portal", async () => {
     const t = setup();
     await t.run(["init"]);
@@ -173,6 +194,11 @@ describe("two-way CLI", () => {
     await t.run(["status"]);
     expect(t.out.join("")).toContain("WRITES_OFF");
     await t.run(["writes", "on"]);
+    t.out.length = 0;
+    expect(await t.run(["status"])).toBe(0);
+    expect(t.out.join("")).toContain("writes to TIA Portal: on");
+    expect(t.out.join("")).toContain("edited, not sent plc/PLC_1/blocks/Fx_Motor.scl — rung sync");
+    expect(t.out.join("")).not.toContain("WRITES_OFF");
     writeFileSync(t.objects, JSON.stringify({ ...t.db(), refuseImports: "source refused" }));
     await t.run(["sync"]);
     t.out.length = 0;

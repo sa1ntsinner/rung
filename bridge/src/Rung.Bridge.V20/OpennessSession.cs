@@ -985,7 +985,7 @@ namespace Rung.Bridge.V20
                     if (isNew) RefuseTakenName(address);
                     if (!isNew && (r.Obj is PlcTagTable || r.Obj is PlcWatchTable)) backup = BackupTable(r, operationId);
                     // a source import resets what the text cannot hold: what the object holds now is put back after it
-                    if (!isNew && IsSourceForm(form) && (r.Obj is PlcBlock || r.Obj is PlcType)) kept = ReadKept(r, operationId);
+                    if (!isNew && IsSourceForm(form) && (r.Obj is PlcBlock || r.Obj is PlcType)) kept = ReadKept(r, operationId, form);
                     if (StartValues.IsProgramForm(form) && (r.Entry.Kind == "block" || r.Entry.Kind == "type"))
                         expectedStarts = CheckStartValueImport(r, form, path, operationId, isNew, startValueMessages);
                     try

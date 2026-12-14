@@ -4,7 +4,7 @@ import { withAgentPermission } from "./agentMode.js";
 // Two-way commands: sync, watch (the workspace owner), status, resolve, confirm-delete, compile.
 import { join, relative, resolve, sep } from "node:path";
 import { writeFileSync } from "node:fs";
-import { StateStore, WorkspaceError, assertPlcWritable, plcReadOnly, grantWrites, loadConfig, parseAddress, readWrites, revokeWrites, shellPath, writesGranted, type RungConfig } from "@rung/core";
+import { StateStore, WorkspaceError, assertPlcWritable, plcReadOnly, grantWrites, loadConfig, parseAddress, OTHER_WRITES_PATH, revokeWrites, shellPath, writeAccess, type RungConfig } from "@rung/core";
 import { OwnerClient, OwnerServer, Watcher, confirmDelete, localStatus, recordBackup, placeCompileMessages, renameObject, resolveConflict, restoreFile, scratchInputs, syncOnce, unifiedDiff, type PlanEntry, type RenameReport, type SyncReport } from "@rung/sync";
 import { WorkspaceIndex, diagnostics, nearest, uriOf } from "@rung/lsp";
 import { readFile } from "node:fs/promises";
@@ -59,6 +59,10 @@ function printSyncReport(dir: string, io: Io, r: SyncReport, config: RungConfig,
   const held = r.warnings.filter((w) => w.code === "WRITES_OFF").length;
   if (!tia || writesOffTold || io.env.RUNG_EDITOR_WRITES_NOTICE === "1" || plcReadOnly(config, undefined, io.env) || !held) return false;
   const edits = `${held} edit${held === 1 ? "" : "s"}`;
+  if (config.writesOffReason) {
+    io.stdout(`${edits} not sent. ${config.writesOffReason}\n`);
+    return true;
+  }
   let first = true;
   try {
     // Both the watcher and a CLI client can report the same pass.
@@ -87,7 +91,7 @@ const VERB: Record<PlanEntry["action"], string> = {
 };
 
 /** rung sync --preview, for a person: each object, where it goes, and the lines that change there. */
-function printPlan(io: Io, r: SyncReport, writesOff: boolean) {
+function printPlan(io: Io, r: SyncReport, writesOff: boolean, reason?: string) {
   const plan = r.plan!;
   io.stdout("What rung sync would do now (nothing is sent, written or recorded):\n");
   // "agree" only when nothing below says otherwise (a read-only file edited here is not sent, but they differ)
@@ -105,7 +109,7 @@ function printPlan(io: Io, r: SyncReport, writesOff: boolean) {
   for (const d of r.diagnostics) io.stdout(`  ${d.severity.padEnd(8)} ${d.code.padEnd(18)} ${diagnosticText(d)}\n`);
   if (plan.compile.length) io.stdout(`compiled afterwards: ${plan.compile.map((a) => (a.startsWith("plc:") ? parseAddress(a).name : a)).join(", ")}\n`);
   if (writesOff && plan.entries.some((e) => e.action === "create" || e.action === "update" || e.action === "merge"))
-    io.stdout("writes to TIA Portal are off in this workspace: what goes to TIA Portal waits until rung writes on\n");
+    io.stdout((reason ?? "writes to TIA Portal are off in this workspace: what goes to TIA Portal waits until rung writes on") + "\n");
 }
 
 export async function cmdSync(dir: string, io: Io, opts: { preview?: boolean; json?: boolean } = {}): Promise<number> {
@@ -116,7 +120,7 @@ export async function cmdSync(dir: string, io: Io, opts: { preview?: boolean; js
     try {
       const r = await owner.request<SyncReport & { writesOff: boolean }>("preview");
       if (opts.json) io.stdout(JSON.stringify(r, null, 2) + "\n");
-      else printPlan(io, r, r.writesOff);
+      else printPlan(io, r, r.writesOff, config.writesOffReason);
       return 0;
     } finally {
       owner.close();
@@ -146,7 +150,7 @@ export async function cmdSync(dir: string, io: Io, opts: { preview?: boolean; js
       if (opts.preview) {
         const writesOff = !!config.writesOff || config.sync.import !== "auto";
         if (opts.json) io.stdout(JSON.stringify({ ...r, writesOff }, null, 2) + "\n");
-        else printPlan(io, r, writesOff);
+        else printPlan(io, r, writesOff, config.writesOffReason);
         return 0;
       }
       if (opts.json) io.stdout(JSON.stringify(r, null, 2) + "\n");
@@ -228,7 +232,7 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
     return b as import("@rung/bridge-client").BridgeClient;
   };
   server = await OwnerServer.start(dir, {
-    status: async () => statusOf(state, watcher),
+    status: async () => statusOf(state, await readConfig(), watcher),
     syncNow: async () => { assertPlcWritable(await readConfig(), undefined, io.env); return watcher.syncNow(true); },
     preview: async () => {
       const r = await watcher.preview();
@@ -321,11 +325,12 @@ export async function cmdWatch(dir: string, io: Io): Promise<number> {
   return 0;
 }
 
-async function statusOf(state: StateStore, watcher?: Watcher) {
+async function statusOf(state: StateStore, config: RungConfig, watcher?: Watcher) {
   const all = await Promise.all(state.all().map(async (o) => {
     if (o.status === "conflicted" || o.status === "recoveryRequired" || o.status === "importing") return o;
     const disk = await localStatus(state.root, o.files);
-    return { ...o, status: disk === "clean" ? (o.status === "fileDirty" || o.status === "pendingDelete" ? "synced" : o.status) : disk === "missing" ? "pendingDelete" : "fileDirty" };
+    const notSent = o.notSent?.code === "WRITES_OFF" && (!config.writesOff || config.writesOffReason || o.notSent.message === OTHER_WRITES_PATH) ? undefined : o.notSent;
+    return { ...o, notSent, status: disk === "clean" ? (o.status === "fileDirty" || o.status === "pendingDelete" ? "synced" : o.status) : disk === "missing" ? "pendingDelete" : "fileDirty" };
   }));
   const by = (s: string) => all.filter((o) => o.status === s).map((o) => o.path);
   return {
@@ -354,7 +359,7 @@ export async function cmdStatus(dir: string, io: Io): Promise<number> {
   } else {
     const state = await StateStore.open(dir, null);
     try {
-      s = await statusOf(state);
+      s = await statusOf(state, config);
     } finally {
       await state.close();
     }
@@ -365,7 +370,7 @@ export async function cmdStatus(dir: string, io: Io): Promise<number> {
   io.stdout(`${s.objects} object${s.objects === 1 ? "" : "s"}, ${s.synced} synced${s.readOnly ? `; ${s.readOnly} of the ${s.objects} read-only (rung never changes ${s.readOnly === 1 ? "it" : "them"} in TIA Portal)` : ""}${watching}\n`);
   for (const [label, list] of [["pending delete", s.pendingDelete], ["recovery", s.recoveryRequired]] as const)
     for (const p of list) io.stdout(`  ${label.padEnd(16)} ${p}\n`);
-  for (const u of s.unsent) io.stdout(`  edited, not sent ${u.path} — ${u.reason ?? (config.writesOff ? "writes off (rung writes on)" : config.sync.import === "manual" ? "sync.import = manual" : "rung sync")}\n`);
+  for (const u of s.unsent) io.stdout(`  edited, not sent ${u.path} — ${u.reason ?? (config.writesOffReason ? "writes off" : config.writesOff ? "writes off (rung writes on)" : config.sync.import === "manual" ? "sync.import = manual" : "rung sync")}\n`);
   // compile errors TIA reported and that still apply
   let compileErrors: { address?: string; path?: string; line?: number; message: string; severity: string; code: string }[] = [];
   try {
@@ -551,7 +556,10 @@ export async function cmdRename(dir: string, what: string, newName: string, io: 
   return 0;
 }
 
-const writesLabel = (c: RungConfig) => (c.writesOff ? "off (rung writes on)" : c.sync.import === "auto" ? "on" : "off (sync.import = manual)");
+function writesLabel(c: RungConfig): string {
+  if (c.writesOff) return c.writesOffReason ? `off. ${c.writesOffReason}` : "off (rung writes on)";
+  return c.sync.import === "auto" ? "on" : "off (sync.import = manual)";
+}
 
 /** `rung backup`: TIA Portal archives the project now (the same archive rung makes before the first write of a day). */
 export async function cmdBackup(dir: string, io: Io): Promise<number> {
@@ -596,11 +604,13 @@ async function writes(dir: string, what: string | undefined, io: Io): Promise<nu
   if (what === "on") assertPlcWritable(config, undefined, io.env);
   if (what === "on") await grantWrites(dir, config);
   if (what === "off") await revokeWrites(dir);
-  const on = writesGranted(await readWrites(dir), config);
+  const access = await writeAccess(dir, config);
+  const on = access === "on";
   const where = `${config.project.path}${config.bridge.host ? ` on ${config.bridge.host}` : ""}`;
   if (config.sync.import === "manual") io.stdout(`writes to TIA Portal: off for every copy of this workspace (sync.import = "manual" in rung.toml)${on ? `; this copy may write once it is "auto"` : ""}\n`);
   else if (on)
     io.stdout(`writes to TIA Portal: on for ${where}. rung sync and rung watch send your edits there, compile them and write TIA Portal's version back; rung rename and rung confirm-delete change it too. rung writes off stops that.\n`);
+  else if (access === "otherPath") io.stdout(`writes to TIA Portal: off. ${OTHER_WRITES_PATH}\n`);
   else io.stdout(`writes to TIA Portal: off. rung pull, rung sync and rung watch bring TIA Portal's changes into the files; your edits stay in the files. rung writes on lets rung send them to ${where}.\n`);
   if (what) {
     // a running owner started its bridge with the rights it had then

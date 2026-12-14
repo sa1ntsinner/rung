@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.9
+
+- On TIA Portal V20 and V21, fixing an SCL compile error restores settings and texts when rung can verify the broken block hasn’t changed.
+- rung warns when it cannot check a block’s texts before import, even in a project with one language.
+- If rung cannot save that it reported a `SOURCE_LOSS` warning, the next sync reports it again.
+- When an STL network is copied and its original edited, rung warns if the copy could take the original’s translations.
+- `rung status` drops the old `WRITES_OFF` note as soon as you run `rung writes on`.
+- When a workspace opens through a different path, rung explains why writes are off and how to enable them here.
+- Long `SOURCE_LOSS` warnings say how many items are omitted and where to find the full list on the TIA Portal PC.
+- The SCL simulator treats the whole `END_REGION` line after the keyword as a caption, even after a semicolon.
+
 ## 0.3.8 — 2026-12-13
 
 **If you used rung 0.1.0 to 0.3.7 with LAD or FBD blocks**

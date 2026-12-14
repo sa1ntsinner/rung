@@ -171,6 +171,87 @@ public class SourceKeepTests : IClassFixture<FixtureSession>
         });
     }
 
+    [Theory, InlineData(false), InlineData(true)]
+    public void FixingBrokenSclInAnotherSessionRestoresTheLastGoodSettingsAndTexts(bool brokenTwice)
+    {
+        const string address = "plc:PLC_1/blocks/10_Drives/Motors/Fx_Motor";
+        Seeded(address, "SetENOAutomatically=true;MemoryReserve=180", (before, cur) =>
+        {
+            var path = _fx.Session.Export(address, "scl", Tmp()).Files.Single(f => f.Role == "primary").Path;
+            var text = File.ReadAllText(path);
+            Assert.Contains("#Running := #Latch;", text);
+            File.WriteAllText(path, text.Replace("#Running := #Latch;", "#Running := #Nowhere;"));
+            var broken = _fx.Session.Import(address, "scl", path, cur.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Contains(broken.SourceWarnings, w => w.Contains("does not compile"));
+            if (brokenTwice)
+            {
+                File.WriteAllText(path, text.Replace("#Running := #Latch;", "#Running := #Missing;"));
+                var again = _fx.Session.Import(address, "scl", path, broken.Fingerprint, Guid.NewGuid().ToString());
+                Assert.Contains(again.SourceWarnings, w => w.Contains("sync again"));
+            }
+            using (var next = new FixtureSession())
+            {
+                var rev = next.Session.ListObjects("PLC_1").Single(o => o.Address == address).Fingerprint;
+                File.WriteAllText(path, text.Replace("#Running := #Latch;", "#Running := NOT #Latch;"));
+                var fix = next.Session.Import(address, "scl", path, rev, Guid.NewGuid().ToString());
+                var after = File.ReadAllText(next.Session.Export(address, "xml", Tmp()).Files.Single(f => f.Role == "primary").Path);
+                Assert.Contains("NOT #Latch", File.ReadAllText(fix.Files[0].Path));
+                Assert.Empty(SourceKeep.Merge(before, after, "en-US").Restored);
+                Assert.Contains("<SetENOAutomatically>true</SetENOAutomatically>", after);
+                Assert.Contains("<MemoryReserve>180</MemoryReserve>", after);
+                Assert.Contains("Wartung Title", after);
+                Assert.Null(fix.SourceWarnings);
+            }
+        });
+    }
+
+    [Fact] public void AnotherBrokenRevisionDoesNotInheritAnOlderExportsTexts()
+    {
+        const string address = "plc:PLC_1/blocks/20_Valves/Fx_Valve";
+        Seeded(address, "SetENOAutomatically=true", (before, cur) =>
+        {
+            var path = _fx.Session.Export(address, "scl", Tmp()).Files.Single(f => f.Role == "primary").Path;
+            var text = File.ReadAllText(path);
+            File.WriteAllText(path, text.Replace("#Open := FALSE;", "#Open := #Nowhere;"));
+            var broken = _fx.Session.Import(address, "scl", path, cur.Fingerprint, Guid.NewGuid().ToString());
+            Assert.Contains(broken.SourceWarnings, w => w.Contains("sync again"));
+            // Another user without our receipts changes the inconsistent block.
+            var dir = Environment.GetEnvironmentVariable("RUNG_RECEIPTS_DIR");
+            string revision;
+            try
+            {
+                Environment.SetEnvironmentVariable("RUNG_RECEIPTS_DIR", Tmp());
+                File.WriteAllText(path, text.Replace("#Open := FALSE;", "#Open := #Elsewhere;"));
+                revision = _fx.Session.Import(address, "scl", path, broken.Fingerprint, Guid.NewGuid().ToString()).Fingerprint;
+            }
+            finally { Environment.SetEnvironmentVariable("RUNG_RECEIPTS_DIR", dir); }
+            File.WriteAllText(path, text);
+            var fix = _fx.Session.Import(address, "scl", path, revision, Guid.NewGuid().ToString());
+            Assert.Contains(fix.SourceWarnings, w => w.Contains("could not"));
+            Assert.DoesNotContain("Wartung", Xml(address));
+        });
+    }
+
+    [Fact] public void ALongWarningPointsToEveryItemTheImportLost()
+    {
+        const string address = "plc:PLC_1/blocks/10_Drives/Motors/Fx_Motor";
+        Seeded(address, "SetENOAutomatically=true;MemoryReserve=180", (before, cur) =>
+        {
+            var path = _fx.Session.Export(address, "scl", Tmp()).Files.Single(f => f.Role == "primary").Path;
+            File.WriteAllText(path, File.ReadAllText(path).Replace("#Running := #Latch;", "#Running := #Missing;"));
+            var id = Guid.NewGuid().ToString();
+            var broken = _fx.Session.Import(address, "scl", path, cur.Fingerprint, id);
+            var warning = Assert.Single(broken.SourceWarnings);
+            var items = SourceKeep.AtRisk(before, "en-US");
+            Assert.True(items.Count > 10);
+            Assert.Contains("and " + (items.Count - 10) + " more", warning);
+            var list = Path.Combine(Receipts.Dir, id + ".txt");
+            Assert.Contains(list, warning);
+            Assert.Equal(items, File.ReadAllLines(list));
+            Assert.Equal(warning, Assert.Single(Receipts.Losses(new[] { id })[id]));
+        });
+    }
+
     static string[] Networks(string xml)
     {
         var parts = xml.Split(new[] { "<SW.Blocks.CompileUnit" }, StringSplitOptions.None).Skip(1).ToArray();

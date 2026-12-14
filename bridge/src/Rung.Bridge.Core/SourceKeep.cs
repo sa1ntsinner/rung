@@ -219,6 +219,9 @@ namespace Rung.Bridge.Core
                 keys.Add(Cached(u => TextKey(u, "Comment", culture)));
             }
             var unique = keys.Select(key => Unique(mine, other, key)).ToList();
+            (string, string) Texts(XElement u) => culture == null ? (null, null) : (keys[1](u), keys[2](u));
+            var oldTexts = mine.ToLookup(Texts);
+            var newTexts = other.ToLookup(Texts);
             for (var i = 0; i < mine.Count; i++)
             {
                 var pick = unique.Select(u => u[i]).FirstOrDefault(u => u != null);
@@ -228,6 +231,10 @@ namespace Rung.Bridge.Core
                 // so does a key the two differ in when the old value is still on another network, or the pick's value
                 // was on another old one: shared or not, that text went somewhere else (a copy, a swapped body)
                 if (keys.Any(key => Moved(mine, other, mine[i], pick, key))) continue;
+                // An exact copy can be the only code match after the original's body was edited.
+                // If more networks now carry the same title and comment, neither one is certain.
+                if (Language(pick) == "STL" && keys.All(key => key(mine[i]) == key(pick))
+                    && newTexts[Texts(pick)].Count() > oldTexts[Texts(pick)].Count()) continue;
                 result[i] = pick;
             }
             return result;

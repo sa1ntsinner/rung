@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -36,6 +37,8 @@ namespace Rung.Bridge.V20
             public string Xml;
             public bool Texts;
             public string Unreadable;
+            public string Recovered = null;
+            public ObjectEntry Before;
         }
 
         /// <summary>What the keep step found, and the compile of the object as it left it (null when it did not compile it last).</summary>
@@ -47,13 +50,54 @@ namespace Rung.Bridge.V20
 
         static string KeepDir(string operationId) => Path.Combine(Path.GetTempPath(), "rung-bridge", operationId, "keep");
 
+#if !TIA_V19
+        // Only an inconsistent SCL block with this exact identity and revision can use the earlier
+        // export. Keep it with the user's receipts (same 30-day sweep), encrypted and bound to the key.
+        string RecoveryFile(ObjectRef r, string culture)
+        {
+            if (culture == null || !(r.Obj is PlcBlock b) || b.IsConsistent || b.ProgrammingLanguage.ToString() != "SCL") return null;
+            var address = r.Entry.Address;
+            if (!Identify(new[] { address }).TryGetValue(address, out var id) || string.IsNullOrEmpty(id)) return null;
+            var key = string.Join("\0", _project.Path.FullName, address, id, b.GetType().Name, b.Number.ToString(CultureInfo.InvariantCulture), Revision(r), culture);
+            return Path.Combine(Receipts.Dir, "scl-" + Bundle.Sha256(Encoding.UTF8.GetBytes(key)));
+        }
+
+        Kept Recover(ObjectRef r)
+        {
+            try
+            {
+                var file = RecoveryFile(r, EditingCulture());
+                if (file == null || !File.Exists(file) || File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddDays(-30)) return null;
+                var xml = ProtectedData.Unprotect(File.ReadAllBytes(file), Encoding.UTF8.GetBytes(file), DataProtectionScope.CurrentUser);
+                return new Kept { Xml = Encoding.UTF8.GetString(xml), Texts = true, Before = r.Entry, Recovered = file };
+            }
+            catch (Exception e) when (!RpcDispatcher.PortalGone(e)) { return null; }
+        }
+
+        bool Remember(ObjectRef r, string culture, string xml)
+        {
+            try
+            {
+                var file = RecoveryFile(r, culture);
+                if (file == null) return false;
+                var bytes = ProtectedData.Protect(Encoding.UTF8.GetBytes(xml), Encoding.UTF8.GetBytes(file), DataProtectionScope.CurrentUser);
+                File.WriteAllBytes(file, bytes);
+                return true;
+            }
+            catch (Exception e) when (!RpcDispatcher.PortalGone(e)) { return false; }
+        }
+#endif
+
         /// <summary>Never throws but for a TIA Portal that went away: a read that fails must not stop the person's import.</summary>
-        Kept ReadKept(ObjectRef r, string operationId)
+        Kept ReadKept(ObjectRef r, string operationId, string form)
         {
             try
             {
                 var file = Path.Combine(WorkDir(operationId, "keep"), "before.xml");
-                if (TryExportXml(r.Obj, file, out _) is string xml) return new Kept { Xml = xml, Texts = true };
+                if (TryExportXml(r.Obj, file, out _) is string xml) return new Kept { Xml = xml, Texts = true, Before = r.Entry };
+#if !TIA_V19
+                if (form == "scl" && Recover(r) is Kept previous) return previous;
+#endif
                 // TIA Portal exports no block it holds uncompiled (a caller after its callee changed): the settings
                 // can still be read, the texts cannot
                 var settings = new XElement("AttributeList");
@@ -120,9 +164,6 @@ namespace Rung.Bridge.V20
             catch (EngineeringException e) when (!RpcDispatcher.PortalGone(e)) { return true; }
         }
 
-        static string List(IReadOnlyList<string> items) =>
-            string.Join(", ", items.Take(10)) + (items.Count > 10 ? " and " + (items.Count - 10) + " more" : "");
-
         /// <summary>
         /// Right after a committed source import, under the import's exclusive access: compiles the object, compares
         /// its SimaticML with what it held before, imports the merged SimaticML when the source lost something, and
@@ -137,6 +178,26 @@ namespace Rung.Bridge.V20
             var name = AddressFormat.Parse(address).Name;
             var label = FormLabel(form);
             string Lost(string what) => "In " + name + ", TIA Portal's import of the " + label + " text reset what the text cannot hold (" + what + ")";
+            // An operation may have separate lists of uncertain, unplaced and unverified items.
+            // Keep each long list beside the receipt so its path also works after an interrupted sync.
+            var lists = 0;
+            string List(IReadOnlyList<string> items)
+            {
+                if (items.Count <= 10) return string.Join(", ", items);
+                try
+                {
+                    var suffix = ++lists == 1 ? "" : "-" + lists;
+                    var path = Path.Combine(Receipts.Dir, operationId + suffix + ".txt");
+                    using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                    using (var writer = new StreamWriter(stream, new UTF8Encoding(true)))
+                        foreach (var item in items) writer.WriteLine(item);
+                    return string.Join(", ", items.Take(10)) + " and " + (items.Count - 10) + " more. Full list on the TIA Portal PC: " + path;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is System.Security.SecurityException)
+                {
+                    return string.Join(", ", items);
+                }
+            }
             IReadOnlyList<string> atRisk = null;
             try
             {
@@ -154,13 +215,25 @@ namespace Rung.Bridge.V20
                 if (atRisk.Count == 0) return outcome;
                 var dir = WorkDir(operationId, "keep");
                 outcome.Compiled = CompileQuietly(address, out var errors);
-                var after = TryExportXml(Refresh(address).Obj, Path.Combine(dir, "after.xml"), out var why);
+                var fresh = Refresh(address);
+                var sameBlock = kept.Before?.BlockType == fresh.Entry.BlockType && kept.Before?.Number == fresh.Entry.Number;
+                if (kept.Recovered != null && !sameBlock)
+                {
+                    warnings.Add("In " + name + ", the block kind or number changed. rung could not restore " + List(atRisk) + " from before the compile error.");
+                    return outcome;
+                }
+                var after = TryExportXml(fresh.Obj, Path.Combine(dir, "after.xml"), out var why);
                 if (after == null)
                 {
                     // it does not compile (half-finished code is synced too): the import stays as in 0.3.7, its
                     // compile errors come back with the sync, and SimaticML is only to be had of a compiled block
+                    var advice = "; set it again in TIA Portal.";
+#if !TIA_V19
+                    if (form == "scl" && errors && kept.Texts && sameBlock && Remember(fresh, culture, kept.Xml))
+                        advice = ". Fix the SCL file and sync again. rung will try to restore these items if the block is unchanged.";
+#endif
                     warnings.Add(Lost(List(atRisk)) + ", and rung could not put it back because " +
-                                 (errors || outcome.Compiled == null ? name + " does not compile now" : "it could not read " + name + " now (" + why + ")") + "; set it again in TIA Portal.");
+                                 (errors || outcome.Compiled == null ? name + " does not compile now" : "it could not read " + name + " now (" + why + ")") + advice);
                     return outcome;
                 }
                 var merged = SourceKeep.Merge(kept.Xml, after, culture);
@@ -207,6 +280,13 @@ namespace Rung.Bridge.V20
             }
             finally
             {
+                // The source has committed. A second broken edit has its own revision and recovery file.
+                if (kept.Recovered != null)
+                {
+                    try { File.Delete(kept.Recovered); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
                 try { Directory.Delete(KeepDir(operationId), true); }
                 catch (DirectoryNotFoundException) { }
                 catch (IOException) { }
